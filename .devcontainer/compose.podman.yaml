@@ -1,0 +1,7 @@
+# Podman only: map the developer's host UID to the same UID in the container, so files
+# written to the bind-mounted repository keep the developer's ownership (rootless Podman).
+# keep-id also makes that UID the default user; the entrypoint must run as root (firewall).
+services:
+  agent:
+    userns_mode: keep-id
+    user: "0:0"

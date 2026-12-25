@@ -1,0 +1,48 @@
+# Agent Dev Container (ADR 0001). Start it with `scripts/agent-container up`, which sets the
+# variables below; do not run this file directly.
+name: k-bot-agent
+
+services:
+  agent:
+    build:
+      context: .
+      args:
+        USER_UID: ${AGENT_UID:-1000}
+        USER_GID: ${AGENT_GID:-1000}
+    image: localhost/k-bot-agent-dev:latest
+    container_name: k-bot-agent
+    init: true
+    cap_add:
+      - NET_ADMIN # firewall setup by the root entrypoint only; developer processes run as `dev`
+    security_opt:
+      - no-new-privileges:true
+    # Chromium (Playwright) crashes with the default 64 MiB /dev/shm.
+    shm_size: 1gb
+    environment:
+      AGENT_WORKSPACE: ${AGENT_WORKSPACE:?run scripts/agent-container}
+      GIT_AUTHOR_NAME: ${AGENT_GIT_NAME:-}
+      GIT_AUTHOR_EMAIL: ${AGENT_GIT_EMAIL:-}
+      GIT_COMMITTER_NAME: ${AGENT_GIT_NAME:-}
+      GIT_COMMITTER_EMAIL: ${AGENT_GIT_EMAIL:-}
+    working_dir: ${AGENT_WORKSPACE}
+    ports:
+      # The Vite dev server (start it with `npm run dev -- --host`), reachable only from the
+      # host's loopback, so you can watch the game in your host browser.
+      - "127.0.0.1:${AGENT_DEV_PORT:-5173}:5173"
+    volumes:
+      # The repository, at the same absolute path as on the host (worktrees store absolute paths).
+      - ${AGENT_WORKSPACE}:${AGENT_WORKSPACE}
+      # Linux dependencies, separate from the host's macOS/Windows ones (esbuild, rollup and
+      # other native binaries are platform-specific).
+      - node-modules:${AGENT_WORKSPACE}/node_modules
+      # Playwright browsers, installed by `scripts/agent-container setup`.
+      - playwright-browsers:/home/dev/.cache/ms-playwright
+      # Per-developer logins (Claude OAuth, gh PAT). Never the host's ~/.claude or ~/.config/gh.
+      - claude-config:/home/dev/.claude
+      - gh-config:/home/dev/.config/gh
+
+volumes:
+  node-modules:
+  playwright-browsers:
+  claude-config:
+  gh-config:

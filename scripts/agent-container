@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# Agent Dev Container: the only place Claude Code runs on this repository (ADR 0001).
+# Works with Podman and Docker on macOS and Linux/WSL2 (Windows: run it inside WSL2).
+#
+#   scripts/agent-container up         build and start the container
+#   scripts/agent-container setup      install Linux dependencies, browsers, git hooks, Repowise
+#   scripts/agent-container browsers   (re)install the Playwright browsers for the project's version
+#   scripts/agent-container gh-login   log in gh with your repo-scoped fine-grained PAT
+#   scripts/agent-container claude     run Claude Code inside the container (args are passed on)
+#   scripts/agent-container shell      open a shell inside the container
+#   scripts/agent-container verify     check that the isolation works
+#   scripts/agent-container down       stop the container (logins and dependencies are kept)
+#
+# Environment: AGENT_ENGINE=podman|docker (default: podman if installed, else docker).
+#              AGENT_DEV_PORT=<port>     host port for the Vite dev server (default: 5173).
+set -euo pipefail
+
+REPO_ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+CONTAINER=k-bot-agent
+IMAGE=localhost/k-bot-agent-dev:latest
+BROWSERS_VOLUME=k-bot-agent_playwright-browsers
+ENGINE=${AGENT_ENGINE:-$(command -v podman >/dev/null && echo podman || echo docker)}
+GITHUB_REPO=ki-zeitalter/k-bot
+
+export AGENT_WORKSPACE=$REPO_ROOT
+export AGENT_UID AGENT_GID AGENT_GIT_NAME AGENT_GIT_EMAIL
+AGENT_UID=$(id -u)
+AGENT_GID=$(id -g)
+AGENT_GIT_NAME=$(git -C "$REPO_ROOT" config user.name || true)
+AGENT_GIT_EMAIL=$(git -C "$REPO_ROOT" config user.email || true)
+
+compose() {
+    local files=(-f "$REPO_ROOT/.devcontainer/compose.yaml")
+    [[ "$ENGINE" == podman ]] && files+=(-f "$REPO_ROOT/.devcontainer/compose.podman.yaml")
+    "$ENGINE" compose "${files[@]}" "$@"
+}
+
+in_container() {
+    local tty=(-i)
+    [[ -t 0 && -t 1 ]] && tty=(-it)
+    "$ENGINE" exec "${tty[@]}" --user dev --workdir "$PWD_IN_REPO" "$CONTAINER" "$@"
+}
+
+# Keep the working directory if it is inside the repository (same path in the container).
+case "$PWD/" in
+    "$REPO_ROOT"/*) PWD_IN_REPO=$PWD ;;
+    *) PWD_IN_REPO=$REPO_ROOT ;;
+esac
+
+require_running() {
+    if [[ "$("$ENGINE" inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != true ]]; then
+        echo "The Agent Dev Container is not running. Start it with: scripts/agent-container up" >&2
+        exit 1
+    fi
+    wait_until_ready
+}
+
+wait_until_ready() {
+    for _ in $(seq 1 60); do
+        if "$ENGINE" exec "$CONTAINER" test -f /run/agent-container-ready 2>/dev/null; then
+            return 0
+        fi
+        if [[ "$("$ENGINE" inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != true ]]; then
+            break
+        fi
+        sleep 1
+    done
+    echo "The Agent Dev Container did not start (the firewall fails closed). Logs:" >&2
+    "$ENGINE" logs "$CONTAINER" >&2 || true
+    exit 1
+}
+
+# The engine's VM (Podman machine, Docker Desktop, WSL2) holds Claude Code and its subagents'
+# tools. With too little memory the kernel OOM killer kills `claude` as soon as several
+# subagents run in parallel. The reported total is slightly below the configured size.
+MIN_ENGINE_MEMORY_MIB=5632
+
+warn_low_engine_memory() {
+    local bytes mib
+    bytes=$("$ENGINE" info --format '{{.Host.MemTotal}}' 2>/dev/null) \
+        || bytes=$("$ENGINE" info --format '{{.MemTotal}}' 2>/dev/null) || return 0
+    [[ "$bytes" =~ ^[0-9]+$ ]] || return 0
+    mib=$((bytes / 1024 / 1024))
+    ((mib >= MIN_ENGINE_MEMORY_MIB)) && return 0
+    {
+        echo "WARNING: $ENGINE has only $mib MiB of memory; 8 GiB is recommended."
+        echo "  Parallel subagents will crash Claude Code (out of memory). To fix it:"
+        if [[ "$ENGINE" == podman ]]; then
+            echo "    podman machine stop && podman machine set --memory 8192 && podman machine start"
+        else
+            echo "    Docker Desktop: Settings > Resources > Memory (WSL2 backend: 'memory=' in %UserProfile%\\.wslconfig)"
+        fi
+        echo "  then run scripts/agent-container up again."
+    } >&2
+}
+
+cmd_up() {
+    warn_low_engine_memory
+    # Recreate even if running: podman-compose, unlike docker compose, keeps a running container
+    # on its old image, so allowlist and image changes would silently not apply. Volumes stay.
+    compose up -d --build --force-recreate
+    wait_until_ready
+    "$ENGINE" logs "$CONTAINER" 2>&1 | grep '^firewall:' || true
+    echo "Agent Dev Container is running. First time? Run: scripts/agent-container setup"
+}
+
+# Playwright downloads its browsers from Google Cloud Storage, which the firewall does not allow
+# (allowlisting it would open every bucket). They are fetched instead by a one-off container
+# without the firewall that mounts only the browsers volume (no repository, no logins) and runs
+# only the official `playwright` package of the project's version, fetched fresh from npm. The
+# version comes from the agent-writable repository, so it must be a plain version number.
+cmd_browsers() {
+    require_running
+    local version
+    version=$(in_container node -p 'require("playwright-core/package.json").version' 2>/dev/null) || {
+        echo "Playwright is not installed in the project yet; skipping the browser install."
+        return 0
+    }
+    if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Refusing to install browsers for unexpected Playwright version '$version'." >&2
+        return 1
+    fi
+    local userns=()
+    [[ "$ENGINE" == podman ]] && userns=(--userns keep-id)
+    echo "Installing the Chromium browsers of Playwright $version (outside the firewall, no repository mounted)..."
+    "$ENGINE" run --rm ${userns[@]+"${userns[@]}"} --user dev --entrypoint npx \
+        --volume "$BROWSERS_VOLUME:/home/dev/.cache/ms-playwright" \
+        "$IMAGE" --yes "playwright@$version" install chromium
+}
+
+cmd_setup() {
+    require_running
+    in_container bash -euo pipefail -c '
+        cd "$AGENT_WORKSPACE"
+        if [[ -f package-lock.json ]]; then
+            npm ci --no-audit --no-fund
+        elif [[ -f package.json ]]; then
+            npm install --no-audit --no-fund
+        else
+            echo "No package.json yet; skipping the npm install."
+        fi
+        hook=$(git rev-parse --git-path hooks/pre-push)
+        ours=$(printf "%s\n" "#!/bin/sh" \
+            "# Agent Dev Container: no pushes to develop/main (ADR 0001). Installed by scripts/agent-container setup." \
+            "exec sh \"\$(git rev-parse --show-toplevel)/scripts/protected-branch-push-guard.sh\" \"\$@\"")
+        if [[ ! -e "$hook" ]] || [[ "$(cat "$hook")" == "$ours" ]]; then
+            printf "%s\n" "$ours" > "$hook"
+            chmod +x "$hook"
+        else
+            echo "WARNING: $hook exists and is not ours; add scripts/protected-branch-push-guard.sh to it yourself." >&2
+        fi
+        [[ -d .repowise ]] || repowise init --yes --no-prose
+        if ! claude mcp get repowise >/dev/null 2>&1; then
+            claude mcp add --scope user repowise -- repowise mcp "$AGENT_WORKSPACE" --transport stdio
+        fi
+    '
+    cmd_browsers
+    echo "Setup done. Next: scripts/agent-container gh-login"
+}
+
+cmd_gh_login() {
+    require_running
+    echo "Paste your fine-grained PAT for github.com (only repository $GITHUB_REPO;"
+    echo "Contents, Issues, Pull requests: read/write; Commit statuses, Actions: read; at most 90 days)."
+    if [[ -t 0 && ! -t 1 ]]; then
+        echo "Interactive login requires terminal stdout; rerun without output redirection." >&2
+        return 1
+    fi
+    in_container bash -euo pipefail -c '
+        read -r -s -p "Token: " token
+        echo
+        printf "%s\n" "$token" | gh auth login --hostname github.com --git-protocol https --with-token
+        unset token
+    '
+    in_container gh auth status --hostname github.com
+}
+
+case "${1:-}" in
+    up) cmd_up ;;
+    setup) cmd_setup ;;
+    browsers) cmd_browsers ;;
+    gh-login) cmd_gh_login ;;
+    claude) shift; require_running; in_container claude "$@" ;;
+    shell) require_running; in_container bash -l ;;
+    verify) require_running; in_container /usr/local/lib/agent-container/verify.sh ;;
+    down) compose down ;;
+    *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+esac

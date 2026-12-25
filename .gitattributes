@@ -1,0 +1,4 @@
+# Shell scripts run inside the Linux container; CRLF from a Windows checkout would break them.
+*.sh text eol=lf
+scripts/agent-container text eol=lf
+.devcontainer/* text eol=lf

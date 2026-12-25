@@ -1,0 +1,12 @@
+# System gitconfig of the Agent Dev Container (ADR 0001).
+# There are no SSH keys in the container: SSH remotes are rewritten to HTTPS and
+# authenticated with the developer's repo-scoped fine-grained PAT via gh.
+# The repository's remote URL and the host's git config stay unchanged.
+[url "https://github.com/"]
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
+[credential "https://github.com"]
+	helper =
+	helper = !gh auth git-credential
+[safe]
+	directory = *

@@ -1,0 +1,20 @@
+# Hosts the Agent Dev Container may reach on TCP 443. Changes only via pull request.
+# One host name per line; '#' starts a comment.
+
+# Claude Code (API and OAuth login)
+api.anthropic.com
+claude.ai
+platform.claude.com
+console.anthropic.com
+
+# GitHub (git over HTTPS, gh, tarball downloads)
+github.com
+api.github.com
+codeload.github.com
+
+# npm registry
+registry.npmjs.org
+
+# Not allowlisted on purpose: Playwright browser downloads (cdn.playwright.dev redirects to
+# storage.googleapis.com, i.e. all of Google Cloud Storage). `scripts/agent-container browsers`
+# fetches them outside this firewall instead.
