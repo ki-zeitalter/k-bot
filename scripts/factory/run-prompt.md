@@ -30,7 +30,7 @@ You work alone. Nobody answers questions, and GitHub, `gh`, MCP servers and all 
 
 **Unclear spec.** Take the simplest reading that fits the spec, the glossary and the ADRs, and report it as an assumption.
 
-**Files only humans change.** The first check refuses changes to workflows, the container, `scripts/factory/`, instructions for agents, check settings including `.gitignore`, and everything in `package.json` except `dependencies` and `devDependencies`. A later revert does not help, because every commit counts: undo with `git reset --soft {{startCommit}}` and commit again without the file.
+**Files only humans change.** The first check refuses changes to whatever sets the rules you work under: automation, containers, the factory, instructions for agents, check settings and check tools. It also refuses packages that do not come from the npm registry. The complete list is in `{{scripts}}/factory/refused-changes.ts` and `package-rules.ts` beside it; look there before you plan such a change. A later revert does not help, because every commit counts: undo with `git reset --soft {{startCommit}}` and commit again without the file.
 
 **Findings.** Fix the code instead of adding ignore comments or skipping tests; both fail the checks.
 

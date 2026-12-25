@@ -26,27 +26,29 @@ test("the image has the versions that this checkout pins", async () => {
   const { status, docker } = await run(BUILD);
 
   expect(status).toBe(0);
-  const [base = [], factory = []] = docker.calls();
+  const callWith = (text: string) =>
+    docker.calls().find((call) => call.includes(text)) ?? [];
+  const factory = callWith("k-bot-factory");
   const pkg: { devDependencies: Record<string, string> } = JSON.parse(
     read("package.json"),
   );
   const playwright = `PLAYWRIGHT_VERSION=${pkg.devDependencies["@playwright/test"]}`;
-  expect(base).toContain(playwright);
-  expect(base).toContain(
+  const base = callWith(
     `REPOWISE_SPEC=repowise==${read("scripts/repowise-version").trim()}`,
   );
+  expect(base).toContain(playwright);
   expect(base).toContain(
     `CLAUDE_CODE_VERSION=${read(".devcontainer/factory/claude-code-version").trim()}`,
   );
   expect(factory).toContain(playwright);
-  expect(factory).toContain("k-bot-factory");
 });
 
 test("a failed build stops the run", async () => {
   const { status, docker } = await run(BUILD, "does not build");
 
   expect(status).not.toBe(0);
-  expect(docker.calls()).toHaveLength(1);
+  // The factory image, which the run would use, is not built.
+  expect(JSON.stringify(docker.calls())).not.toContain('"k-bot-factory"');
 });
 
 test("the image is refused if it starts without its firewall", async () => {
