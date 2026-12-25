@@ -1,6 +1,5 @@
 import {
   agentCode,
-  agentItem,
   agentTitle,
   agentMarkdown,
   limitBody,
@@ -8,6 +7,7 @@ import {
 import type { CommitChanges, TestChange } from "./commit-changes.ts";
 import type { PackageChange, PackageChanges } from "./package-changes.ts";
 import type { DoneResult } from "./result.ts";
+import { describeWork, listSection } from "./work-text.ts";
 
 /** Keeps the factory's own lists far below that limit, whatever the agent changed. */
 const MAX_LIST_LENGTH = 50;
@@ -17,11 +17,6 @@ function limitList(items: string[]): string[] {
   return more > 0
     ? [...items.slice(0, MAX_LIST_LENGTH), `- and ${more} more`]
     : items;
-}
-
-/** A section with a list, or nothing if the list is empty. */
-function listSection(heading: string, items: string[]): string[] {
-  return items.length === 0 ? [] : [`## ${heading}\n\n${items.join("\n")}`];
 }
 
 function describeTestChange(change: TestChange): string {
@@ -82,20 +77,12 @@ export function describePullRequest(options: {
   const sections = [
     `Closes #${ticket}`,
     `Written by the factory task \`implement\` for #${ticket} in [this Actions run](${runUrl}). ${transcriptNote} ${reviewer}`,
-    ...listSection("Packages", describePackages(changes.packages)),
+    ...listSection("## Packages", describePackages(changes.packages)),
     ...listSection(
-      "Changed and deleted tests",
+      "## Changed and deleted tests",
       limitList(changes.tests.map(describeTestChange)),
     ),
-    ...listSection("Assumptions", result.assumptions.map(agentItem)),
-    ...listSection(
-      "Test seams that were not agreed",
-      result.seams.added.map(({ seam, reason }) =>
-        agentItem(`${seam.trimEnd()}\nReason: ${reason.trimStart()}`),
-      ),
-    ),
-    ...listSection("Open review findings", result.openFindings.map(agentItem)),
-    ...listSection("Notes on glossary and ADRs", result.notes.map(agentItem)),
+    ...describeWork(result, "##"),
     `## Description\n\n${agentMarkdown(result.pullRequest.description)}`,
   ];
   return {

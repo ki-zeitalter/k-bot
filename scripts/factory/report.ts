@@ -6,6 +6,7 @@ import {
 } from "./agent-text.ts";
 import type { Report } from "./decision.ts";
 import { PATCH_NAME } from "./run-files.ts";
+import { describeWork, listSection } from "./work-text.ts";
 
 /**
  * The comment about a run that would have published the model key. It gives no reason, and names
@@ -67,6 +68,8 @@ export function describeUnsuccessfulRun(options: {
   return limitBody(`${sections.join("\n\n")}\n`);
 }
 
+const items = (texts: string[]) => texts.map(agentItem);
+
 function describeDetails(report: Report): string {
   if (report.outcome === "done")
     throw new Error("A successful run has nothing to explain.");
@@ -85,17 +88,13 @@ function describeDetails(report: Report): string {
   }
   if (report.outcome !== "gave up") return report.reason;
 
-  const { reason, completed, missing, suggestedSplit } = report.result;
-  const sections = [
-    `### Reason\n\n${agentMarkdown(reason)}`,
-    `### Done\n\n${list(completed) || "Nothing."}`,
-    `### Missing\n\n${list(missing) || "Nothing was named."}`,
-  ];
-  if (suggestedSplit.length > 0)
-    sections.push(`### Suggested split\n\n${list(suggestedSplit)}`);
-  return sections.join("\n\n");
-}
-
-function list(items: string[]): string {
-  return items.map(agentItem).join("\n");
+  const { result } = report;
+  return [
+    `### Reason\n\n${agentMarkdown(result.reason)}`,
+    `### Summary\n\n${agentMarkdown(result.summary)}`,
+    `### Done\n\n${items(result.completed).join("\n") || "Nothing."}`,
+    `### Missing\n\n${items(result.missing).join("\n") || "Nothing was named."}`,
+    ...listSection("### Suggested split", items(result.suggestedSplit)),
+    ...describeWork(result, "###"),
+  ].join("\n\n");
 }

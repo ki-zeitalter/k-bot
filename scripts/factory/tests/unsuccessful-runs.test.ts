@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { SCRIPT_FILE, type Script } from "../agents/fake/scenarios/scripted.ts";
 import { createFactory, RUN_URL, type RunOptions } from "./support/factory.ts";
 
 type Factory = Awaited<ReturnType<typeof createFactory>>;
@@ -52,6 +53,33 @@ test("an agent that gives up explains itself on the ticket and keeps its commits
   expect(report).toContain("- Everything else");
   expect(report).toMatch(/split/i);
   expect(report).toContain("- One ticket for the landing");
+});
+
+test("an agent that gives up also reports what else would improve the spec", async () => {
+  const factory = await createFactory();
+  const script: Script = {
+    steps: [],
+    outcome: "gave up",
+    result: {
+      summary: "Built the jump, but not the landing.",
+      seams: { agreed: [], added: [{ seam: "The clock", reason: "No other" }] },
+      assumptions: ["The jump takes a second"],
+      openFindings: ["The object sinks into the ground"],
+      notes: ["The glossary lacks a term"],
+    },
+  };
+  factory.push({ [SCRIPT_FILE]: JSON.stringify(script) });
+  await factory.run({ scenario: "scripted" });
+
+  const report = expectReport(factory, "gave up");
+  for (const text of [
+    "### Summary\n\nBuilt the jump, but not the landing.",
+    "### Assumptions\n\n- The jump takes a second",
+    "### Test seams that were not agreed\n\n- The clock\n  Reason: No other",
+    "### Open review findings\n\n- The object sinks into the ground",
+    "### Notes on glossary and ADRs\n\n- The glossary lacks a term",
+  ])
+    expect(report).toContain(text);
 });
 
 test("without commits, an earlier branch stays and the report says so", async () => {
