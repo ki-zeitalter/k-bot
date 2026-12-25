@@ -45,7 +45,12 @@ export function runFiles() {
     checksRepo: join(dir, "checks"),
     /** Publish's own clone. */
     publishRepo: join(dir, "publish.git"),
-    /** Files in here are attached to the Actions run, and therefore public. */
+    /** What the agent did, without cost figures; missing if there is none. May hold the model key. */
+    transcript: join(dir, "transcript.txt"),
+    /**
+     * Files in here are attached to the Actions run, and therefore public. Only `outgoing.ts` writes
+     * here, after its search for the model key.
+     */
     attachments: join(dir, "attachments"),
 
     agentDir,

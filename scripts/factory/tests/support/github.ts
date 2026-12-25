@@ -69,8 +69,9 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       /^\/pulls$/,
       (_, { title = "", body = "", head = "", base = "" }) => {
         if (!branchExists(head) || !branchExists(base)) return { status: 422 };
-        if (title === "" || Array.from(body).length > 65_536)
+        if (title === "" || Array.from(title).length > 256)
           return { status: 422 };
+        if (Array.from(body).length > 65_536) return { status: 422 };
         state.pullRequests.push({ title, body, head, base });
         const number = 1000 + state.pullRequests.length;
         const html_url = `https://github.com/${REPOSITORY}/pull/${number}`;

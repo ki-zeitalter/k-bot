@@ -22,5 +22,8 @@ if (!/^[a-z-]+$/.test(name))
 const { scenario }: { scenario: Scenario } = await import(
   `./scenarios/${name}.ts`
 );
-writeFileSync(values.transcript, `Fake agent, scenario ${name}\n`);
+writeFileSync(
+  values.transcript,
+  `Fake agent, scenario ${name}\nCost: 123456.78 made-up dollars\n`,
+);
 writeFileSync(values.outcome, scenario(createFakeAgent(values)));

@@ -4,17 +4,35 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { actionsRunUrl, requireEnv, TRIGGER_LABEL } from "./actions.ts";
-import { importCommits } from "./commits.ts";
-import { decide } from "./decision.ts";
+import {
+  commitsContainModelKey,
+  importCommits,
+  rewriteCommits,
+  type UpdateIds,
+} from "./commits.ts";
+import { decide, type Situation } from "./decision.ts";
 import { readCommitChanges } from "./commit-changes.ts";
-import { createGit } from "./git.ts";
+import { createGit, type Git } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
+import { forLog } from "./log.ts";
+import { outgoingContainsModelKey, send, type Outgoing } from "./outgoing.ts";
 import { describePullRequest } from "./pull-request.ts";
-import { describeUnsuccessfulRun } from "./report.ts";
-import { readAgentRun, readRun, runFiles, type Run } from "./run-files.ts";
+import { describeBlockedRun, describeUnsuccessfulRun } from "./report.ts";
+import {
+  readAgentRun,
+  readRun,
+  runFiles,
+  type AgentRun,
+  type Run,
+} from "./run-files.ts";
+import { containsModelKey, requireSecrets } from "./secrets.ts";
+import { takeTranscript } from "./transcript.ts";
 
 const files = runFiles();
 const github = connectToGitHub();
+
+/** The agent's commits as they were, in publish's clone. This branch is never pushed. */
+const ORIGINAL = "agent";
 
 /**
  * A fresh clone of `main`, for the agent's commits. It is bare: without a checkout, files such as
@@ -44,61 +62,106 @@ function cloneMain() {
   return createGit(files.publishRepo, access);
 }
 
-/** Returns whether there are usable commits, now on the branch in publish's clone. */
-function importAgentCommits(
-  git: ReturnType<typeof createGit>,
-  run: Run,
-  branch: string,
-): boolean {
-  if (!existsSync(files.commits)) return false;
+type AgentCommits = {
+  /** Branches in publish's clone that must be searched for the model key. */
+  toSearch: string[];
+  /** Missing if there are no usable commits. */
+  usable?: { updateIds: UpdateIds };
+};
+
+/** Imports the agent's commits and puts them, rewritten, on the ticket's branch. */
+function importAgentCommits(git: Git, run: Run, branch: string): AgentCommits {
+  if (!existsSync(files.commits)) return { toSearch: [] };
   try {
-    importCommits(git, run, files.commits, branch);
-    return true;
+    importCommits(git, run, files.commits, ORIGINAL);
+    const updateIds = rewriteCommits(git, run, ORIGINAL, branch);
+    return { toSearch: [ORIGINAL, branch], usable: { updateIds } };
   } catch (error) {
     // No reason to fail: the ticket still needs its report.
-    console.error(error);
-    return false;
+    console.error(forLog(String(error)));
+    // They were imported if only their history is wrong.
+    const imported = git("for-each-ref", `refs/heads/${ORIGINAL}`) !== "";
+    return { toSearch: imported ? [ORIGINAL] : [] };
   }
 }
 
-async function publish(run: Run): Promise<void> {
-  const branch = `factory/${run.ticket}`;
-  const git = cloneMain();
-  const hasCommits = importAgentCommits(git, run, branch);
+/** The agent's report, with the ids that its commits have after they were rewritten. */
+function updateReport(agentRun: AgentRun, updateIds: UpdateIds): AgentRun {
+  const updated: AgentRun = JSON.parse(
+    JSON.stringify(agentRun),
+    (_, value: unknown) =>
+      typeof value === "string" ? updateIds(value) : value,
+  );
+  return updated;
+}
 
-  const decision = decide({ agentRun: readAgentRun(), hasCommits });
-  // Before the push, so that a failure here pushes nothing.
-  const pullRequest =
-    decision.pullRequest &&
-    describePullRequest({
+/** Works out everything the run publishes, without publishing any of it. */
+function compose(
+  git: Git,
+  run: Run,
+  branch: string,
+  situation: Situation,
+): Outgoing {
+  const decision = decide(situation);
+  const runUrl = actionsRunUrl();
+  if (decision.blocked) {
+    console.log(
+      "Blocked: the model key is in what this run would have published.",
+    );
+    return {
+      push: false,
+      comment: describeBlockedRun(runUrl),
+      attachments: [],
+    };
+  }
+
+  const transcript = takeTranscript();
+  const transcriptNote = transcript.note;
+  const outgoing: Outgoing = {
+    push: decision.push,
+    attachments: transcript.attachments,
+  };
+  if (decision.pullRequest)
+    outgoing.pullRequest = describePullRequest({
       ticket: run.ticket,
-      runUrl: actionsRunUrl(),
+      runUrl,
+      transcriptNote,
       result: decision.pullRequest,
       changes: readCommitChanges(git, run.startCommit, `refs/heads/${branch}`),
     });
-  // Replaces the branch of an earlier run.
-  if (decision.push)
-    git("push", "--quiet", "--force", "origin", `refs/heads/${branch}`);
-  if (pullRequest) {
-    const url = await github.openPullRequest({
-      ...pullRequest,
-      head: branch,
-      base: "main",
+  if (decision.report)
+    outgoing.comment = describeUnsuccessfulRun({
+      agentRun: decision.report,
+      branch,
+      pushed: decision.push,
+      runUrl,
+      transcriptNote,
     });
-    console.log(`Opened ${url}`);
-  }
-  if (decision.report) {
-    await github.comment(
-      run.ticket,
-      describeUnsuccessfulRun({
-        agentRun: decision.report,
-        branch,
-        pushed: decision.push,
-        runUrl: actionsRunUrl(),
-      }),
-    );
-    console.log(`Opened no PR. Outcome: ${decision.report.outcome}`);
-  }
+  return outgoing;
+}
+
+async function publish(run: Run): Promise<void> {
+  requireSecrets();
+  const branch = `factory/${run.ticket}`;
+  const git = cloneMain();
+  const commits = importAgentCommits(git, run, branch);
+  const agentRun = readAgentRun();
+
+  const situation: Situation = {
+    // Searches the agent's whole report, because the texts made from it may be cut or changed.
+    keyFound:
+      containsModelKey(JSON.stringify(agentRun)) ||
+      (commits.toSearch.length > 0 &&
+        (await commitsContainModelKey(git, run, commits.toSearch))),
+    agentRun: commits.usable
+      ? updateReport(agentRun, commits.usable.updateIds)
+      : agentRun,
+    hasCommits: commits.usable !== undefined,
+  };
+  let outgoing = compose(git, run, branch, situation);
+  if (outgoingContainsModelKey(outgoing))
+    outgoing = compose(git, run, branch, { ...situation, keyFound: true });
+  await send(outgoing, { git, github, branch, ticket: run.ticket });
 }
 
 const run = readRun();

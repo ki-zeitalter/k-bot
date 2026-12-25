@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -11,6 +12,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { onTestFinished, vi } from "vitest";
+import {
+  DUMMY_MODEL_KEY,
+  DUMMY_SPEND_LIMIT,
+} from "../../agents/fake/fake-agent.ts";
 import {
   APP_TOKEN,
   READ_TOKEN,
@@ -178,15 +183,25 @@ export async function createFactory() {
     mustSucceed(
       await stage("prepare.ts", { ...gitHubEnv, GITHUB_TOKEN: READ_TOKEN }),
     );
+    const secrets = {
+      FACTORY_MODEL_KEY: DUMMY_MODEL_KEY,
+      FACTORY_SPEND_LIMIT_USD: DUMMY_SPEND_LIMIT,
+    };
     // Gets nothing about GitHub. Publish has to cope with a failure of this stage.
     await stage("agent-run.ts", {
       FACTORY_AGENT: "fake",
       FACTORY_FAKE_SCENARIO: options.scenario ?? "success",
       FACTORY_SANDBOX: SANDBOX,
+      ...secrets,
       ...options.settings,
     });
     mustSucceed(
-      await stage("publish.ts", { ...gitHubEnv, GITHUB_TOKEN: APP_TOKEN }),
+      await stage("publish.ts", {
+        ...gitHubEnv,
+        ...secrets,
+        ...options.settings,
+        GITHUB_TOKEN: APP_TOKEN,
+      }),
     );
 
     if (github.unknownRequests.length > 0)
@@ -200,6 +215,8 @@ export async function createFactory() {
       agentDir: join(runDir, "agent"),
       /** Names of the files attached to the Actions run. */
       attachments: existsSync(attachments) ? readdirSync(attachments) : [],
+      readAttachment: (name: string) =>
+        readFileSync(join(attachments, name), "utf8"),
       /** What the stages printed, which is public on GitHub. */
       log,
     };

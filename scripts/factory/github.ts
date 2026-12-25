@@ -1,4 +1,5 @@
 import { requireEnv } from "./actions.ts";
+import { forLog } from "./log.ts";
 
 /** The GitHub API as far as the factory uses it, for the repo and token of this Actions step. */
 export function connectToGitHub() {
@@ -21,7 +22,7 @@ export function connectToGitHub() {
     });
     if (!response.ok && response.status !== 404)
       throw new Error(
-        `GitHub answered ${response.status} to ${method} ${path}: ${await response.text()}`,
+        `GitHub answered ${response.status} to ${method} ${path}:\n${forLog(await response.text())}`,
       );
     return response;
   }
