@@ -6,6 +6,7 @@ import { actionsRunUrl, requireEnv, TRIGGER_LABEL } from "./actions.ts";
 import { createGit } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
 import { describePullRequest } from "./pull-request.ts";
+import { describeRefusal } from "./refusal.ts";
 import { readAgentRun, readRun, runFiles, type Run } from "./run-files.ts";
 
 const files = runFiles();
@@ -50,6 +51,13 @@ function importCommits(run: Run) {
 }
 
 async function publish(run: Run): Promise<void> {
+  if (run.refusals.length > 0) {
+    const refusal = { reasons: run.refusals, runUrl: actionsRunUrl() };
+    await github.comment(run.ticket, describeRefusal(refusal));
+    console.log("Explained the refusal on the ticket.");
+    return;
+  }
+
   const agentRun = readAgentRun();
   if (agentRun.outcome !== "done" || !existsSync(files.commits)) {
     console.log(`Nothing published. Outcome: ${agentRun.outcome}`);

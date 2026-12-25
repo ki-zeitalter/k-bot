@@ -13,6 +13,8 @@ export type Run = {
   ticket: number;
   /** The commit of `main` the agent starts from. */
   startCommit: string;
+  /** Why prepare refused the ticket, one full sentence each. If there are any, no agent runs. */
+  refusals: string[];
 };
 
 /** From the agent stage, for publish. */
@@ -42,6 +44,8 @@ export function runFiles() {
     /** Texts for the agent. */
     input: join(agentDir, "input"),
     ticket: join(agentDir, "input", "ticket.md"),
+    /** The direct parent of the ticket; missing if there is none. */
+    parent: join(agentDir, "input", "parent.md"),
     prompt: join(agentDir, "input", "prompt.md"),
     resultSchema: join(agentDir, "input", "result-schema.json"),
     /** Written inside the container. */

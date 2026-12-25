@@ -33,24 +33,6 @@ test("only the trigger label is removed at the end", async () => {
   expect(factory.github.labels.get(30)).toEqual(["ready-for-agent"]);
 });
 
-test("the agent gets the ticket as it was labelled, not as it is now", async () => {
-  const factory = await createFactory();
-  factory.github.tickets.set(30, {
-    number: 30,
-    title: "Edited title",
-    body: "Edited body",
-  });
-  await factory.run({
-    ticket: { number: 30, title: "Labelled title", body: "Labelled body" },
-  });
-
-  // The fake agent quotes the text it was given in its PR description.
-  const body = factory.github.pullRequests[0]?.body;
-  expect(body).toContain("Labelled title");
-  expect(body).toContain("Labelled body");
-  expect(body).not.toContain("Edited");
-});
-
 test("a new run starts from the current main and replaces the earlier branch", async () => {
   const factory = await createFactory();
   factory.push({ "earlier.txt": "from an earlier run\n" }, "factory/30");

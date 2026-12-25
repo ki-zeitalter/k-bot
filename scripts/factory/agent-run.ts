@@ -57,6 +57,7 @@ function runAgent(run: Run): void {
   );
   const values: Record<string, string> = {
     ticket: files.ticket,
+    parent: files.parent,
     repo: files.repo,
     startCommit: run.startCommit,
     result: outputs.result,
@@ -138,8 +139,12 @@ function decideOutcome(): AgentRun {
 }
 
 const run = readRun();
-runAgent(run);
-collectCommits(run);
-const agentRun = decideOutcome();
-writeJson(files.agentRun, agentRun);
-console.log(`Outcome: ${agentRun.outcome}`);
+if (run.refusals.length > 0) {
+  console.log("Prepare refused the ticket, so no agent runs.");
+} else {
+  runAgent(run);
+  collectCommits(run);
+  const agentRun = decideOutcome();
+  writeJson(files.agentRun, agentRun);
+  console.log(`Outcome: ${agentRun.outcome}`);
+}
