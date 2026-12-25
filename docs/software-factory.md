@@ -221,6 +221,19 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 - **Review the PR as you would a stranger's.** Nothing the factory writes is merged without a human.
 - **If the label stays on the ticket** although no run is active, publish never ran. Remove the label by hand before you apply it again.
 
+### When a run opens no PR
+
+The run explains itself in a comment on the ticket and never tries again by itself. The comment names one of these outcomes:
+
+| Outcome         | Meaning                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------ |
+| `gave up`       | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
+| `limit reached` | The agent reached its time or spend limit                                                              |
+| `error`         | The agent or the run broke, or the agent left no valid result                                          |
+| `failed checks` | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
+
+If the agent committed anything, the commits are on the branch `factory/<ticket number>`, and you can continue there by hand. Otherwise nothing is pushed, and a branch with that name is from an earlier run. A new run always starts from the current `main` and replaces the branch.
+
 ### The size rule
 
 A ticket is small enough if all three are true:

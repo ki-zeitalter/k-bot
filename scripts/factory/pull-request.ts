@@ -3,24 +3,14 @@ import {
   agentItem,
   agentLine,
   agentMarkdown,
+  limitBody,
 } from "./agent-text.ts";
 import type { CommitChanges, TestChange } from "./commit-changes.ts";
 import type { PackageChange, PackageChanges } from "./package-changes.ts";
 import type { DoneResult } from "./result.ts";
 
-/** GitHub refuses a longer text. */
-const MAX_BODY_LENGTH = 65_536;
 /** Keeps the factory's own lists far below that limit, whatever the agent changed. */
 const MAX_LIST_LENGTH = 50;
-
-/** Cuts a text that is too long at its end, where only the agent's text is. */
-function limitBody(body: string): string {
-  if (body.length <= MAX_BODY_LENGTH) return body;
-  const notice = "…\n\nCut here, because GitHub allows no longer text.\n";
-  // The cut may split a character such as an emoji.
-  const start = body.slice(0, MAX_BODY_LENGTH - notice.length).toWellFormed();
-  return start + notice;
-}
 
 function limitList(items: string[]): string[] {
   const more = items.length - MAX_LIST_LENGTH;

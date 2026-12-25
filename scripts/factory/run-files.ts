@@ -15,9 +15,19 @@ export type Run = {
   startCommit: string;
 };
 
+/** A check after the agent that did not pass. */
+export type FailedCheck = {
+  name: string;
+  problem:
+    | "failed"
+    | "stopped at the time limit"
+    | "not run because of the time limit";
+};
+
 /** From the agent stage, for publish. */
 export type AgentRun =
   | { outcome: "done"; result: DoneResult }
+  | { outcome: "failed checks"; failedChecks: FailedCheck[] }
   | { outcome: "gave up"; result: GaveUpResult }
   | { outcome: "limit reached" | "error"; reason: string };
 
@@ -31,6 +41,8 @@ export function runFiles() {
     agentRun: join(dir, "agent-run.json"),
     /** The agent's commits as a git bundle; missing if there are none. */
     commits: join(dir, "commits.bundle"),
+    /** The clone for the checks after the agent, which the agent cannot see. */
+    checksRepo: join(dir, "checks"),
     /** Publish's own clone. */
     publishRepo: join(dir, "publish.git"),
     /** Files in here are attached to the Actions run, and therefore public. */
@@ -62,6 +74,11 @@ export function readAgentRun(): AgentRun {
   const file = runFiles().agentRun;
   if (!existsSync(file))
     return { outcome: "error", reason: "The agent stage failed." };
-  const agentRun: AgentRun = JSON.parse(readFileSync(file, "utf8"));
-  return agentRun;
+  try {
+    const agentRun: AgentRun = JSON.parse(readFileSync(file, "utf8"));
+    return agentRun;
+  } catch {
+    // The stage was stopped while it wrote the file.
+    return { outcome: "error", reason: "The agent stage failed." };
+  }
 }

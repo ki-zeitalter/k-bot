@@ -55,6 +55,17 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     ],
     [
       "POST",
+      /^\/issues\/(\d+)\/comments$/,
+      ([number], { body = "" }) => {
+        if (!state.tickets.has(Number(number))) return { status: 404 };
+        // GitHub's limit for the text of a comment.
+        if (body === "" || body.length > 65_536) return { status: 422 };
+        state.comments.push({ ticket: Number(number), body });
+        return { status: 201, body: { id: state.comments.length } };
+      },
+    ],
+    [
+      "POST",
       /^\/pulls$/,
       (_, { title = "", body = "", head = "", base = "" }) => {
         if (!branchExists(head) || !branchExists(base)) return { status: 422 };

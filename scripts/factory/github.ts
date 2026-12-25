@@ -42,6 +42,13 @@ export function connectToGitHub() {
       return html_url;
     },
 
+    /** Writes a comment on a ticket. */
+    async comment(ticket: number, body: string): Promise<void> {
+      const path = `/issues/${ticket}/comments`;
+      const response = await request("POST", path, { body });
+      if (!response.ok) throw new Error("GitHub did not add the comment: 404");
+    },
+
     /** Removes a label; it is fine if somebody has already removed it. */
     async removeLabel(ticket: number, label: string): Promise<void> {
       await request(

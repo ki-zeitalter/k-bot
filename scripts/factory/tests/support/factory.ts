@@ -28,6 +28,21 @@ const SANDBOX = fileURLToPath(new URL("sandbox.ts", import.meta.url));
 
 export const RUN_URL = `https://github.com/${REPOSITORY}/actions/runs/4711`;
 
+/**
+ * The project in the test repo. Its `check:all` fails on an invalid JSON file, as Prettier does in
+ * the real one, and if it sees any setting of the factory, such as the model key.
+ */
+const PROJECT = {
+  "README.md": "# Test repo\n",
+  "check.mjs": `import { readdirSync, readFileSync } from "node:fs";
+for (const file of readdirSync("."))
+  // The package files are the business of npm.
+  if (/^(?!package).*\\.json$/.test(file)) JSON.parse(readFileSync(file, "utf8"));
+if (Object.keys(process.env).some((name) => name.startsWith("FACTORY_")))
+  throw new Error("The checks see the factory's settings.");
+`,
+};
+
 export type RunOptions = {
   /** The ticket as it was when the label was applied. */
   ticket?: Partial<Ticket>;
@@ -102,7 +117,7 @@ export async function createFactory() {
     gitIn(clone, "commit", "--quiet", "--message", `Add to ${branch}`);
     gitIn(clone, "push", "--quiet", "origin", branch);
   }
-  push({ "README.md": "# Test repo\n" });
+  push(PROJECT);
 
   /** Applies the label to a ticket and runs the stages like the workflow does. */
   async function run(options: RunOptions = {}) {
