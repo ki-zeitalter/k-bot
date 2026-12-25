@@ -7,6 +7,8 @@ The software factory builds a spec ticket without a human present. The code owne
 - [Working with the factory](#working-with-the-factory)
 - [Emergency procedure](#emergency-procedure)
 
+The factory runs in the workflow **Factory implement** (`.github/workflows/factory-implement.yml`).
+
 This repo is public. Never write keys or amounts of money into tickets, commits or documentation.
 
 ## Settings
@@ -34,9 +36,13 @@ The time limit stops at 60 minutes because the whole job ends after 75, and the 
 
 The monthly spend limit is set only in the Console. GitHub does not know it.
 
+A run checks these settings first. If one is missing or invalid, it stops, names the setting in its log and leaves the label on the ticket.
+
 ## Setup
 
 You need to be the owner of `ki-zeitalter/k-bot` and an admin of the Claude Console organization that pays for the factory. Do these steps in a browser on the host, in this order. The Agent Dev Container's token cannot do them, and no key should enter that container.
+
+Finish steps 1 to 4 before the workflow is on `main`. GitHub creates an environment that a workflow names but that does not exist, and creates it without protection.
 
 ### 1. Create the GitHub App
 
@@ -219,7 +225,21 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 - **Claude never applies a `factory:` label**, not even when asked to. In the Agent Dev Container it acts with your account, so GitHub cannot tell the two of you apart.
 - **The label approves one version.** Later edits do not reach the run. To use them, wait for the run to end and apply the label again.
 - **Review the PR as you would a stranger's.** Nothing the factory writes is merged without a human.
+- **If the comment says only that the run was blocked**, the model key was in the agent's commits or report. Nothing was pushed or attached. The agent had no reason to copy the key, so replace it and look at the ticket's text before you start another run.
 - **If the label stays on the ticket** although no run is active, publish never ran. Remove the label by hand before you apply it again.
+
+### What happens in a run
+
+1. **Trust check**: decides whether the run starts at all. A second run for the same ticket then waits until the first has ended; runs for different tickets work in parallel. Only one run per ticket can wait: a third replaces it.
+2. **Prepare**: reads the ticket, or refuses it.
+3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers that reach only the model's API and the npm registry.
+4. **Publish**: starts after the last container has stopped, and only then gets the App's token. It opens the PR or reports to the ticket.
+
+A run ends after 75 minutes at the latest. The agent stage is stopped after 70, so that publish can still report.
+
+The factory image adds to the Agent Dev Container's image what is in `.devcontainer/factory/`: a shorter allowlist, Chromium, and settings that let Claude Code run without permission checks. The version of Claude Code is in `.devcontainer/factory/claude-code-version`; those of Repowise and Playwright are the project's own.
+
+If you cancel a run, nothing is published and the label stays.
 
 ### Whose text the agent reads
 
@@ -270,7 +290,7 @@ If in doubt, split the ticket and label the parts one after the other. A run ref
 
 Use it if a key may have leaked, the factory posts or pushes something it should not, or runs start that you did not start. Keep to this order: stop first, clean up last. Assume that anything that was public for a moment has been copied; deleting it does not make a key safe again.
 
-1. **Disable the workflow.** In the repo, open **Actions**, click the factory's workflow in the left sidebar, open the **...** menu and click **Disable workflow**. This does not stop runs that have already started: open each queued or running one and click **Cancel workflow**.
+1. **Disable the workflow.** In the repo, open **Actions**, click **Factory implement** in the left sidebar, open the **...** menu and click **Disable workflow**. This does not stop runs that have already started: open each queued or running one and click **Cancel workflow**.
 2. **Revoke the model key.** In the Console, open [API keys](https://platform.claude.com/keys/api-keys) and delete the key `k-bot-factory`. **Disable** also stops it, but can be undone.
 3. **Suspend the App.** Click your profile picture, then **Settings** > **Applications** > **Installed GitHub Apps** > **Configure** next to the App > **Suspend**.
 4. **Delete what was published**: the comment, or the PR's branch after closing the PR. If the text is in a log or an attached file, delete the Actions run: **...** menu next to the run > **Delete workflow run**. Save what you need for the investigation first, outside the repo.
@@ -280,5 +300,5 @@ To start again after finding the cause:
 1. If the App key may have leaked, create a new one, replace the secret `FACTORY_APP_PRIVATE_KEY`, and delete the old key on the page where you created it ([step 2](#2-create-the-apps-key-and-install-the-app)).
 2. Create a new model key as in [step 3](#3-create-the-environment-and-the-model-key) and replace the secret `FACTORY_MODEL_KEY`.
 3. Unsuspend the App on the page where you suspended it.
-4. Open the workflow under **Actions** and click **Enable workflow**.
+4. Open **Factory implement** under **Actions** and click **Enable workflow**.
 5. Remove `factory:implement` from tickets that still have it.

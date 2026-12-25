@@ -259,8 +259,9 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       /^\/pulls$/,
       (_, { title = "", body = "", head = "", base = "" }) => {
         if (!branchExists(head) || !branchExists(base)) return { status: 422 };
-        if (title === "" || Array.from(body).length > 65_536)
+        if (title === "" || Array.from(title).length > 256)
           return { status: 422 };
+        if (Array.from(body).length > 65_536) return { status: 422 };
         if (openPullRequests(head).some(({ fork }) => !fork))
           return { status: 422 };
         const pullRequest = { title, body, head, base };

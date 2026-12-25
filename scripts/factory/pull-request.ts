@@ -1,7 +1,7 @@
 import {
   agentCode,
   agentItem,
-  agentLine,
+  agentTitle,
   agentMarkdown,
   limitBody,
 } from "./agent-text.ts";
@@ -67,16 +67,18 @@ function describePackages(changes: PackageChanges): string[] {
 export function describePullRequest(options: {
   ticket: number;
   runUrl: string;
+  /** Says whether the transcript is attached. */
+  transcriptNote: string;
   result: DoneResult;
   changes: CommitChanges;
 }): { title: string; body: string } {
-  const { ticket, runUrl, result, changes } = options;
+  const { ticket, runUrl, transcriptNote, result, changes } = options;
   const reviewer = result.reviewedBySubAgents
     ? "Sub-agents did the self-review."
     : "The agent reviewed its work without sub-agents.";
   const sections = [
     `Closes #${ticket}`,
-    `Written by the factory task \`implement\` for #${ticket} in [this Actions run](${runUrl}). ${reviewer}`,
+    `Written by the factory task \`implement\` for #${ticket} in [this Actions run](${runUrl}). ${transcriptNote} ${reviewer}`,
     ...listSection("Packages", describePackages(changes.packages)),
     ...listSection(
       "Changed and deleted tests",
@@ -94,7 +96,7 @@ export function describePullRequest(options: {
     `## Description\n\n${agentMarkdown(result.pullRequest.description)}`,
   ];
   return {
-    title: agentLine(result.pullRequest.title) || `Implement #${ticket}`,
+    title: agentTitle(result.pullRequest.title) || `Implement #${ticket}`,
     body: limitBody(`${sections.join("\n\n")}\n`),
   };
 }

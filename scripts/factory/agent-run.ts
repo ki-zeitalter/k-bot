@@ -13,6 +13,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
+import { forLog } from "./log.ts";
 import { parseResult, resultSchema } from "./result.ts";
 import {
   readRun,
@@ -22,6 +23,8 @@ import {
   type Run,
 } from "./run-files.ts";
 import { runInSandbox } from "./sandbox.ts";
+import { requireSecrets } from "./secrets.ts";
+import { readTranscript } from "./transcript.ts";
 
 /** The agents that FACTORY_AGENT can name, and the settings each adapter gets. */
 const AGENT_SETTINGS = new Map([["fake", ["FACTORY_FAKE_SCENARIO"]]]);
@@ -131,6 +134,21 @@ async function collectCommits(run: Run): Promise<void> {
     copyFileSync(outputs.commits, files.commits);
 }
 
+/** Keeps the transcript for publish, which attaches it to the Actions run. */
+async function collectTranscript(): Promise<void> {
+  if (!isAgentFile(outputs.transcript)) return;
+  try {
+    const agent = requireEnv("FACTORY_AGENT");
+    writeFileSync(
+      files.transcript,
+      await readTranscript(agent, outputs.transcript),
+    );
+  } catch (error) {
+    // Without knowing that the cost figures are gone, it cannot be published. The work still can.
+    console.error(forLog(`No transcript: ${messageOf(error)}`));
+  }
+}
+
 /** The outcome before the checks. */
 function readOutcome(): AgentRun {
   if (!isAgentFile(outputs.outcome))
@@ -174,6 +192,7 @@ async function work(run: Run): Promise<AgentRun> {
       reason: "The dependencies could not be installed.",
     };
   await runAgent(run);
+  await collectTranscript();
   await collectCommits(run);
   return decideOutcome(run);
 }
@@ -186,6 +205,7 @@ const run = readRun();
 if (run.refusals.length > 0) {
   console.log("Prepare refused the ticket, so no agent runs.");
 } else {
+  requireSecrets();
   cloneForChecks();
   const agentRun = await work(run);
   writeJson(files.agentRun, agentRun);
