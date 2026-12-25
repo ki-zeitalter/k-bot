@@ -99,7 +99,7 @@ describe("who may start a run", () => {
     const list = "scripts/factory/trusted-authors.json";
     const factory = await createFactory();
     factory.push({ [list]: `["${STRANGER}"]` }, "other-branch");
-    await factory.run({ labelledBy: STRANGER });
+    await factory.run({ labelledBy: STRANGER, checkout: "other-branch" });
     expect(factory.github.pullRequests).toEqual([]);
 
     factory.push({ [list]: `["${TRUSTED_AUTHOR}", "${STRANGER}"]` });
@@ -118,6 +118,7 @@ describe("the ticket", () => {
       {
         author: STRANGER,
         edits: [{ at: at("11:00"), by: TRUSTED_AUTHOR, body: "Checked" }],
+        renames: [{ at: at("11:00"), by: TRUSTED_AUTHOR, title: "Checked" }],
       },
     ],
     [
@@ -132,6 +133,10 @@ describe("the ticket", () => {
     [
       "edited by an unknown account",
       { edits: [{ at: at("11:00"), by: null, body: "Changed" }] },
+    ],
+    [
+      "edited, but GitHub does not list the edits",
+      { ...edit("11:00", TRUSTED_AUTHOR), editsUnknown: true },
     ],
     [
       "renamed by a stranger",
@@ -167,6 +172,13 @@ describe("the ticket", () => {
       labelledText: { body: "Changed" },
     });
     expectRefusal(outcome, /body/);
+  });
+
+  test("is accepted if a trusted author edited it in the second of the label", async () => {
+    const { seenByAgent } = await runFactory({
+      ticket: edit("12:00:00", TRUSTED_AUTHOR),
+    });
+    expect(seenByAgent).toContain("Edited at 12:00:00");
   });
 
   test("is accepted if the last edits are by a trusted author", async () => {
@@ -227,8 +239,17 @@ describe("the ticket", () => {
     expect(seenByAgent).not.toContain("After this run's label");
   });
 
-  test("is refused if the time of the label cannot be determined", async () => {
-    const outcome = await runFactory({ ticket: { triggers: [] } });
+  test.each([
+    ["GitHub lists no label", []],
+    [
+      "somebody else applied the label again at once",
+      [
+        { at: at("12:00:00"), by: TRUSTED_AUTHOR },
+        { at: at("12:00:03"), by: STRANGER },
+      ],
+    ],
+  ])("is refused if %s", async (_, triggers) => {
+    const outcome = await runFactory({ ticket: { triggers } });
     expectRefusal(outcome, /when the label was applied/);
   });
 });

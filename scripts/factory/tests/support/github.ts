@@ -31,6 +31,8 @@ export type Ticket = Text & {
   title: string;
   body: string | null;
   edits?: { at: string; by: Account; body: string }[];
+  /** GitHub says when and by whom the body was last edited, but lists no edits. */
+  editsUnknown?: boolean;
   renames?: { at: string; by: Account; title: string }[];
   /** Every time the trigger label was applied. */
   triggers?: { at: string; by: Account }[];
@@ -98,7 +100,7 @@ const queries: Record<string, (ticket: Ticket) => unknown[] | object> = {
   }),
   // Newest first. Once a text was edited, its first version is listed as well.
   Edits: (ticket) => {
-    if (!ticket.edits?.length) return [];
+    if (!ticket.edits?.length || ticket.editsUnknown) return [];
     const { author, createdAt } = describeText(ticket);
     return [
       { editedAt: createdAt, editor: author, diff: ticket.body ?? "" },

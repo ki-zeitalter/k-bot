@@ -221,6 +221,18 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 - **Review the PR as you would a stranger's.** Nothing the factory writes is merged without a human.
 - **If the label stays on the ticket** although no run is active, publish never ran. Remove the label by hand before you apply it again.
 
+### Whose text the agent reads
+
+The accounts in `scripts/factory/trusted-authors.json` on `main` are the trusted authors. Only they can start or re-run a run; for anyone else, the run ends with a note in its log and leaves the label on the ticket.
+
+The agent gets only text that a trusted author wrote and last edited:
+
+- **The ticket**, as it was when it was labelled. If somebody else wrote it, or last changed its title or body, the run refuses it.
+- **Comments** from before the label. All others are left out, including those edited after the label.
+- **The parent's title and body.** If it was edited after the label or by somebody else, the run refuses the ticket.
+
+HTML comments and invisible characters are removed, even from code blocks. A refused run explains the reason on the ticket and removes the label. If you edited the ticket while applying the label, apply it again.
+
 ### The size rule
 
 A ticket is small enough if all three are true:

@@ -38,6 +38,8 @@ export type RunOptions = {
   /** The label that was applied, if not the trigger label. */
   label?: string;
   labelledBy?: string;
+  /** The branch the workflow has checked out, if not `main`. */
+  checkout?: string;
   /** Title or body in the label event, if they differ from the ticket's at that time. */
   labelledText?: { title?: string; body?: string };
   /** Who pressed "Re-run", and whether only for failed jobs, which skips the trust check. */
@@ -135,6 +137,7 @@ export async function createFactory() {
     const dir = mkdtempSync(join(root, "run-"));
     const checkout = join(dir, "checkout");
     gitIn(dir, "clone", "--quiet", remote, checkout);
+    gitIn(checkout, "checkout", "--quiet", options.checkout ?? "main");
     const eventFile = join(dir, "event.json");
     writeFileSync(
       eventFile,
