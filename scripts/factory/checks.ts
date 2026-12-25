@@ -1,5 +1,6 @@
 // The checks after the agent. They run in the container, on a clone that contains only what the
 // agent committed, and without any settings or keys.
+import { fileURLToPath } from "node:url";
 import { createGit } from "./git.ts";
 import { importCommits } from "./commits.ts";
 import { runFiles, type FailedCheck, type Run } from "./run-files.ts";
@@ -15,21 +16,13 @@ type Check = { name: string; command: string[] };
 
 const files = runFiles();
 
-/** The Repowise gates: the same commands as in CI. "Could not evaluate" is an exit code, too. */
-function repowiseChecks(run: Run): Check[] {
-  const gate = (name: string) => [
-    "env",
-    "REPOWISE_OFFLINE=1",
-    "DO_NOT_TRACK=1",
-    "repowise",
-    name,
-    "check",
-    `${run.startCommit}...HEAD`,
-  ];
-  return [
-    { name: "Repowise health", command: gate("health") },
-    { name: "Repowise security", command: gate("security") },
-  ];
+/** Repowise health and security, called as in CI but always in `main`'s version. */
+function repowiseCheck(run: Run): Check {
+  const gate = fileURLToPath(new URL("../repowise-gate.ts", import.meta.url));
+  return {
+    name: "Repowise health and security",
+    command: ["node", gate, run.startCommit, "HEAD"],
+  };
 }
 
 /**
@@ -38,7 +31,7 @@ function repowiseChecks(run: Run): Check[] {
  */
 function listChecks(run: Run): Check[] {
   return [
-    ...repowiseChecks(run),
+    repowiseCheck(run),
     { name: "Installing the dependencies", command: ["npm", "ci"] },
     { name: "`check:all`", command: ["npm", "run", "check:all"] },
   ];

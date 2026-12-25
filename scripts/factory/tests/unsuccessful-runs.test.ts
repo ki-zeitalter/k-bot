@@ -127,12 +127,12 @@ test("files the agent did not commit do not influence the checks", async () => {
 });
 
 test.each([
-  ["health", 1, "- Repowise health"],
-  ["security", 1, "- Repowise security"],
-  ["security", 2, "- Repowise security"],
+  ["health", 1],
+  ["security", 1],
+  ["security", 2],
 ])(
   "Repowise %s ending with exit code %i counts as a failed check",
-  async (gate, exitCode, line) => {
+  async (gate, exitCode) => {
     const factory = await createFactory();
     factory.push({
       "fake-repowise.json": JSON.stringify({ [gate]: exitCode }),
@@ -141,7 +141,7 @@ test.each([
 
     const report = expectReport(factory, "failed checks");
     expectCommitsPushed(factory, report);
-    expect(report).toContain(line);
+    expect(report).toContain("- Repowise health and security");
     expect(report).not.toContain("check:all");
   },
 );

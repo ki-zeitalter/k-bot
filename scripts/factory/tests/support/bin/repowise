@@ -1,20 +1,25 @@
 #!/usr/bin/env node
-// Stand-in for Repowise in the container: `repowise health|security check <base>...<head>`. Like the
-// real one, it ends with 2 if it cannot evaluate the range. A file `fake-repowise.json` in the repo
-// gives another exit code, such as `{ "health": 1 }` for a finding.
+// Stand-in for Repowise in the container, as far as scripts/repowise-gate.ts uses it. A committed
+// file `fake-repowise.json` gives other exit codes than 0, such as `{ "health": 1 }` for a finding.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
-const [gate, command, range] = process.argv.slice(2);
-const answers = existsSync("fake-repowise.json")
-  ? JSON.parse(readFileSync("fake-repowise.json", "utf8"))
-  : {};
-try {
-  if (command !== "check") throw new Error(`Unknown command: ${command}`);
-  const count = execFileSync("git", ["rev-list", "--count", range]);
-  if (Number(count) === 0) throw new Error("The range is empty.");
-  process.exitCode = answers[gate] ?? 0;
-} catch (error) {
-  console.error(error);
-  process.exitCode = 2;
+const args = process.argv.slice(2);
+if (args[0] === "--version") {
+  const pinned = new URL("../../../../repowise-version", import.meta.url);
+  console.log(`repowise, version ${readFileSync(pinned, "utf8").trim()}`);
+} else {
+  const [name, , change] = args;
+  const cwd = args[args.indexOf("--path") + 1];
+  const git = (...gitArgs) =>
+    execFileSync("git", gitArgs, { cwd, encoding: "utf8" }).trim();
+  const head = change.split("...")[1];
+
+  // An empty change would mean that the agent's commits did not reach the check.
+  let status = git("rev-list", "--count", change) === "0" ? 2 : 0;
+  if (git("ls-tree", "--name-only", head).includes("fake-repowise.json"))
+    status = JSON.parse(git("show", `${head}:fake-repowise.json`))[name] ?? 0;
+  const report = { gate: { passed: status === 0, failing: [] }, findings: [] };
+  console.log(JSON.stringify(report));
+  process.exitCode = status;
 }

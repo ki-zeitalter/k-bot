@@ -29,27 +29,15 @@ const SANDBOX = fileURLToPath(new URL("sandbox.ts", import.meta.url));
 export const RUN_URL = `https://github.com/${REPOSITORY}/actions/runs/4711`;
 
 /**
- * The project in the test repo. Its `check:all` fails on invalid JSON files, as Prettier does in the
- * real one, and if it sees any setting of the factory, such as the model key.
+ * The project in the test repo. Its `check:all` fails on an invalid JSON file, as Prettier does in
+ * the real one, and if it sees any setting of the factory, such as the model key.
  */
 const PROJECT = {
   "README.md": "# Test repo\n",
-  "package.json": JSON.stringify({
-    name: "test-repo",
-    version: "0.0.0",
-    private: true,
-    scripts: { "check:all": "node check.mjs" },
-  }),
-  "package-lock.json": JSON.stringify({
-    name: "test-repo",
-    version: "0.0.0",
-    lockfileVersion: 3,
-    requires: true,
-    packages: { "": { name: "test-repo", version: "0.0.0" } },
-  }),
   "check.mjs": `import { readdirSync, readFileSync } from "node:fs";
 for (const file of readdirSync("."))
-  if (file.endsWith(".json")) JSON.parse(readFileSync(file, "utf8"));
+  // The package files are the business of npm.
+  if (/^(?!package).*\\.json$/.test(file)) JSON.parse(readFileSync(file, "utf8"));
 if (Object.keys(process.env).some((name) => name.startsWith("FACTORY_")))
   throw new Error("The checks see the factory's settings.");
 `,

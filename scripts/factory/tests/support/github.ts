@@ -13,7 +13,8 @@ type Handler = (
 
 /**
  * A recording fake of the GitHub API. Its state is public, so tests arrange and assert on it
- * directly. Like GitHub, it lets only the App's token write, and refuses a PR without a branch.
+ * directly. Like GitHub, it lets only the App's token write, and refuses a PR without a branch or
+ * title, or with a text that is too long.
  */
 export async function startFakeGitHub(branchExists: (name: string) => boolean) {
   const state = {
@@ -68,6 +69,8 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       /^\/pulls$/,
       (_, { title = "", body = "", head = "", base = "" }) => {
         if (!branchExists(head) || !branchExists(base)) return { status: 422 };
+        if (title === "" || Array.from(body).length > 65_536)
+          return { status: 422 };
         state.pullRequests.push({ title, body, head, base });
         const number = 1000 + state.pullRequests.length;
         const html_url = `https://github.com/${REPOSITORY}/pull/${number}`;

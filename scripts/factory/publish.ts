@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import { actionsRunUrl, requireEnv, TRIGGER_LABEL } from "./actions.ts";
 import { importCommits } from "./commits.ts";
 import { decide } from "./decision.ts";
+import { readCommitChanges } from "./commit-changes.ts";
 import { createGit } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
 import { describePullRequest } from "./pull-request.ts";
@@ -66,16 +67,21 @@ async function publish(run: Run): Promise<void> {
   const hasCommits = importAgentCommits(git, run, branch);
 
   const decision = decide({ agentRun: readAgentRun(), hasCommits });
+  // Before the push, so that a failure here pushes nothing.
+  const pullRequest =
+    decision.pullRequest &&
+    describePullRequest({
+      ticket: run.ticket,
+      runUrl: actionsRunUrl(),
+      result: decision.pullRequest,
+      changes: readCommitChanges(git, run.startCommit, `refs/heads/${branch}`),
+    });
   // Replaces the branch of an earlier run.
   if (decision.push)
     git("push", "--quiet", "--force", "origin", `refs/heads/${branch}`);
-  if (decision.pullRequest) {
+  if (pullRequest) {
     const url = await github.openPullRequest({
-      ...describePullRequest({
-        ticket: run.ticket,
-        runUrl: actionsRunUrl(),
-        result: decision.pullRequest,
-      }),
+      ...pullRequest,
       head: branch,
       base: "main",
     });

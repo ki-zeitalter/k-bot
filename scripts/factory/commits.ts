@@ -12,7 +12,7 @@ export function importCommits(
   branch: string,
 ): void {
   try {
-    git("fetch", "--quiet", bundle, `+HEAD:refs/heads/${branch}`);
+    git("fetch", "--quiet", "--no-tags", bundle, `+HEAD:refs/heads/${branch}`);
     git("merge-base", "--is-ancestor", run.startCommit, `refs/heads/${branch}`);
   } catch (error) {
     throw new Error(

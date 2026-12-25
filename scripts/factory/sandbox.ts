@@ -14,8 +14,8 @@ export type SandboxResult =
  *
  *     <program> --mount <dir> --cwd <dir> [--env <NAME>]... -- <command> <args>...
  *
- * - `--mount` is writable inside, under the same path as outside. So is this folder with the
- *   factory's scripts, but read-only. Nothing else from outside is visible.
+ * - `--mount` is writable inside, under the same path as outside. So is the folder
+ *   `scripts/` that this file is in, but read-only. Nothing else from outside is visible.
  * - `--env` passes on one variable by name. The command sees no others from outside.
  * - Every call is a new container; only files in `--mount` last from one to the next.
  * - It ends with the command's exit code, and not with 0 if the container did not start.
