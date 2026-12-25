@@ -1,10 +1,8 @@
 // What the agent's commits changed about tests and packages, read from the commits themselves and
 // not from the agent's report. Everything read here is the agent's input: names and contents may be
 // malformed on purpose.
-import type { createGit } from "./git.ts";
+import type { Git } from "./git.ts";
 import { readPackageChanges, type PackageChanges } from "./package-changes.ts";
-
-type Git = ReturnType<typeof createGit>;
 
 export type TestChange =
   | { kind: "deleted" | "changed"; path: string }

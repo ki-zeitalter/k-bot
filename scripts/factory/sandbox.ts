@@ -1,5 +1,9 @@
 import { spawn } from "node:child_process";
 import { requireEnv } from "./actions.ts";
+import { copyToLog } from "./log.ts";
+
+/** How long to wait for the rest of the output once the container has stopped. */
+const OUTPUT_LIMIT_MS = 5000;
 
 /** How long the container may take to stop after its time limit. */
 const STOP_LIMIT_MS = 30_000;
@@ -8,7 +12,8 @@ export type SandboxResult =
   { ended: "by itself"; exitCode: number } | { ended: "at time limit" };
 
 /**
- * Runs a command in the factory container and returns once the container has stopped.
+ * Runs a command in the factory container and returns once the container has stopped. Its output
+ * goes to the log, made safe by `log.ts`.
  *
  * FACTORY_SANDBOX is the program that starts the container:
  *
@@ -37,10 +42,13 @@ export function runInSandbox(options: {
     const child = spawn(
       program,
       ["--mount", mount, "--cwd", cwd, ...env, "--", ...command],
-      { stdio: ["ignore", "inherit", "inherit"] },
+      { stdio: ["ignore", "pipe", "pipe"] },
     );
+    copyToLog(child.stdout, process.stdout);
+    copyToLog(child.stderr, process.stderr);
     let timedOut = false;
     let stopTimer: NodeJS.Timeout | undefined;
+    let outputTimer: NodeJS.Timeout | undefined;
     const limitTimer =
       timeLimitMs === undefined
         ? undefined
@@ -61,8 +69,16 @@ export function runInSandbox(options: {
       clearTimers();
       reject(error);
     });
-    child.on("exit", (status) => {
+    child.on("exit", () => {
       clearTimers();
+      // A process that outlived the container program could keep the output open.
+      outputTimer = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, OUTPUT_LIMIT_MS);
+    });
+    child.on("close", (status) => {
+      clearTimeout(outputTimer);
       if (timedOut) {
         console.log(`${command[0]} was stopped at its time limit.`);
         resolve({ ended: "at time limit" });

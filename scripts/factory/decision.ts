@@ -4,6 +4,8 @@ import type { RefusedChange } from "./refused-changes.ts";
 import type { AgentRun } from "./run-files.ts";
 
 export type Situation = {
+  /** Whether the model key is in the commits or in text or files to be published. */
+  keyFound: boolean;
   agentRun: AgentRun;
   /** Whether the agent left commits that can be pushed. */
   hasCommits: boolean;
@@ -20,6 +22,8 @@ export type Decision = {
   push: boolean;
   /** The result to open a PR with, if there is to be one. */
   pullRequest?: DoneResult;
+  /** The run ends without a trace of the agent's work: no push, no attachment, no text of it. */
+  blocked?: true;
   /** What to explain on the ticket, if anything. */
   report?: Report;
   /** Whether the commits are attached to the Actions run, which makes them public. */
@@ -28,7 +32,8 @@ export type Decision = {
 
 /** The first matching row applies, so rows that prevent a push belong at the top. */
 export function decide(situation: Situation): Decision {
-  const { agentRun, hasCommits, refusedChanges } = situation;
+  const { keyFound, agentRun, hasCommits, refusedChanges } = situation;
+  if (keyFound) return { push: false, blocked: true };
   if (refusedChanges.length > 0)
     return {
       push: false,

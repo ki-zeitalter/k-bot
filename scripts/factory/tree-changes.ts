@@ -1,6 +1,4 @@
-import type { createGit } from "./git.ts";
-
-type Git = ReturnType<typeof createGit>;
+import type { Git } from "./git.ts";
 
 /** A file in a commit. */
 export type TreeFile = {

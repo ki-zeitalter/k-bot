@@ -1,4 +1,5 @@
 import { requireEnv } from "./actions.ts";
+import { forLog } from "./log.ts";
 
 export type GitHub = ReturnType<typeof connectToGitHub>;
 
@@ -59,7 +60,7 @@ export function connectToGitHub() {
     });
     if (!response.ok && response.status !== 404)
       throw new Error(
-        `GitHub answered ${response.status} to ${method} ${path}: ${await response.text()}`,
+        `GitHub answered ${response.status} to ${method} ${path}:\n${forLog(await response.text())}`,
       );
     return response;
   }
@@ -90,7 +91,7 @@ export function connectToGitHub() {
     // An answer can have both errors and data with gaps, which must not be mistaken for facts.
     if (answer.errors || !repository)
       throw new Error(
-        `GitHub did not answer the query ${name}: ${JSON.stringify(answer.errors)}`,
+        `GitHub did not answer the query ${name}:\n${forLog(JSON.stringify(answer.errors))}`,
       );
     return repository;
   }

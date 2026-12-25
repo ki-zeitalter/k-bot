@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { DUMMY_MODEL_KEY } from "../agents/fake/fake-agent.ts";
 import { SCRIPT_FILE, type Script } from "../agents/fake/scenarios/scripted.ts";
 import { createFactory, type RunOptions } from "./support/factory.ts";
 
@@ -60,7 +61,7 @@ function expectRefused({
   expect(pushed).toBe(false);
   expect(factory.github.pullRequests).toEqual([]);
   expect(factory.github.labels.get(30)).toEqual(["ready-for-agent"]);
-  expect(attachments).toEqual(["refused-changes.patch"]);
+  expect(attachments).toEqual(["refused-changes.patch", "transcript.txt"]);
   return [...report.matchAll(/^- `+ ?(.*?) ?`+: /gm)].map(
     ([, path]) => path ?? "",
   );
@@ -73,7 +74,7 @@ function expectAccepted({
 }: Awaited<ReturnType<typeof run>>) {
   expect(factory.github.comments, log).toEqual([]);
   expect(factory.github.pullRequests).toHaveLength(1);
-  expect(attachments).toEqual([]);
+  expect(attachments).toEqual(["transcript.txt"]);
 }
 
 /** A clone of `main` in which the code owner applies a patch by hand. */
@@ -339,4 +340,57 @@ git checkout -q factory/30; git merge -q --no-ff -m Merge side; printf 'a\\0b' >
   git("apply", join(result.attachmentsDir, "refused-changes.patch"));
   expect(readFileSync(join(clone, "side.txt"), "utf8")).toBe("side\n");
   expect(readFileSync(join(clone, "CLAUDE.md"), "utf8")).toBe("a\0b");
+});
+
+test.each<[string, Script["steps"]]>([
+  [
+    "in the refused file",
+    [{ files: { "CLAUDE.md": `The key is ${DUMMY_MODEL_KEY}\n` } }],
+  ],
+  [
+    "in another file, removed later",
+    [
+      { files: { "CLAUDE.md": "Changed\n", "key.txt": DUMMY_MODEL_KEY } },
+      { files: { "key.txt": null } },
+    ],
+  ],
+  [
+    "in a binary file, which a patch encodes",
+    [
+      {
+        files: {
+          "CLAUDE.md": "Changed\n",
+          "key.bin": `\0\u0001${DUMMY_MODEL_KEY}`,
+        },
+      },
+    ],
+  ],
+])(
+  "a refused change with the model key %s is blocked, without a patch",
+  async (_, steps) => {
+    // The script on `main` has the key too, but the search covers only what the agent committed.
+    const { factory, pushed, attachments, log } = await runScript({ steps });
+
+    expect(attachments).toEqual([]);
+    expect(pushed).toBe(false);
+    expect(factory.github.pullRequests).toEqual([]);
+    expect(factory.github.comments).toHaveLength(1);
+    const report = factory.github.comments[0]?.body;
+    expect(report).toContain("The factory run was blocked.");
+    expect(report).not.toMatch(/refused|CLAUDE/);
+    expect(log).not.toContain(DUMMY_MODEL_KEY);
+  },
+);
+
+test("the patch disables closing keywords in commit messages", async () => {
+  const result = await runScript({
+    steps: [
+      { run: "echo x > CLAUDE.md; git add .; git commit -qm 'Fixes #7'" },
+    ],
+  });
+
+  expect(expectRefused(result)).toEqual(["CLAUDE.md"]);
+  expect(result.readAttachment("refused-changes.patch")).not.toMatch(
+    /fixes #7/i,
+  );
 });

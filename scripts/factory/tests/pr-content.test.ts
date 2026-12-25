@@ -119,7 +119,7 @@ test("new and updated packages are listed, whatever the agent claims", async () 
   expect(section(body, "Packages")).toBe(
     [
       "- new: `added` `3.0.0`",
-      "- new: `@scope/tool` `^4.0.0`, locked at `4.5.6` (development)",
+      "- new: `@\u200Bscope/tool` `^4.0.0`, locked at `4.5.6` (development)",
       "- new: `promoted` `1.0.0` (development)",
       "- updated: `updated` `1.0.0` to `2.0.0`",
       "- updated: `repointed` `1.0.0`, same version from a different source or with a different checksum (development)",

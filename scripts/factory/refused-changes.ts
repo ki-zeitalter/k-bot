@@ -1,10 +1,8 @@
 // Changes that agents may not make, because they would loosen the rules the agents run under
 // (ADR 0004). Everything read here is the agent's input and may be malformed on purpose.
 import { isDeepStrictEqual } from "node:util";
-import type { createGit } from "./git.ts";
+import type { Git } from "./git.ts";
 import { readTreeChanges, type TreeFile } from "./tree-changes.ts";
-
-type Git = ReturnType<typeof createGit>;
 
 export type RefusedChange = { path: string; reason: string };
 

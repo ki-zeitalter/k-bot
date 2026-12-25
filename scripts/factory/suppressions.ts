@@ -1,11 +1,9 @@
 // Comments and code that switch off a check for a part of the project. They are found line by line
 // in the text, without parsing it: a string with such a comment in it counts too, but nothing can
 // hide one by confusing a parser.
-import type { createGit } from "./git.ts";
+import type { Git } from "./git.ts";
 import { isTestFile } from "./commit-changes.ts";
 import { readTreeChanges, type TreeFile } from "./tree-changes.ts";
-
-type Git = ReturnType<typeof createGit>;
 
 export type Suppression = { path: string; what: string; line: string };
 
