@@ -101,6 +101,7 @@ describe("who may start a run", () => {
     factory.push({ [list]: `["${STRANGER}"]` }, "other-branch");
     await factory.run({ labelledBy: STRANGER, checkout: "other-branch" });
     expect(factory.github.pullRequests).toEqual([]);
+    expect(factory.github.comments).toEqual([]);
 
     factory.push({ [list]: `["${TRUSTED_AUTHOR}", "${STRANGER}"]` });
     await factory.run({ labelledBy: STRANGER });
