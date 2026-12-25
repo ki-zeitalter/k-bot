@@ -1,0 +1,25 @@
+// What a stage learns from GitHub Actions: its environment and the label event.
+import { readFileSync } from "node:fs";
+
+export const TRIGGER_LABEL = "factory:implement";
+
+/** The parts of an `issues` / `labeled` event that the factory uses. */
+export type LabelEvent = {
+  issue: { number: number; title: string; body: string | null };
+};
+
+export function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`The environment variable ${name} is missing.`);
+  return value;
+}
+
+export function readLabelEvent(): LabelEvent {
+  const file = requireEnv("GITHUB_EVENT_PATH");
+  const event: LabelEvent = JSON.parse(readFileSync(file, "utf8"));
+  return event;
+}
+
+export function actionsRunUrl(): string {
+  return `${requireEnv("GITHUB_SERVER_URL")}/${requireEnv("GITHUB_REPOSITORY")}/actions/runs/${requireEnv("GITHUB_RUN_ID")}`;
+}

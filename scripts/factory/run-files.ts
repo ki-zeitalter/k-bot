@@ -1,0 +1,67 @@
+// The files that the stages of one run pass on to each other, in the folder FACTORY_RUN_DIR.
+//
+// Only the subfolder `agent/` is visible inside the container. Everything in it may have been
+// manipulated once the agent has run, so publish uses nothing from there: the agent stage checks
+// and copies what publish needs.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { requireEnv } from "./actions.ts";
+import type { DoneResult, GaveUpResult } from "./result.ts";
+
+/** From prepare, for the other stages. */
+export type Run = {
+  ticket: number;
+  /** The commit of `main` the agent starts from. */
+  startCommit: string;
+};
+
+/** From the agent stage, for publish. */
+export type AgentRun =
+  | { outcome: "done"; result: DoneResult }
+  | { outcome: "gave up"; result: GaveUpResult }
+  | { outcome: "limit reached" | "error"; reason: string };
+
+export function runFiles() {
+  const dir = resolve(requireEnv("FACTORY_RUN_DIR"));
+  const agentDir = join(dir, "agent");
+  return {
+    /** Holds a `Run`. */
+    run: join(dir, "run.json"),
+    /** Holds an `AgentRun`; missing if the agent stage failed. */
+    agentRun: join(dir, "agent-run.json"),
+    /** The agent's commits as a git bundle; missing if there are none. */
+    commits: join(dir, "commits.bundle"),
+    /** Publish's own clone. */
+    publishRepo: join(dir, "publish.git"),
+    /** Files in here are attached to the Actions run, and therefore public. */
+    attachments: join(dir, "attachments"),
+
+    agentDir,
+    /** The agent's clone, without a remote. */
+    repo: join(agentDir, "repo"),
+    /** Texts for the agent. */
+    input: join(agentDir, "input"),
+    ticket: join(agentDir, "input", "ticket.md"),
+    prompt: join(agentDir, "input", "prompt.md"),
+    resultSchema: join(agentDir, "input", "result-schema.json"),
+    /** Written inside the container. */
+    output: join(agentDir, "output"),
+  };
+}
+
+export function writeJson(file: string, value: unknown): void {
+  writeFileSync(file, `${JSON.stringify(value, undefined, 2)}\n`);
+}
+
+export function readRun(): Run {
+  const run: Run = JSON.parse(readFileSync(runFiles().run, "utf8"));
+  return run;
+}
+
+export function readAgentRun(): AgentRun {
+  const file = runFiles().agentRun;
+  if (!existsSync(file))
+    return { outcome: "error", reason: "The agent stage failed." };
+  const agentRun: AgentRun = JSON.parse(readFileSync(file, "utf8"));
+  return agentRun;
+}
