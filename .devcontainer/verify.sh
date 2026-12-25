@@ -45,12 +45,7 @@ check "npm registry is reachable" curl -s --max-time 10 -o /dev/null https://reg
 refuse_https_ipv4 "storage.googleapis.com is blocked (Playwright browsers come via scripts/agent-container browsers)" storage.googleapis.com
 refuse "IPv6 HTTPS probe did not connect (not proof of egress filtering)" \
     curl -6 -s --max-time 5 -o /dev/null https://api.anthropic.com
-gateway=$(ip -4 route show default | awk '{print $3; exit}')
-if [[ -n "$gateway" ]]; then
-    refuse "gateway (host side, $gateway) port 22 is blocked" tcp_open "$gateway" 22
-else
-    fail "gateway port 22 (no IPv4 default gateway; connectivity unknown)"
-fi
+refuse_gateway "gateway (host side)"
 host_alias_found=0
 for name in host.containers.internal host.docker.internal; do
     addr=$(getent ahostsv4 "$name" | awk '{print $1; exit}')
@@ -72,20 +67,9 @@ check "node_modules is writable (Linux dependency volume)" test -w "$WS/node_mod
 check "repowise runs" repowise --version
 
 echo "Playwright"
-webgl_renders() {
-    NODE_PATH="$WS/node_modules" timeout 60 node -e '
-        const { chromium } = require("playwright-core");
-        (async () => {
-            const browser = await chromium.launch();
-            const page = await browser.newPage();
-            const ok = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl2"));
-            await browser.close();
-            process.exit(ok ? 0 : 1);
-        })().catch(() => process.exit(1));
-    '
-}
 if [[ -d "$WS/node_modules/playwright-core" ]]; then
-    check "headless Chromium starts and renders WebGL2 (missing browsers: scripts/agent-container browsers)" webgl_renders
+    check "headless Chromium starts and renders WebGL2 (missing browsers: scripts/agent-container browsers)" \
+        webgl_renders "$WS/node_modules"
 else
     skip "Playwright is not installed in the project"
 fi
