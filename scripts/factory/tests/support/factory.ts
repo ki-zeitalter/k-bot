@@ -240,6 +240,9 @@ export async function createFactory() {
       FACTORY_AGENT: "fake",
       FACTORY_FAKE_SCENARIO: options.scenario ?? "success",
       FACTORY_SANDBOX: SANDBOX,
+      FACTORY_AGENT_TIME_LIMIT_MINUTES: "60",
+      // Enough for the longest time limit.
+      FACTORY_DEADLINE: String(Math.floor(Date.now() / 1000) + 75 * 60),
       ...secrets,
       ...options.settings,
     });

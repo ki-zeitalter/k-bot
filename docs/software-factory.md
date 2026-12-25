@@ -32,7 +32,11 @@ The spend limit is a secret because logs are public and GitHub hides only secret
 - A short value such as a single digit would be hidden everywhere it occurs and make logs unreadable.
 - A tool may print a value ending in `0` without that digit, so it would no longer match and would be visible.
 
-The time limit stops at 60 minutes because the whole job ends after 75, and the checks and the report need the rest.
+The spend limit is an estimate by Claude Code and can be exceeded a little: it is compared after each answer of the model, and reviews by sub-agents count too. Only the monthly limit in the Console is certain.
+
+The agent can get less time than `FACTORY_AGENT_TIME_LIMIT_MINUTES` says. The agent stage ends 70 minutes after the job began, and the last 12 of them are reserved for saving the commits and running the checks. The agent gets what is left after building the image and installing the dependencies, so a value close to `60` is probably never fully used. The ticket says so if this stopped the agent.
+
+To change the agent, the model or a limit, change its value on GitHub. It applies to runs that start afterwards.
 
 The monthly spend limit is set only in the Console. GitHub does not know it.
 
@@ -233,6 +237,9 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 1. **Trust check**: decides whether the run starts at all. A second run for the same ticket then waits until the first has ended; runs for different tickets work in parallel. Only one run per ticket can wait: a third replaces it.
 2. **Prepare**: reads the ticket, or refuses it.
 3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers that reach only the model's API and the npm registry.
+
+   The agent follows `scripts/factory/run-prompt.md`, which names the skills it has to read and wins over them. Claude Code gets the model key, but the commands it runs do not get it in their environment; a command that searches for it can still find it. It loads neither the settings in `.claude/` nor any `CLAUDE.md`, because they are for work in the Agent Dev Container, and it has no web search, which would bypass the firewall.
+
 4. **Publish**: starts after the last container has stopped, and only then gets the App's token. It opens the PR or reports to the ticket.
 
 A run ends after 75 minutes at the latest. The agent stage is stopped after 70, so that publish can still report.
@@ -270,7 +277,7 @@ The run explains itself in a comment on the ticket and never tries again by itse
 | Outcome           | Meaning                                                                                                |
 | ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `gave up`         | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
-| `limit reached`   | The agent reached its time or spend limit                                                              |
+| `limit reached`   | The agent reached its time or spend limit. The comment says which one                                  |
 | `error`           | The agent or the run broke, or the agent left no valid result                                          |
 | `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
 | `refused changes` | The agent changed files that only humans may change. See below                                         |

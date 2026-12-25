@@ -5,12 +5,7 @@ import { createGit } from "./git.ts";
 import { importCommits } from "./commits.ts";
 import { runFiles, type FailedCheck, type Run } from "./run-files.ts";
 import { runInSandbox } from "./sandbox.ts";
-
-/**
- * For all checks together. The job ends after 75 minutes and the agent may use 60 of them; publish
- * needs a few for its report.
- */
-const TIME_LIMIT_SECONDS = 8 * 60;
+import { CHECKS_LIMIT_MS } from "./time-limits.ts";
 
 type Check = { name: string; command: string[] };
 
@@ -70,10 +65,9 @@ export async function runChecks(run: Run): Promise<FailedCheck[]> {
   git("checkout", "--quiet", "agent");
 
   // The variable exists for tests.
-  const seconds = Number(
-    process.env["FACTORY_CHECKS_TIME_LIMIT_SECONDS"] ?? TIME_LIMIT_SECONDS,
-  );
-  const deadline = Date.now() + seconds * 1000;
+  const seconds = process.env["FACTORY_CHECKS_TIME_LIMIT_SECONDS"];
+  const limitMs = seconds ? Number(seconds) * 1000 : CHECKS_LIMIT_MS;
+  const deadline = Date.now() + limitMs;
   const failed: FailedCheck[] = [];
   for (const { name, command } of listChecks(run)) {
     const timeLimitMs = deadline - Date.now();
