@@ -4,7 +4,128 @@ export const REPOSITORY = "ki-zeitalter/k-bot";
 export const READ_TOKEN = "read-only-token";
 export const APP_TOKEN = "app-token";
 
-export type Ticket = { number: number; title: string; body: string | null };
+export const TRUSTED_AUTHOR = "code-owner";
+export const TRIGGER_LABEL = "factory:implement";
+
+/** A time on the day of the run, such as `11:30` or `11:30:05`. */
+export function at(time: string): string {
+  return `2026-01-15T${time.padEnd(8, ":00")}Z`;
+}
+/** When the trigger label is applied, unless a test says otherwise. */
+export const LABELLED_AT = at("12:00");
+
+/** Who did something; `null` if GitHub does not know. Names of Apps end with `[bot]`. */
+type Account = string | null;
+
+/** Written by the trusted author at 10:00 and never edited, unless given otherwise. */
+type Text = { author?: Account; createdAt?: string };
+
+export type Comment = Text & {
+  body: string;
+  edits?: { at: string; by: Account; body: string }[];
+};
+
+/** A ticket as it was created, and what happened to it since. Each list is in order of time. */
+export type Ticket = Text & {
+  number: number;
+  title: string;
+  body: string | null;
+  edits?: { at: string; by: Account; body: string }[];
+  /** GitHub says when and by whom the body was last edited, but lists no edits. */
+  editsUnknown?: boolean;
+  renames?: { at: string; by: Account; title: string }[];
+  /** Every time the trigger label was applied. */
+  triggers?: { at: string; by: Account }[];
+  parent?: Ticket;
+  comments?: Comment[];
+};
+
+/** Title and body as they were at a time. */
+export function ticketAt(ticket: Ticket, time: string) {
+  return {
+    number: ticket.number,
+    title:
+      ticket.renames?.findLast((rename) => rename.at <= time)?.title ??
+      ticket.title,
+    body:
+      ticket.edits?.findLast((edit) => edit.at <= time)?.body ?? ticket.body,
+  };
+}
+const END = at("23:59:59");
+
+/** Like GitHub's GraphQL API, which names Apps without `[bot]`. */
+function actor(account: Account) {
+  if (account === null) return null;
+  return account.endsWith("[bot]")
+    ? { type: "Bot", login: account.replace("[bot]", "") }
+    : { type: "User", login: account };
+}
+
+/** The fields that tickets and comments have in common in the GraphQL API. */
+function describeText({ author = TRUSTED_AUTHOR, ...text }: Ticket | Comment) {
+  const lastEdit = text.edits?.at(-1);
+  return {
+    author: actor(author),
+    createdAt: text.createdAt ?? at("10:00"),
+    editor: lastEdit ? actor(lastEdit.by) : null,
+    lastEditedAt: lastEdit?.at ?? null,
+    body: lastEdit?.body ?? text.body ?? "",
+  };
+}
+
+/** Title changes in order of time. */
+function renameEvents(ticket: Ticket) {
+  return (ticket.renames ?? []).map((rename, index, all) => ({
+    type: "RenamedTitleEvent",
+    createdAt: rename.at,
+    actor: actor(rename.by),
+    previousTitle: all[index - 1]?.title ?? ticket.title,
+    currentTitle: rename.title,
+  }));
+}
+
+/** Answers the factory's queries by their name, with the answers' form taken from the real API. */
+const queries: Record<string, (ticket: Ticket) => unknown[] | object> = {
+  Ticket: (ticket) => ({
+    ...describeText(ticket),
+    title: ticketAt(ticket, END).title,
+    parent: ticket.parent
+      ? {
+          number: ticket.parent.number,
+          ...describeText(ticket.parent),
+          title: ticketAt(ticket.parent, END).title,
+          timelineItems: { nodes: renameEvents(ticket.parent).slice(-1) },
+        }
+      : null,
+  }),
+  // Newest first. Once a text was edited, its first version is listed as well.
+  Edits: (ticket) => {
+    if (!ticket.edits?.length || ticket.editsUnknown) return [];
+    const { author, createdAt } = describeText(ticket);
+    return [
+      { editedAt: createdAt, editor: author, diff: ticket.body ?? "" },
+      ...ticket.edits.map((edit) => ({
+        editedAt: edit.at,
+        editor: actor(edit.by),
+        diff: edit.body,
+      })),
+    ].toReversed();
+  },
+  Events: (ticket) =>
+    [
+      ...renameEvents(ticket),
+      ...(ticket.triggers ?? []).map((trigger) => ({
+        type: "LabeledEvent",
+        createdAt: trigger.at,
+        actor: actor(trigger.by),
+        label: { name: TRIGGER_LABEL },
+      })),
+    ].toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  Comments: (ticket) => (ticket.comments ?? []).map(describeText),
+};
+
+/** Small, so that tests notice if only the first page is read. */
+const PAGE_SIZE = 2;
 
 type Handler = (
   match: string[],
@@ -18,9 +139,11 @@ type Handler = (
  */
 export async function startFakeGitHub(branchExists: (name: string) => boolean) {
   const state = {
-    /** Tickets as they are now, which may differ from the label event. */
     tickets: new Map<number, Ticket>(),
     labels: new Map<number, string[]>(),
+    /** When the Actions run was created; a re-run does not change it. */
+    runCreatedAt: at("12:00:01"),
+    /** What the factory wrote on tickets. */
     comments: [] as { ticket: number; body: string }[],
     pullRequests: [] as {
       title: string;
@@ -32,14 +155,42 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     unknownRequests: [] as string[],
   };
 
+  function answerQuery(request: string): ReturnType<Handler> {
+    const {
+      operationName,
+      variables,
+    }: {
+      operationName: string;
+      variables: { number: number; after?: string | null };
+    } = JSON.parse(request);
+    const query = queries[operationName];
+    const ticket = state.tickets.get(variables.number);
+    if (!query || !ticket) {
+      state.unknownRequests.push(`query ${operationName}`);
+      return { status: 200, body: { errors: [{ message: "fake GitHub" }] } };
+    }
+    let issue = query(ticket);
+    if (Array.isArray(issue)) {
+      const start = Number(variables.after ?? 0);
+      const end = start + PAGE_SIZE;
+      issue = {
+        page: {
+          nodes: issue.slice(start, end),
+          pageInfo: {
+            hasNextPage: end < issue.length,
+            endCursor: String(end),
+          },
+        },
+      };
+    }
+    return { status: 200, body: { data: { repository: { issue } } } };
+  }
+
   const routes: [method: string, path: RegExp, handler: Handler][] = [
     [
       "GET",
-      /^\/issues\/(\d+)$/,
-      ([number]) => {
-        const ticket = state.tickets.get(Number(number));
-        return ticket ? { status: 200, body: ticket } : { status: 404 };
-      },
+      /^\/actions\/runs\/4711$/,
+      () => ({ status: 200, body: { created_at: state.runCreatedAt } }),
     ],
     [
       "DELETE",
@@ -85,6 +236,7 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     token: string,
     body: string,
   ): ReturnType<Handler> {
+    if (method === "POST" && url === "/graphql") return answerQuery(body);
     const prefix = `/repos/${REPOSITORY}`;
     const path = url.startsWith(prefix) ? url.slice(prefix.length) : "";
     for (const [routeMethod, pattern, handler] of routes) {
