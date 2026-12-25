@@ -29,6 +29,8 @@ import { readTranscript } from "./transcript.ts";
 /** The agents that FACTORY_AGENT can name, and the settings each adapter gets. */
 const AGENT_SETTINGS = new Map([["fake", ["FACTORY_FAKE_SCENARIO"]]]);
 
+const INSTALL_LIMIT_MS = 3 * 60_000;
+
 /** Git's configuration in the agent's repo could make it hang. */
 const COLLECT_LIMIT_MS = 2 * 60_000;
 
@@ -51,6 +53,17 @@ function isAgentFile(file: string): boolean {
     realpathSync(file) ===
       join(realpathSync(files.agentDir), "output", basename(file))
   );
+}
+
+/** Installs `main`'s dependencies for the agent, before it starts and without its settings. */
+async function installDependencies(): Promise<boolean> {
+  const result = await runInSandbox({
+    mount: files.agentDir,
+    cwd: files.repo,
+    command: ["npm", "ci"],
+    timeLimitMs: INSTALL_LIMIT_MS,
+  });
+  return result.ended === "by itself" && result.exitCode === 0;
 }
 
 async function runAgent(run: Run): Promise<void> {
@@ -172,6 +185,18 @@ async function decideOutcome(run: Run): Promise<AgentRun> {
   }
 }
 
+async function work(run: Run): Promise<AgentRun> {
+  if (!(await installDependencies()))
+    return {
+      outcome: "error",
+      reason: "The dependencies could not be installed.",
+    };
+  await runAgent(run);
+  await collectTranscript();
+  await collectCommits(run);
+  return decideOutcome(run);
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -182,10 +207,7 @@ if (run.refusals.length > 0) {
 } else {
   requireSecrets();
   cloneForChecks();
-  await runAgent(run);
-  await collectTranscript();
-  await collectCommits(run);
-  const agentRun = await decideOutcome(run);
+  const agentRun = await work(run);
   writeJson(files.agentRun, agentRun);
   console.log(`Outcome: ${agentRun.outcome}`);
 }

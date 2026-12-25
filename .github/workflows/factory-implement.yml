@@ -1,0 +1,186 @@
+# The software factory's task `implement` (docs/software-factory.md). Applying the label
+# factory:implement to a ticket starts a run, which always uses the version of this file on main.
+#
+# Nothing a ticket or an agent wrote may appear in ${{ }}, in a step output or in $GITHUB_ENV:
+# scripts read tickets from the event file, and `env` passes on everything else.
+name: Factory implement
+run-name: "Label on ticket #${{ github.event.issue.number }}"
+
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  # Has no access to secrets and does not enter the ticket's queue, so that a label by somebody
+  # else cannot push a waiting run out of it.
+  trust:
+    name: Trust check
+    # Saves a runner for all other labels. The script checks the label again.
+    if: github.event.label.name == 'factory:implement'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      trusted: ${{ steps.trust.outputs.trusted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+      - id: trust
+        run: node scripts/factory/trust-check.ts
+
+  # One job for all stages. "Re-run failed jobs" can therefore not repeat publish alone, and the
+  # files between the stages need not be published as an artifact.
+  implement:
+    name: Implement
+    needs: trust
+    if: needs.trust.outputs.trusted == 'true'
+    # One run per ticket at a time; the next one waits. The group of its own for all other runs is
+    # a precaution, in case GitHub puts a job into its queue before it looks at the condition.
+    concurrency:
+      group: ${{ needs.trust.outputs.trusted == 'true' && format('factory-implement-{0}', github.event.issue.number) || format('factory-no-run-{0}', github.run_id) }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # Holds the secrets. Each step below gets only those it needs.
+    environment: factory
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      # The agent stage is stopped at the deadline, so that publish can still report to the ticket.
+      - name: Set the deadline
+        run: |
+          echo "FACTORY_DEADLINE=$(($(date +%s) + 70 * 60))" >> "$GITHUB_ENV"
+          echo "FACTORY_RUN_DIR=$RUNNER_TEMP/factory-run" >> "$GITHUB_ENV"
+
+      # A run that has waited must not use the commit from when it was triggered.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+
+      - name: Check the settings
+        run: node scripts/factory/check-settings.ts
+        env:
+          HAS_APP_PRIVATE_KEY: ${{ secrets.FACTORY_APP_PRIVATE_KEY != '' }}
+          HAS_MODEL_KEY: ${{ secrets.FACTORY_MODEL_KEY != '' }}
+          FACTORY_SPEND_LIMIT_USD: ${{ secrets.FACTORY_SPEND_LIMIT_USD }}
+          FACTORY_APP_CLIENT_ID: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          FACTORY_AGENT: ${{ vars.FACTORY_AGENT }}
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+          FACTORY_FAKE_SCENARIO: ${{ vars.FACTORY_FAKE_SCENARIO }}
+          FACTORY_AGENT_TIME_LIMIT_MINUTES: ${{ vars.FACTORY_AGENT_TIME_LIMIT_MINUTES }}
+
+      - name: Prepare
+        id: prepare
+        run: node scripts/factory/prepare.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      # If one of the next three steps fails, publish reports an error to the ticket.
+      - name: Build the factory image
+        if: steps.prepare.outputs.refused == 'false'
+        timeout-minutes: 15
+        run: node scripts/factory/build-image.ts
+
+      - name: Check the factory container
+        if: steps.prepare.outputs.refused == 'false'
+        timeout-minutes: 5
+        run: node scripts/factory/check-image.ts
+
+      # The key goes to the script, which passes it on only to the agent itself: neither the
+      # installation of the dependencies nor the checks after the agent get it.
+      - name: Run the agent and the checks
+        if: steps.prepare.outputs.refused == 'false'
+        run: |
+          # The runner would obey commands such as ::error:: that the agent prints.
+          token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$token"
+          status=0
+          timeout --kill-after=30 "$((FACTORY_DEADLINE - $(date +%s)))" \
+            node scripts/factory/agent-run.ts || status=$?
+          echo "::$token::"
+          if [[ $status -eq 124 || $status -eq 137 ]]; then
+            echo "::error::The agent stage was stopped, because the job would have run out of time."
+          fi
+          exit "$status"
+        env:
+          FACTORY_SANDBOX: ${{ github.workspace }}/scripts/factory/container.ts
+          FACTORY_AGENT: ${{ vars.FACTORY_AGENT }}
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+          FACTORY_FAKE_SCENARIO: ${{ vars.FACTORY_FAKE_SCENARIO }}
+          FACTORY_AGENT_TIME_LIMIT_MINUTES: ${{ vars.FACTORY_AGENT_TIME_LIMIT_MINUTES }}
+          FACTORY_MODEL_KEY: ${{ secrets.FACTORY_MODEL_KEY }}
+          FACTORY_SPEND_LIMIT_USD: ${{ secrets.FACTORY_SPEND_LIMIT_USD }}
+
+      # From here on, steps run even if an earlier one failed, but only if prepare got through and
+      # nobody cancelled the run: cancelling is part of the emergency procedure.
+      - name: Make sure that no container is running
+        id: stopped
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          list() { docker ps --all --quiet --filter label=k-bot-factory-container; }
+          left=$(list)
+          if [[ -n "$left" ]]; then
+            echo "Removing containers that are still there: $left"
+            # shellcheck disable=SC2086 # one argument per container
+            docker rm --force $left
+          fi
+          left=$(list)
+          if [[ -n "$left" ]]; then
+            echo "::error::A container cannot be stopped, so nothing is published."
+            exit 1
+          fi
+
+      - name: Create the App token
+        id: app-token
+        if: ${{ !cancelled() && steps.stopped.outcome == 'success' }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+
+      - name: Publish
+        id: publish
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
+        run: |
+          token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$token"
+          status=0
+          node scripts/factory/publish.ts || status=$?
+          echo "::$token::"
+          exit "$status"
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          # Only to keep them out of everything that is published.
+          FACTORY_MODEL_KEY: ${{ secrets.FACTORY_MODEL_KEY }}
+          FACTORY_SPEND_LIMIT_USD: ${{ secrets.FACTORY_SPEND_LIMIT_USD }}
+
+      # Only this folder: publish alone fills it, after searching the files for the key. The rest
+      # of the run's files has not been searched.
+      - name: Attach the transcript and other files
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: factory-run-${{ github.run_attempt }}
+          path: ${{ env.FACTORY_RUN_DIR }}/attachments/
+          if-no-files-found: ignore

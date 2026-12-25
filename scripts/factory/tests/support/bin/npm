@@ -1,10 +1,17 @@
 #!/usr/bin/env node
-// Stand-in for npm in the container, as far as the checks after the agent use it. It downloads
+// Stand-in for npm in the container, as far as the factory uses it. It downloads
 // nothing: tests change package files to versions that do not exist, or to invalid content. The
 // real `npm run` would refuse those, so `check:all` is the script `check.mjs` in the test repo.
+// A file `fake-npm-fails` in the repo makes the installation fail.
 import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
 
 const args = process.argv.slice(2).join(" ");
 if (args === "run check:all")
   execFileSync("node", ["check.mjs"], { stdio: "inherit" });
-else if (args !== "ci") throw new Error(`Unknown: npm ${args}`);
+else if (args === "ci") {
+  if (Object.keys(process.env).some((name) => name.startsWith("FACTORY_")))
+    throw new Error("The installation sees the factory's settings.");
+  if (existsSync("fake-npm-fails")) process.exit(1);
+  mkdirSync("node_modules/fake-package", { recursive: true });
+} else throw new Error(`Unknown: npm ${args}`);

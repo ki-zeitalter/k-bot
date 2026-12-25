@@ -54,7 +54,7 @@ Run `setup` again after `package-lock.json` changes; after a Playwright upgrade,
 
 **Browser tests:** `npm run test:e2e` builds the app with its test hook and runs the Playwright tests headless inside the container; `npm run check:all` runs them after all other checks. `npx playwright test` alone tests the last test build, which may be outdated. `npm run screenshot -- --steps 60` saves `screenshots/app.png` after 60 Simulation Steps. None of them needs the dev server or its port. Chromium renders WebGL2 in software (SwiftShader), so three.js scenes work, slower than on a GPU; keep performance measurements on the host. Only Chromium is installed.
 
-**Repowise:** `setup` builds the index (`.repowise/`, not committed) and registers the MCP server; the post-commit hooks keep it current. `repowise init` also generated `.claude/CLAUDE.md`, `.github/copilot-instructions.md` and `.vscode/` files. `node scripts/repowise-gate.ts origin/main HEAD` runs the required check on your commits. It insists on the version in `scripts/repowise-version`; when changing that, also change the `Dockerfile` and the date in `.github/actions/install-repowise`, then rebuild the container.
+**Repowise:** `setup` builds the index (`.repowise/`, not committed) and registers the MCP server; the post-commit hooks keep it current. `repowise init` also generated `.claude/CLAUDE.md`, `.github/copilot-instructions.md` and `.vscode/` files. `node scripts/repowise-gate.ts origin/main HEAD` runs the required check on your commits. It insists on the version in `scripts/repowise-version`; when changing that, also change the version and date in the `Dockerfile` and the date in `.github/actions/install-repowise`, then rebuild the container.
 
 ## Good to Know
 
@@ -62,6 +62,7 @@ Run `setup` again after `package-lock.json` changes; after a Playwright upgrade,
 
 - **A blocked host the agent needs** (documentation site, CDN for assets, Playwright browser download): add it to `.devcontainer/firewall-allowlist.txt` in a PR, then `scripts/agent-container up`.
 - **Merging to `main` and releases** stay with you. Agents push feature branches and open pull requests; `main` takes no direct pushes from anyone once its [rulesets](software-factory.md#6-set-up-the-rulesets) are active.
+- **The software factory** builds its image on this one, with its own allowlist and settings in `.devcontainer/factory/` ([what happens in a run](software-factory.md#what-happens-in-a-run)). Nothing in that folder applies to the Agent Dev Container.
 - **Tests** for the hooks and firewall run without a container: `scripts/tests/agent-container.test.sh`.
 - **Reset everything** (logins, dependencies): `scripts/agent-container down`, then `podman volume rm` / `docker volume rm` the `k-bot-agent_*` volumes.
 - **VS Code Dev Containers / attaching an IDE** to the container is out of scope and not verified as safe.
