@@ -9,7 +9,7 @@ Claude Code on this repository runs only inside the Agent Dev Container ([ADR 00
 | Tools        | Node.js, npm, git, `gh`, Claude Code, Repowise (MCP server for Claude), Playwright's Chromium (headless, WebGL2 via SwiftShader).                                                                                                                                                    |
 | Network      | Default-deny firewall. Allowed: DNS and TCP 443 to the hosts in `.devcontainer/firewall-allowlist.txt` (Claude, GitHub, npm). Inbound: only the Vite dev server port. Playwright browser downloads are blocked inside; `setup`/`browsers` fetch them from the host side (see below). |
 | Permissions  | No sudo. Managed settings disable bypass-permissions mode; individual approvals still apply.                                                                                                                                                                                         |
-| Git          | Commit, pull and push feature branches. The pre-push hook blocks pushes to `develop` and `main` from the container; it is not server-side protection.                                                                                                                                |
+| Git          | Commit, pull and push feature branches. The pre-push hook blocks pushes to `main` from the container; the server-side protection is in the [rulesets](software-factory.md#6-set-up-the-rulesets).                                                                                    |
 | GitHub       | `gh` and git use your repository-scoped PAT.                                                                                                                                                                                                                                         |
 
 ## Prerequisites
@@ -61,7 +61,7 @@ Run `setup` again after `package-lock.json` changes; after a Playwright upgrade,
 - **Why browsers are installed from outside:** Playwright downloads them via `storage.googleapis.com`. Allowlisting it would open all of Google Cloud Storage to the agent. `scripts/agent-container browsers` instead starts a one-off container without the firewall that mounts only the browsers volume and runs the official `playwright@<project version>` from npm; no repository code runs there.
 
 - **A blocked host the agent needs** (documentation site, CDN for assets, Playwright browser download): add it to `.devcontainer/firewall-allowlist.txt` in a PR, then `scripts/agent-container up`.
-- **Pushing to `develop`/`main` and releases** stay with you on the host. Agents push feature branches and open pull requests.
+- **Merging to `main` and releases** stay with you. Agents push feature branches and open pull requests; `main` takes no direct pushes from anyone once its [rulesets](software-factory.md#6-set-up-the-rulesets) are active.
 - **Tests** for the hooks and firewall run without a container: `scripts/tests/agent-container.test.sh`.
 - **Reset everything** (logins, dependencies): `scripts/agent-container down`, then `podman volume rm` / `docker volume rm` the `k-bot-agent_*` volumes.
 - **VS Code Dev Containers / attaching an IDE** to the container is out of scope and not verified as safe.

@@ -141,9 +141,11 @@ cmd_setup() {
         fi
         hook=$(git rev-parse --git-path hooks/pre-push)
         ours=$(printf "%s\n" "#!/bin/sh" \
-            "# Agent Dev Container: no pushes to develop/main (ADR 0001). Installed by scripts/agent-container setup." \
+            "# Agent Dev Container: no pushes to main (ADR 0001). Installed by scripts/agent-container setup." \
             "exec sh \"\$(git rev-parse --show-toplevel)/scripts/protected-branch-push-guard.sh\" \"\$@\"")
-        if [[ ! -e "$hook" ]] || [[ "$(cat "$hook")" == "$ours" ]]; then
+        # Earlier versions of our hook differ only in the comment.
+        without_comment() { sed "/^# Agent Dev Container:/d"; }
+        if [[ ! -e "$hook" ]] || [[ "$(without_comment < "$hook")" == "$(without_comment <<< "$ours")" ]]; then
             printf "%s\n" "$ours" > "$hook"
             chmod +x "$hook"
         else

@@ -1,7 +1,7 @@
 #!/bin/sh
-# git pre-push hook: inside the Agent Dev Container, nothing is pushed to develop or main.
+# git pre-push hook: inside the Agent Dev Container, nothing is pushed to main.
 #
-# Pushes from the container (where coding agents run) to the protected branches are rejected
+# Pushes from the container (where coding agents run) to the protected branch are rejected
 # here. Outside the container (AGENT_DEV_CONTAINER unset) the hook allows everything, so
 # developers pushing from the host are unaffected. Installed as .git/hooks/pre-push by
 # `scripts/agent-container setup`. See ADR 0001.
@@ -13,7 +13,7 @@
 blocked=
 while read -r _local_ref _local_sha remote_ref _remote_sha; do
     case "$remote_ref" in
-        refs/heads/develop|refs/heads/main) blocked="$blocked $remote_ref" ;;
+        refs/heads/main) blocked="$blocked $remote_ref" ;;
     esac
 done
 
