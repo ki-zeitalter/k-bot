@@ -1,27 +1,30 @@
-// Stage 3: turns the outcome into a branch and a PR. Starts after the container has stopped, with
-// the App's token. Runs nothing the agent wrote and takes nothing from the agent's folder.
+// Stage 3: turns the outcome into a branch and a PR, or a report on the ticket. Starts after the
+// container has stopped, with the App's token. Runs nothing the agent wrote and takes nothing from
+// the agent's folder.
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { actionsRunUrl, requireEnv, TRIGGER_LABEL } from "./actions.ts";
+import { importCommits } from "./commits.ts";
+import { decide } from "./decision.ts";
 import { createGit } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
 import { describePullRequest } from "./pull-request.ts";
+import { describeUnsuccessfulRun } from "./report.ts";
 import { readAgentRun, readRun, runFiles, type Run } from "./run-files.ts";
 
 const files = runFiles();
 const github = connectToGitHub();
 
 /**
- * Imports the agent's commits into a fresh clone, as the branch `factory/<ticket>`. The clone is
- * bare: without a checkout, files such as `.gitattributes` have no effect.
+ * A fresh clone of `main`, for the agent's commits. It is bare: without a checkout, files such as
+ * `.gitattributes` have no effect.
  */
-function importCommits(run: Run) {
+function cloneMain() {
   const remote = createGit(requireEnv("GITHUB_WORKSPACE"))(
     "remote",
     "get-url",
     "origin",
   );
-  const branch = `factory/${run.ticket}`;
   const access = {
     url: requireEnv("GITHUB_SERVER_URL"),
     token: requireEnv("GITHUB_TOKEN"),
@@ -37,37 +40,59 @@ function importCommits(run: Run) {
     remote,
     files.publishRepo,
   );
-  const git = createGit(files.publishRepo, access);
-  git("fetch", "--quiet", files.commits, `HEAD:refs/heads/${branch}`);
-  // Fails if the agent's branch does not contain the commit it was given.
-  git("merge-base", "--is-ancestor", run.startCommit, branch);
-  return {
-    branch,
-    /** Replaces the branch of an earlier run. */
-    push: () =>
-      git("push", "--quiet", "--force", "origin", `refs/heads/${branch}`),
-  };
+  return createGit(files.publishRepo, access);
+}
+
+/** Returns whether there are usable commits, now on the branch in publish's clone. */
+function importAgentCommits(
+  git: ReturnType<typeof createGit>,
+  run: Run,
+  branch: string,
+): boolean {
+  if (!existsSync(files.commits)) return false;
+  try {
+    importCommits(git, run, files.commits, branch);
+    return true;
+  } catch (error) {
+    // No reason to fail: the ticket still needs its report.
+    console.error(error);
+    return false;
+  }
 }
 
 async function publish(run: Run): Promise<void> {
-  const agentRun = readAgentRun();
-  if (agentRun.outcome !== "done" || !existsSync(files.commits)) {
-    console.log(`Nothing published. Outcome: ${agentRun.outcome}`);
-    return;
-  }
+  const branch = `factory/${run.ticket}`;
+  const git = cloneMain();
+  const hasCommits = importAgentCommits(git, run, branch);
 
-  const commits = importCommits(run);
-  commits.push();
-  const url = await github.openPullRequest({
-    ...describePullRequest({
-      ticket: run.ticket,
-      runUrl: actionsRunUrl(),
-      result: agentRun.result,
-    }),
-    head: commits.branch,
-    base: "main",
-  });
-  console.log(`Opened ${url}`);
+  const decision = decide({ agentRun: readAgentRun(), hasCommits });
+  // Replaces the branch of an earlier run.
+  if (decision.push)
+    git("push", "--quiet", "--force", "origin", `refs/heads/${branch}`);
+  if (decision.pullRequest) {
+    const url = await github.openPullRequest({
+      ...describePullRequest({
+        ticket: run.ticket,
+        runUrl: actionsRunUrl(),
+        result: decision.pullRequest,
+      }),
+      head: branch,
+      base: "main",
+    });
+    console.log(`Opened ${url}`);
+  }
+  if (decision.report) {
+    await github.comment(
+      run.ticket,
+      describeUnsuccessfulRun({
+        agentRun: decision.report,
+        branch,
+        pushed: decision.push,
+        runUrl: actionsRunUrl(),
+      }),
+    );
+    console.log(`Opened no PR. Outcome: ${decision.report.outcome}`);
+  }
 }
 
 const run = readRun();

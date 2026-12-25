@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// Stand-in for Repowise in the container: `repowise health|security check <base>...<head>`. Like the
+// real one, it ends with 2 if it cannot evaluate the range. A file `fake-repowise.json` in the repo
+// gives another exit code, such as `{ "health": 1 }` for a finding.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+
+const [gate, command, range] = process.argv.slice(2);
+const answers = existsSync("fake-repowise.json")
+  ? JSON.parse(readFileSync("fake-repowise.json", "utf8"))
+  : {};
+try {
+  if (command !== "check") throw new Error(`Unknown command: ${command}`);
+  const count = execFileSync("git", ["rev-list", "--count", range]);
+  if (Number(count) === 0) throw new Error("The range is empty.");
+  process.exitCode = answers[gate] ?? 0;
+} catch (error) {
+  console.error(error);
+  process.exitCode = 2;
+}

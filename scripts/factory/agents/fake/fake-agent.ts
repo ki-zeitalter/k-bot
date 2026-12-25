@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { DoneResult } from "../../result.ts";
+import type { DoneResult, GaveUpResult } from "../../result.ts";
 
 /** What the fake agent does. Returns the outcome that the adapter reports. */
 export type Scenario = (
@@ -9,6 +9,9 @@ export type Scenario = (
 ) => "done" | "gave up" | "limit reached" | "error";
 
 export type FakeAgent = ReturnType<typeof createFakeAgent>;
+
+/** The file of `commitBrokenFile`. */
+export const BROKEN_FILE = "fake-agent.json";
 
 /** Commits files, given as path and content. */
 function commit(message: string, contents: Record<string, string>): void {
@@ -18,6 +21,24 @@ function commit(message: string, contents: Record<string, string>): void {
   }
   execFileSync("git", ["add", "--all"]);
   execFileSync("git", ["commit", "--quiet", "--message", message]);
+}
+
+/** A valid result of an agent that gave up; scenarios can replace single fields. */
+function gaveUpResult(changes: Partial<GaveUpResult> = {}): GaveUpResult {
+  return {
+    outcome: "gave up",
+    summary: "Added one file of several.",
+    seams: { agreed: [], added: [] },
+    assumptions: [],
+    openFindings: [],
+    reviewedBySubAgents: false,
+    notes: [],
+    reason: "The work does not fit one run.",
+    completed: ["The fake agent's file"],
+    missing: ["Everything else"],
+    suggestedSplit: ["One ticket for the jump", "One ticket for the landing"],
+    ...changes,
+  };
 }
 
 /** What scenarios can do. The current folder is the agent's repo. */
@@ -61,6 +82,7 @@ export function createFakeAgent(files: { prompt: string; result: string }) {
     commit,
     writeResult,
     doneResult,
+    gaveUpResult,
     /** The usual work: one harmless commit, which passes all checks. */
     commitFile() {
       const start = execFileSync("git", ["rev-parse", "HEAD"], {
@@ -69,6 +91,10 @@ export function createFakeAgent(files: { prompt: string; result: string }) {
       commit("Add the fake agent's file", {
         "fake-agent.txt": `The fake agent started from commit ${start}`,
       });
+    },
+    /** Commits a file that is not valid JSON, so formatting it fails and with it `check:all`. */
+    commitBrokenFile() {
+      commit("Add a broken file", { [BROKEN_FILE]: "{\n" });
     },
   };
 }
