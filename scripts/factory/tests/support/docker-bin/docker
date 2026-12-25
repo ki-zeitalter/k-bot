@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// Stand-in for the docker command. The folder FAKE_DOCKER_DIR is its daemon: one file per
+// container, and a log of all calls. As with the real one, a container goes on when the client that
+// started it dies. `docker run` starts the command of the container on this machine.
+//
+// FAKE_DOCKER_PROBLEM: `does not start`, `starts slowly`, `loses its client`,
+// `cannot be stopped` (nor does its client wait for it), `starts without the firewall` or
+// `does not build`.
+import { spawn } from "node:child_process";
+import {
+  appendFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const dir = process.env.FAKE_DOCKER_DIR;
+const problem = process.env.FAKE_DOCKER_PROBLEM;
+const [command, ...args] = process.argv.slice(2);
+appendFileSync(join(dir, "log"), `${JSON.stringify([command, ...args])}\n`);
+
+const containers = join(dir, "containers");
+const optionValue = (name) => args[args.indexOf(name) + 1];
+
+if (command === "build") {
+  if (problem === "does not build") process.exitCode = 1;
+} else if (command === "ps") {
+  for (const name of readdirSync(containers)) console.log(name);
+} else if (command === "kill" || command === "rm") {
+  const file = join(containers, args.at(-1));
+  if (!existsSync(file)) {
+    console.error("Error response from daemon: No such container");
+    process.exitCode = 1;
+  } else if (problem !== "cannot be stopped") {
+    process.kill(-Number(readFileSync(file, "utf8")), "SIGKILL");
+    rmSync(file);
+  }
+} else if (command === "run") {
+  if (problem === "does not start") {
+    console.error("docker: Error response from daemon: no such image");
+    process.exit(125);
+  }
+  // The real entrypoint starts nothing without the permission to set up the firewall.
+  if (
+    !args.includes("--cap-add") &&
+    problem !== "starts without the firewall"
+  )
+    process.exit(125);
+  if (problem === "starts slowly") await sleep(1500);
+  const file = join(containers, optionValue("--name"));
+  const inside = args.slice(args.indexOf("k-bot-factory") + 1);
+  const child = spawn(inside[0], inside.slice(1), {
+    stdio: "inherit",
+    detached: true,
+  });
+  writeFileSync(file, String(child.pid));
+  if (problem === "loses its client") process.exit(1);
+  if (problem === "cannot be stopped") process.exit(0);
+  child.on("exit", (status) => {
+    rmSync(file, { force: true });
+    process.exitCode = status ?? 137;
+  });
+} else throw new Error(`Unknown: docker ${command}`);
