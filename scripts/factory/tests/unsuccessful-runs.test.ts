@@ -1,8 +1,11 @@
 import { expect, test } from "vitest";
 import { SCRIPT_FILE, type Script } from "../agents/fake/scenarios/scripted.ts";
-import { createFactory, RUN_URL, type RunOptions } from "./support/factory.ts";
-
-type Factory = Awaited<ReturnType<typeof createFactory>>;
+import {
+  createFactory,
+  RUN_URL,
+  type RunOptions,
+  type Factory,
+} from "./support/factory.ts";
 
 /** Checks what is the same after every unsuccessful run, and returns the report on the ticket. */
 function expectReport(factory: Factory, outcome: string): string {

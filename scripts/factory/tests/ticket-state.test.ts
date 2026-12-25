@@ -1,9 +1,7 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { createFactory, RUN_URL } from "./support/factory.ts";
+import { createFactory, RUN_URL, type Factory } from "./support/factory.ts";
 import { REPOSITORY, TRIGGER_LABEL } from "./support/github.ts";
-
-type Factory = Awaited<ReturnType<typeof createFactory>>;
 
 /** Runs the factory on ticket 30 and returns the comment that explains the refusal. */
 async function expectRefusal(

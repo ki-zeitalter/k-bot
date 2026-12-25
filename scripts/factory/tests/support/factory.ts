@@ -86,6 +86,8 @@ function runScript(
 }
 
 /** A repo on a fake GitHub on which whole factory runs can be started. */
+export type Factory = Awaited<ReturnType<typeof createFactory>>;
+
 export async function createFactory() {
   const root = mkdtempSync(join(tmpdir(), "factory-test-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));

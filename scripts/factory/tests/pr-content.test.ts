@@ -1,7 +1,11 @@
 import { expect, test } from "vitest";
-import { createFactory, type RunOptions } from "./support/factory.ts";
-
-type Factory = Awaited<ReturnType<typeof createFactory>>;
+import { SCRIPT_FILE, type Script } from "../agents/fake/scenarios/scripted.ts";
+import {
+  createFactory,
+  type RunOptions,
+  type Factory,
+} from "./support/factory.ts";
+import { lockEntry } from "./support/packages.ts";
 
 /** Runs a scenario and returns the text of its PR. */
 async function pullRequestOf(
@@ -91,11 +95,6 @@ test("changed, moved and deleted tests are listed, whatever the agent claims", a
   );
 });
 
-const source = (name: string, version: string) => ({
-  version,
-  resolved: `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version}.tgz`,
-  integrity: `sha512-${name}-${version}`,
-});
 const PACKAGES = {
   "package.json": JSON.stringify({
     dependencies: { kept: "1.0.0", updated: "1.0.0", removed: "1.0.0" },
@@ -105,20 +104,68 @@ const PACKAGES = {
     lockfileVersion: 3,
     packages: {
       "": {},
-      "node_modules/kept": source("kept", "1.0.0"),
-      "node_modules/updated": source("updated", "1.0.0"),
-      "node_modules/@types/repacked": source("@types/repacked", "1.0.0"),
-      "node_modules/removed": source("removed", "1.0.0"),
-      "node_modules/promoted": source("promoted", "1.0.0"),
-      "node_modules/helper": source("helper", "1.0.0"),
+      "node_modules/kept": lockEntry("kept", "1.0.0"),
+      "node_modules/updated": lockEntry("updated", "1.0.0"),
+      "node_modules/@types/repacked": lockEntry("@types/repacked", "1.0.0"),
+      "node_modules/removed": lockEntry("removed", "1.0.0"),
+      "node_modules/promoted": lockEntry("promoted", "1.0.0"),
+      "node_modules/helper": lockEntry("helper", "1.0.0"),
     },
   }),
 };
 
 test("new and updated packages are listed, whatever the agent claims", async () => {
   const factory = await createFactory();
-  factory.push(PACKAGES);
-  const body = await pullRequestOf(factory, { scenario: "changed-packages" });
+  const script: Script = {
+    steps: [
+      {
+        files: {
+          "package.json": JSON.stringify({
+            dependencies: { kept: "1.0.0", updated: "2.0.0", added: "3.0.0" },
+            devDependencies: {
+              "@types/repacked": "1.0.0",
+              "@scope/tool": "^4.0.0",
+              promoted: "1.0.0",
+            },
+          }),
+          "package-lock.json": JSON.stringify({
+            lockfileVersion: 3,
+            packages: {
+              "": {},
+              "node_modules/kept": lockEntry("kept", "1.0.0"),
+              "node_modules/updated": lockEntry("updated", "2.0.0"),
+              "node_modules/added": lockEntry("added", "3.0.0"),
+              "node_modules/@types/repacked": {
+                ...lockEntry("@types/repacked", "1.0.0"),
+                integrity: "sha512-other",
+              },
+              "node_modules/@scope/tool": lockEntry("@scope/tool", "4.5.6"),
+              "node_modules/promoted": lockEntry("promoted", "1.0.0"),
+              "node_modules/helper": lockEntry("helper", "1.0.1"),
+              "node_modules/new-one": lockEntry("new-one", "1.0.0"),
+              "node_modules/added/node_modules/new-one": lockEntry(
+                "new-one",
+                "2.0.0",
+              ),
+              "node_modules/@scope/new-two": lockEntry(
+                "@scope/new-two",
+                "1.0.0",
+              ),
+            },
+          }),
+        },
+      },
+    ],
+    result: {
+      notes: ["No packages were added or updated."],
+      pullRequest: {
+        title: "Change packages",
+        description: "## Packages\n\nNone, I promise.",
+      },
+    },
+  };
+  factory.push({ ...PACKAGES, [SCRIPT_FILE]: JSON.stringify(script) });
+  const body = await pullRequestOf(factory, { scenario: "scripted" });
 
   expect(section(body, "Packages")).toBe(
     [
