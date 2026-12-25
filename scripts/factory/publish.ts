@@ -1,7 +1,7 @@
 // Stage 3: turns the outcome into a branch and a PR, or a report on the ticket. Starts after the
 // container has stopped, with the App's token. Runs nothing the agent wrote and takes nothing from
 // the agent's folder.
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { actionsRunUrl, requireEnv, TRIGGER_LABEL } from "./actions.ts";
 import { importCommits } from "./commits.ts";
@@ -9,7 +9,9 @@ import { decide } from "./decision.ts";
 import { readCommitChanges } from "./commit-changes.ts";
 import { createGit } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
+import { writePatch } from "./patch.ts";
 import { describePullRequest } from "./pull-request.ts";
+import { findRefusedChanges } from "./refused-changes.ts";
 import { describeUnsuccessfulRun } from "./report.ts";
 import { readAgentRun, readRun, runFiles, type Run } from "./run-files.ts";
 
@@ -66,7 +68,19 @@ async function publish(run: Run): Promise<void> {
   const git = cloneMain();
   const hasCommits = importAgentCommits(git, run, branch);
 
-  const decision = decide({ agentRun: readAgentRun(), hasCommits });
+  // The agent stage checked this too, but only for finished work.
+  const refusedChanges = hasCommits
+    ? findRefusedChanges(git, run.startCommit, `refs/heads/${branch}`)
+    : [];
+  const decision = decide({
+    agentRun: readAgentRun(),
+    hasCommits,
+    refusedChanges,
+  });
+  if (decision.attachPatch) {
+    mkdirSync(files.attachments, { recursive: true });
+    writePatch(git, run.startCommit, `refs/heads/${branch}`, files.patch);
+  }
   // Before the push, so that a failure here pushes nothing.
   const pullRequest =
     decision.pullRequest &&
@@ -91,7 +105,7 @@ async function publish(run: Run): Promise<void> {
     await github.comment(
       run.ticket,
       describeUnsuccessfulRun({
-        agentRun: decision.report,
+        report: decision.report,
         branch,
         pushed: decision.push,
         runUrl: actionsRunUrl(),

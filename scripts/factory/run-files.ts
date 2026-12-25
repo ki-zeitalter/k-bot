@@ -31,6 +31,9 @@ export type AgentRun =
   | { outcome: "gave up"; result: GaveUpResult }
   | { outcome: "limit reached" | "error"; reason: string };
 
+/** The attached file with the commits of a refused run. */
+export const PATCH_NAME = "refused-changes.patch";
+
 export function runFiles() {
   const dir = resolve(requireEnv("FACTORY_RUN_DIR"));
   const agentDir = join(dir, "agent");
@@ -47,6 +50,7 @@ export function runFiles() {
     publishRepo: join(dir, "publish.git"),
     /** Files in here are attached to the Actions run, and therefore public. */
     attachments: join(dir, "attachments"),
+    patch: join(dir, "attachments", PATCH_NAME),
 
     agentDir,
     /** The agent's clone, without a remote. */
