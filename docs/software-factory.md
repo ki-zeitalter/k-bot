@@ -108,6 +108,10 @@ Create the key first: GitHub may refuse to install an App that has none.
    - **Scope**: the workspace `k-bot-factory`, not **Organization**
 6. The Console shows the key only once. Copy it straight into a new environment secret of `factory` named `FACTORY_MODEL_KEY`.
 
+While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` instead, for example from `openssl rand -hex 24`. It is enough for runs with the fake agent.
+
+
+
 ### 4. Add the Actions settings
 
 1. In the environment `factory`, add the environment secret `FACTORY_SPEND_LIMIT_USD`. Mind the format described under [Settings](#settings).
