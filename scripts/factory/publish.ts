@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { actionsRunUrl, requireEnv, TRIGGER_LABEL } from "./actions.ts";
+import { readCommitChanges } from "./commit-changes.ts";
 import { createGit } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
 import { describePullRequest } from "./pull-request.ts";
@@ -44,6 +45,8 @@ function importCommits(run: Run) {
   git("merge-base", "--is-ancestor", run.startCommit, branch);
   return {
     branch,
+    changes: () =>
+      readCommitChanges(git, run.startCommit, `refs/heads/${branch}`),
     /** Replaces the branch of an earlier run. */
     push: () =>
       git("push", "--quiet", "--force", "origin", `refs/heads/${branch}`),
@@ -65,13 +68,15 @@ async function publish(run: Run): Promise<void> {
   }
 
   const commits = importCommits(run);
+  const pullRequest = describePullRequest({
+    ticket: run.ticket,
+    runUrl: actionsRunUrl(),
+    result: agentRun.result,
+    changes: commits.changes(),
+  });
   commits.push();
   const url = await github.openPullRequest({
-    ...describePullRequest({
-      ticket: run.ticket,
-      runUrl: actionsRunUrl(),
-      result: agentRun.result,
-    }),
+    ...pullRequest,
     head: commits.branch,
     base: "main",
   });
