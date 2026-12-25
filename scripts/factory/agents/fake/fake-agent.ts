@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { DoneResult, GaveUpResult } from "../../result.ts";
 
@@ -10,11 +16,18 @@ export type Scenario = (
 
 export type FakeAgent = ReturnType<typeof createFakeAgent>;
 
+/** Stand-ins for the factory's secrets, for tests. The fake agent never gets the real ones. */
+export const DUMMY_MODEL_KEY = "dummy-model-key-which-opens-nothing";
+export const DUMMY_SPEND_LIMIT = "987654.31";
+
 /** The file of `commitBrokenFile`. */
 export const BROKEN_FILE = "fake-agent.json";
 
 /** Commits files, given as path and content. */
-function commit(message: string, contents: Record<string, string>): void {
+function commit(
+  message: string,
+  contents: Record<string, string | Buffer>,
+): void {
   for (const [path, content] of Object.entries(contents)) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
@@ -42,7 +55,11 @@ function gaveUpResult(changes: Partial<GaveUpResult> = {}): GaveUpResult {
 }
 
 /** What scenarios can do. The current folder is the agent's repo. */
-export function createFakeAgent(files: { prompt: string; result: string }) {
+export function createFakeAgent(files: {
+  prompt: string;
+  result: string;
+  transcript: string;
+}) {
   /** The texts the agent was given, for tests to see in the PR. */
   function quoteInput(): string {
     const folder = dirname(files.prompt);
@@ -80,6 +97,9 @@ export function createFakeAgent(files: { prompt: string; result: string }) {
 
   return {
     commit,
+    addToTranscript(text: string) {
+      appendFileSync(files.transcript, `${text}\n`);
+    },
     writeResult,
     doneResult,
     gaveUpResult,

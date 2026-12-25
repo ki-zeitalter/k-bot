@@ -1,8 +1,6 @@
 // Which npm packages differ between two commits. `package.json` and the lockfile were written by
 // the agent: a file that is not what npm writes is reported as unreadable, never trusted.
-import type { createGit } from "./git.ts";
-
-type Git = ReturnType<typeof createGit>;
+import type { Git } from "./git.ts";
 
 /** A direct package in one commit. */
 type DirectPackage = {

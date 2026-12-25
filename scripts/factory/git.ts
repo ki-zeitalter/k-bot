@@ -1,7 +1,12 @@
-import { execFileSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { forLog } from "./log.ts";
+
+export type Git = ReturnType<typeof createGit>;
+
+const WITHOUT_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 
 /**
- * Returns a function that runs git in a folder and returns its output. It uses no global or system
+ * Returns a function that runs git in a folder and returns its output as trimmed text. It uses no global or system
  * configuration and runs no hooks. A repo's own configuration still applies, so never use it in a
  * repo an agent had access to.
  */
@@ -26,12 +31,44 @@ export function createGit(
       `Authorization: Basic ${credentials.toString("base64")}`;
   }
 
-  return (...args: string[]): string =>
-    execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
-      cwd,
-      env,
-      encoding: "utf8",
-      maxBuffer: 1024 ** 3,
-      stdio: ["ignore", "pipe", "inherit"],
-    }).trim();
+  /** Runs git with the given input and returns its output, both unchanged. */
+  function raw(args: string[], input: Buffer | string = ""): Buffer {
+    const { status, error, stdout, stderr } = spawnSync(
+      "git",
+      [...WITHOUT_HOOKS, ...args],
+      { cwd, env, input, maxBuffer: 1024 ** 3 },
+    );
+    // Git's messages can quote names that an agent chose.
+    if (stderr?.length > 0) console.error(forLog(stderr.toString()));
+    if (error || status !== 0)
+      throw new Error(`git ${args.join(" ")} failed.`, { cause: error });
+    return stdout;
+  }
+
+  /** Runs git and passes on its output in parts, for output of any size. */
+  function stream(
+    args: string[],
+    input: string,
+    onOutput: (part: Buffer) => void,
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const child = spawn("git", [...WITHOUT_HOOKS, ...args], {
+        cwd,
+        env,
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+      child.on("error", reject);
+      // If git ends early, its exit code tells.
+      child.stdin.on("error", () => {});
+      child.stdout.on("data", onOutput);
+      child.on("close", (status) => {
+        if (status === 0) resolve();
+        else reject(new Error(`git ${args.join(" ")} failed.`));
+      });
+      child.stdin.end(input);
+    });
+  }
+
+  const run = (...args: string[]): string => raw(args).toString().trim();
+  return Object.assign(run, { raw, stream });
 }

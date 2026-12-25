@@ -219,6 +219,7 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 - **Claude never applies a `factory:` label**, not even when asked to. In the Agent Dev Container it acts with your account, so GitHub cannot tell the two of you apart.
 - **The label approves one version.** Later edits do not reach the run. To use them, wait for the run to end and apply the label again.
 - **Review the PR as you would a stranger's.** Nothing the factory writes is merged without a human.
+- **If the comment says only that the run was blocked**, the model key was in the agent's commits or report. Nothing was pushed or attached. The agent had no reason to copy the key, so replace it and look at the ticket's text before you start another run.
 - **If the label stays on the ticket** although no run is active, publish never ran. Remove the label by hand before you apply it again.
 
 ### Whose text the agent reads
