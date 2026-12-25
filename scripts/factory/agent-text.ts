@@ -39,3 +39,15 @@ export function agentCode(text: string): string {
   const padding = runs.length > 0 || shown === "" ? " " : "";
   return `${fence}${padding}${shown}${padding}${fence}`;
 }
+
+/** GitHub refuses a longer text. */
+const MAX_BODY_LENGTH = 65_536;
+
+/** Cuts a text that is too long at its end, where only the agent's text is. */
+export function limitBody(body: string): string {
+  if (body.length <= MAX_BODY_LENGTH) return body;
+  const notice = "…\n\nCut here, because GitHub allows no longer text.\n";
+  // The cut may split a character such as an emoji.
+  const start = body.slice(0, MAX_BODY_LENGTH - notice.length).toWellFormed();
+  return start + notice;
+}

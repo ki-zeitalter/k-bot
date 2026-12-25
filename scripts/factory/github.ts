@@ -107,14 +107,6 @@ export function connectToGitHub() {
       return run.created_at;
     },
 
-    /** Writes a comment on a ticket. */
-    async comment(ticket: number, body: string): Promise<void> {
-      const response = await request("POST", `/issues/${ticket}/comments`, {
-        body,
-      });
-      if (!response.ok) throw new Error("GitHub did not add the comment: 404");
-    },
-
     /** Opens a PR and returns its URL. */
     async openPullRequest(pullRequest: {
       title: string;
@@ -128,6 +120,13 @@ export function connectToGitHub() {
         await response.text(),
       );
       return html_url;
+    },
+
+    /** Writes a comment on a ticket. */
+    async comment(ticket: number, body: string): Promise<void> {
+      const path = `/issues/${ticket}/comments`;
+      const response = await request("POST", path, { body });
+      if (!response.ok) throw new Error("GitHub did not add the comment: 404");
     },
 
     /** Removes a label; it is fine if somebody has already removed it. */

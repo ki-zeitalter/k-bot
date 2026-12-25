@@ -1,6 +1,6 @@
-// Stage 2, the run script: runs the agent in the container, then decides the outcome. Needs no
-// access to GitHub. It runs outside the container and must not run git in the agent's repo, whose
-// configuration and hooks the agent controls.
+// Stage 2, the run script: runs the agent in the container, then checks the work and decides the
+// outcome. Needs no access to GitHub. It runs outside the container and must not run git in the
+// agent's repo once the agent has run, because the agent controls its configuration and hooks.
 import {
   copyFileSync,
   existsSync,
@@ -12,6 +12,7 @@ import {
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
+import { cloneForChecks, runChecks } from "./checks.ts";
 import { parseResult, resultSchema } from "./result.ts";
 import {
   readRun,
@@ -24,6 +25,9 @@ import { runInSandbox } from "./sandbox.ts";
 
 /** The agents that FACTORY_AGENT can name, and the settings each adapter gets. */
 const AGENT_SETTINGS = new Map([["fake", ["FACTORY_FAKE_SCENARIO"]]]);
+
+/** Git's configuration in the agent's repo could make it hang. */
+const COLLECT_LIMIT_MS = 2 * 60_000;
 
 const files = runFiles();
 const outputs = {
@@ -46,7 +50,7 @@ function isAgentFile(file: string): boolean {
   );
 }
 
-function runAgent(run: Run): void {
+async function runAgent(run: Run): Promise<void> {
   const agent = requireEnv("FACTORY_AGENT");
   const settings = AGENT_SETTINGS.get(agent);
   if (!settings) throw new Error(`FACTORY_AGENT names no agent: ${agent}`);
@@ -73,7 +77,7 @@ function runAgent(run: Run): void {
   );
   writeJson(files.resultSchema, resultSchema);
 
-  runInSandbox({
+  await runInSandbox({
     mount: files.agentDir,
     cwd: files.repo,
     env: settings,
@@ -95,8 +99,8 @@ function runAgent(run: Run): void {
 }
 
 /** Copies the agent's commits out of the container, without running git in its repo outside. */
-function collectCommits(run: Run): void {
-  runInSandbox({
+async function collectCommits(run: Run): Promise<void> {
+  await runInSandbox({
     mount: files.agentDir,
     cwd: files.repo,
     // Creates no file if there are no commits.
@@ -108,12 +112,14 @@ function collectCommits(run: Run): void {
       outputs.commits,
       `${run.startCommit}..HEAD`,
     ],
+    timeLimitMs: COLLECT_LIMIT_MS,
   });
   if (isAgentFile(outputs.commits))
     copyFileSync(outputs.commits, files.commits);
 }
 
-function decideOutcome(): AgentRun {
+/** The outcome before the checks. */
+function readOutcome(): AgentRun {
   if (!isAgentFile(outputs.outcome))
     return { outcome: "error", reason: "The agent reported no outcome." };
   const reported = readFileSync(outputs.outcome, "utf8").trim();
@@ -131,20 +137,35 @@ function decideOutcome(): AgentRun {
       return { outcome: "error", reason: "The agent is done without commits." };
     return { outcome: "done", result };
   } catch (error) {
-    return {
-      outcome: "error",
-      reason: error instanceof Error ? error.message : String(error),
-    };
+    return { outcome: "error", reason: messageOf(error) };
   }
+}
+
+async function decideOutcome(run: Run): Promise<AgentRun> {
+  const agentRun = readOutcome();
+  if (agentRun.outcome !== "done") return agentRun;
+  try {
+    const failedChecks = await runChecks(run);
+    return failedChecks.length > 0
+      ? { outcome: "failed checks", failedChecks }
+      : agentRun;
+  } catch (error) {
+    return { outcome: "error", reason: messageOf(error) };
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 const run = readRun();
 if (run.refusals.length > 0) {
   console.log("Prepare refused the ticket, so no agent runs.");
 } else {
-  runAgent(run);
-  collectCommits(run);
-  const agentRun = decideOutcome();
+  cloneForChecks();
+  await runAgent(run);
+  await collectCommits(run);
+  const agentRun = await decideOutcome(run);
   writeJson(files.agentRun, agentRun);
   console.log(`Outcome: ${agentRun.outcome}`);
 }

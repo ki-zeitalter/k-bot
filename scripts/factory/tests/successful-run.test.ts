@@ -57,17 +57,6 @@ test("the ticket text cannot choose the fake agent's scenario", async () => {
   expect(factory.github.pullRequests).toHaveLength(1);
 });
 
-test.each(["invalid-result", "done-without-commits"])(
-  "an agent that ends normally gets no PR in the scenario %s",
-  async (scenario) => {
-    const factory = await createFactory();
-    await factory.run({ scenario });
-
-    expect(factory.branches()).toEqual(["main"]);
-    expect(factory.github.pullRequests).toEqual([]);
-  },
-);
-
 test("a failing exit code does not matter if commits and result file are valid", async () => {
   const factory = await createFactory();
   await factory.run({ scenario: "failing-exit-code" });

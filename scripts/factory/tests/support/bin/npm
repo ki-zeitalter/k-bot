@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+// Stand-in for npm in the container, as far as the checks after the agent use it. It downloads
+// nothing: tests change package files to versions that do not exist, or to invalid content. The
+// real `npm run` would refuse those, so `check:all` is the script `check.mjs` in the test repo.
+import { execFileSync } from "node:child_process";
+
+const args = process.argv.slice(2).join(" ");
+if (args === "run check:all")
+  execFileSync("node", ["check.mjs"], { stdio: "inherit" });
+else if (args !== "ci") throw new Error(`Unknown: npm ${args}`);

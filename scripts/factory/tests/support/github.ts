@@ -193,14 +193,6 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       () => ({ status: 200, body: { created_at: state.runCreatedAt } }),
     ],
     [
-      "POST",
-      /^\/issues\/(\d+)\/comments$/,
-      ([number], { body = "" }) => {
-        state.comments.push({ ticket: Number(number), body });
-        return { status: 201, body: {} };
-      },
-    ],
-    [
       "DELETE",
       /^\/issues\/(\d+)\/labels\/([^/]+)$/,
       ([number, encodedLabel]) => {
@@ -210,6 +202,17 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
         const remaining = labels.filter((name) => name !== label);
         state.labels.set(Number(number), remaining);
         return { status: 200, body: remaining.map((name) => ({ name })) };
+      },
+    ],
+    [
+      "POST",
+      /^\/issues\/(\d+)\/comments$/,
+      ([number], { body = "" }) => {
+        if (!state.tickets.has(Number(number))) return { status: 404 };
+        // GitHub's limit for the text of a comment.
+        if (body === "" || body.length > 65_536) return { status: 422 };
+        state.comments.push({ ticket: Number(number), body });
+        return { status: 201, body: { id: state.comments.length } };
       },
     ],
     [
