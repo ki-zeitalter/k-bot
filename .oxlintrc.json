@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "options": {
+    "typeAware": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "ignorePatterns": ["/.claude/", "/.agents/"],
+  "overrides": [
+    {
+      "files": ["src/simulation/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^([^.]|\\.[^/])",
+                "message": "The Simulation imports only its own files: no three.js, no Rendering, no packages (ADR 0002)."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
