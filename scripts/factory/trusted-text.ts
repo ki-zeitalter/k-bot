@@ -2,56 +2,16 @@
 // (ADR 0005): text that a trusted author wrote and last edited, as it was when the label was
 // applied. If it cannot be determined who edited a text, it is not trusted.
 import { readLabelEvent, TRIGGER_LABEL } from "./actions.ts";
-import type { GitHub } from "./github.ts";
+import type {
+  GitHub,
+  Edit,
+  Parent,
+  Text,
+  Ticket,
+  TicketEvent,
+} from "./github.ts";
 import type { Actor, TrustedAuthors } from "./trusted-authors.ts";
 import { visibleBody, visibleTitle } from "./visible-text.ts";
-
-/** What tickets and comments have in common. `editor` and `lastEditedAt` are about the body only. */
-type Text = {
-  author: Actor;
-  createdAt: string;
-  editor: Actor;
-  lastEditedAt: string | null;
-  body: string;
-};
-const TEXT =
-  "author { type: __typename login } createdAt editor { type: __typename login } lastEditedAt body";
-
-type Rename = { createdAt: string; actor: Actor };
-type Parent = Text & {
-  number: number;
-  title: string;
-  timelineItems: { nodes: Rename[] };
-};
-type Ticket = Text & { title: string; parent: Parent | null };
-const TICKET = `${TEXT} title parent {
-  number title ${TEXT}
-  timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {
-    nodes { ... on RenamedTitleEvent { createdAt actor { type: __typename login } } }
-  }
-}`;
-
-/** One saved version of a body. Despite its name, `diff` is the whole text. */
-type Edit = { editedAt: string; editor: Actor; diff: string | null };
-const EDITS =
-  "userContentEdits(PAGE) { nodes { editedAt editor { type: __typename login } diff } }";
-
-type TicketEvent =
-  | (Rename & {
-      type: "RenamedTitleEvent";
-      previousTitle: string;
-      currentTitle: string;
-    })
-  | (Rename & { type: "LabeledEvent"; label: { name: string } });
-const EVENTS = `timelineItems(PAGE, itemTypes: [RENAMED_TITLE_EVENT, LABELED_EVENT]) {
-  nodes {
-    type: __typename
-    ... on RenamedTitleEvent { createdAt actor { type: __typename login } previousTitle currentTitle }
-    ... on LabeledEvent { createdAt actor { type: __typename login } label { name } }
-  }
-}`;
-
-const COMMENTS = `comments(PAGE) { nodes { ${TEXT} } }`;
 
 /** A title or body at one point of its history. */
 type Version = { since: string; by: Actor; text: string | null };
@@ -183,17 +143,9 @@ export async function readTrustedText(
   const { issue, sender } = readLabelEvent();
   const labelledBody = issue.body ?? "";
   // In this order: an edit made in between then shows up in the edits and events.
-  const ticket = await github.queryTicket<Ticket>(issue.number, TICKET);
-  const edits = await github.queryTicketList<Edit>(
-    issue.number,
-    "Edits",
-    EDITS,
-  );
-  const events = await github.queryTicketList<TicketEvent>(
-    issue.number,
-    "Events",
-    EVENTS,
-  );
+  const ticket = await github.ticket(issue.number);
+  const edits = await github.edits(issue.number);
+  const events = await github.events(issue.number);
 
   const labelledAt = findLabelTime(
     events,
@@ -223,11 +175,7 @@ export async function readTrustedText(
       `The parent ticket #${parent.number} was not written and last edited by a trusted author before the label was applied.`,
     );
 
-  const comments = await github.queryTicketList<Text>(
-    issue.number,
-    "Comments",
-    COMMENTS,
-  );
+  const comments = await github.comments(issue.number);
   const trustedComments = comments.filter((comment) =>
     isTrustedSinceLabel(comment, labelledAt, trusted),
   );
