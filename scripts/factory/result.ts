@@ -1,5 +1,6 @@
-// The result file: what an agent reports about its work. The schema is the only definition of the
-// format; the types below repeat it for the compiler.
+// The result file: what an agent reports about its work. The schemas are the only definition of the
+// format; the types follow from them.
+import { isObject } from "./json-files.ts";
 
 type Schema =
   | { type: "string"; pattern: string }
@@ -13,59 +14,49 @@ type Schema =
       additionalProperties: false;
     };
 
-export type CommonResult = {
-  summary: string;
-  /** Test seams: those the spec agreed on, and those the agent added with its reason. */
-  seams: { agreed: string[]; added: { seam: string; reason: string }[] };
-  assumptions: string[];
-  /** Findings of the agent's own review that it did not fix. */
-  openFindings: string[];
-  reviewedBySubAgents: boolean;
-  /** Suggestions for the glossary and ADRs. */
-  notes: string[];
-};
+/** What a value that matches a schema looks like. */
+type ValueOf<S> = S extends { const: infer Value }
+  ? Value
+  : S extends { type: "string" }
+    ? string
+    : S extends { type: "boolean" }
+      ? boolean
+      : S extends { type: "array"; items: infer Item }
+        ? ValueOf<Item>[]
+        : S extends { type: "object"; properties: infer Properties }
+          ? { [Name in keyof Properties]: ValueOf<Properties[Name]> }
+          : never;
 
-export type DoneResult = CommonResult & {
-  outcome: "done";
-  pullRequest: { title: string; description: string };
-};
+const text = { type: "string", pattern: "\\S" } as const;
+const texts = { type: "array", items: text } as const;
 
-export type GaveUpResult = CommonResult & {
-  outcome: "gave up";
-  reason: string;
-  completed: string[];
-  missing: string[];
-  /** Empty unless the work was too big. */
-  suggestedSplit: string[];
-};
-
-export type Result = DoneResult | GaveUpResult;
-
-const text: Schema = { type: "string", pattern: "\\S" };
-const texts: Schema = { type: "array", items: text };
-
-function object(properties: Record<string, Schema>): Schema {
+function object<const Properties extends Record<string, Schema>>(
+  properties: Properties,
+) {
   return {
-    type: "object",
+    type: "object" as const,
     properties,
     required: Object.keys(properties),
-    additionalProperties: false,
+    additionalProperties: false as const,
   };
 }
 
 const common = {
   summary: text,
+  /** Test seams: those the spec agreed on, and those the agent added with its reason. */
   seams: object({
     agreed: texts,
     added: { type: "array", items: object({ seam: text, reason: text }) },
   }),
   assumptions: texts,
+  /** Findings of the agent's own review that it did not fix. */
   openFindings: texts,
   reviewedBySubAgents: { type: "boolean" },
+  /** Suggestions for the glossary and ADRs. */
   notes: texts,
-} satisfies Record<string, Schema>;
+} as const;
 
-const schemas: Record<Result["outcome"], Schema> = {
+const schemas = {
   done: object({
     outcome: { const: "done" },
     ...common,
@@ -81,9 +72,16 @@ const schemas: Record<Result["outcome"], Schema> = {
     reason: text,
     completed: texts,
     missing: texts,
+    /** Empty unless the work was too big. */
     suggestedSplit: texts,
   }),
 };
+
+export type DoneResult = ValueOf<(typeof schemas)["done"]>;
+export type GaveUpResult = ValueOf<(typeof schemas)["gave up"]>;
+export type Result = DoneResult | GaveUpResult;
+/** What every result has, whatever its outcome. */
+export type CommonResult = Pick<Result, keyof typeof common>;
 
 /** The format as JSON Schema, for the agent. */
 export const resultSchema = {
@@ -104,15 +102,11 @@ export function parseResult(content: string): Result {
 }
 
 function assertResult(value: unknown): asserts value is Result {
-  const outcome = isRecord(value) ? value["outcome"] : undefined;
+  const outcome = isObject(value) ? value["outcome"] : undefined;
   if (outcome !== "done" && outcome !== "gave up")
     throw new Error('The result file\'s outcome is not "done" or "gave up".');
   const problem = findProblem(value, schemas[outcome], "result");
   if (problem) throw new Error(`The result file is invalid: ${problem}.`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function findProblem(
@@ -137,7 +131,7 @@ function findProblem(
         .map((item, i) => findProblem(item, schema.items, `${path}[${i}]`))
         .find((problem) => problem !== undefined);
     case "object": {
-      if (!isRecord(value)) return `${path} is no object`;
+      if (!isObject(value)) return `${path} is no object`;
       if (
         Object.keys(value).some((key) => !Object.hasOwn(schema.properties, key))
       )
