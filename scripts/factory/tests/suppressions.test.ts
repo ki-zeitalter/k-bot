@@ -32,6 +32,8 @@ test.each<[string, string, string]>([
   ["types, expecting an error", "src/a.ts", `/* ${TS}expect-error */\nf(1);\n`],
   ["types in a longer comment", "src/a.ts", `/* Why\n ${TS}ignore */\nf(1);\n`],
   ["types in a whole file", "src/a.ts", `// ${TS}nocheck\nf(1);\n`],
+  // TypeScript ignores case for this one.
+  ["types, in capitals", "src/a.ts", "// @TS-NoCheck\nf(1);\n"],
   ["formatting", "src/a.ts", `// ${FORMAT}\nconst  a = 1;\n`],
   ["formatting in JSX", "src/a.tsx", `<p>\n  {/* ${FORMAT} */}\n</p>;\n`],
   ["formatting in CSS", "src/a.css", `/* ${FORMAT} */\na{b:c}\n`],
@@ -43,6 +45,24 @@ test.each<[string, string, string]>([
     `Text\n\n<!-- ${FORMAT} -->\n\n|a|\n|-|\n`,
   ],
   ["formatting of a range", "a.md", `- a\n\n  <!-- ${FORMAT}-start -->\n`],
+  ["formatting in a numbered list", "a.md", `1. <!-- ${FORMAT} -->\n`],
+  ...[
+    "an indented ~~~\n\n    ~~~",
+    "a list with ~~~\n\n- a\n\n  ~~~",
+    "a quote with ~~~\n\n> ~~~",
+    "HTML with ~~~\n\n<div>\n~~~\n</div>",
+    "a comment with ~~~\n\n<!--\n\n~~~\n\n-->",
+    "text with ```\n\n```a`b",
+  ].map((text): [string, string, string] => [
+    `formatting after ${text.split("\n")[0]}`,
+    "a.md",
+    `${text}\n\n<!-- ${FORMAT} -->\n\n|a|\n|-|\n`,
+  ]),
+  [
+    "formatting after ~~~ in front matter",
+    "a.md",
+    `---\na: |\n  b\n\n~~~\n---\n\n<!-- ${FORMAT} -->\n`,
+  ],
   ["Repowise", "src/a.ts", `run(x); // ${REPOWISE}: exec\n`],
   ["Repowise, as others write it", "src/a.ts", "run(x); // nosec\n"],
   ["Repowise, for a key", "src/a.ts", "k(x); // gitleaks:allow\n"],
