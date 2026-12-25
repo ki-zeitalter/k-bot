@@ -12,6 +12,7 @@ Anyone can write tickets and comments in this public repo, and no prompt or filt
 ## Consequences
 
 - A trigger label approves one fixed version: title and body come from the label event, and comments count only if written and last edited before it. Later edits need a new label.
+- Implement reads one linked ticket: the direct parent of a ticket split from a larger spec, because the shared decisions live there. Only the parent's title and body are read, as background. A trusted author must have written and last edited it, before the label was applied; otherwise the run refuses. A stranger's request is therefore linked from a spec as plain text, never set as its parent.
 - A stranger's edit just before the label can still reach explore. This is accepted because explore only comments.
 - Text written by the App is not trusted. The one exception is the automated review's findings, which rework reads.
 - Explore has its own model key in its own workspace, so a leak there neither spends nor stops the other tasks' budget.
