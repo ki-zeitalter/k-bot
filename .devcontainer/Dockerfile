@@ -7,7 +7,8 @@ FROM node:26-bookworm
 ARG USER_UID=1000
 ARG USER_GID=1000
 ARG CLAUDE_CODE_VERSION=latest
-ARG REPOWISE_SPEC="repowise>=0.61"
+# The version in scripts/repowise-version, which the Repowise gate insists on.
+ARG REPOWISE_SPEC="repowise==0.65.0"
 ARG PLAYWRIGHT_VERSION=latest
 
 ENV DEBIAN_FRONTEND=noninteractive

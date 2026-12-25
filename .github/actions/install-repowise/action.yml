@@ -1,0 +1,17 @@
+name: Install Repowise
+description: Installs the Repowise version from scripts/repowise-version
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: 0.14.0
+        enable-cache: false
+    # Repowise does not pin its own dependencies. The date does: later releases are ignored.
+    # Move it when changing the version.
+    - shell: bash
+      run: |
+        uv tool install --python 3.13 --exclude-newer 2026-12-25T00:00:00Z \
+          "repowise==$(cat scripts/repowise-version)"
+        uv tool dir --bin >> "$GITHUB_PATH"
