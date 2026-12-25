@@ -16,12 +16,21 @@ type Check = { name: string; command: string[] };
 
 const files = runFiles();
 
-/** Repowise health and security, called as in CI but always in `main`'s version. */
+/** Repowise health and security, stricter than in CI and always in `main`'s version. */
 function repowiseCheck(run: Run): Check {
   const gate = fileURLToPath(new URL("../repowise-gate.ts", import.meta.url));
   return {
     name: "Repowise health and security",
-    command: ["node", gate, run.startCommit, "HEAD"],
+    command: ["node", gate, run.startCommit, "HEAD", "--no-left-out-code"],
+  };
+}
+
+/** The factory's own check, always in `main`'s version. */
+function agentCheck(run: Run): Check {
+  const script = fileURLToPath(new URL("agent-check.ts", import.meta.url));
+  return {
+    name: "Refused changes and new suppressions",
+    command: ["node", script, run.startCommit],
   };
 }
 
@@ -31,6 +40,7 @@ function repowiseCheck(run: Run): Check {
  */
 function listChecks(run: Run): Check[] {
   return [
+    agentCheck(run),
     repowiseCheck(run),
     { name: "Installing the dependencies", command: ["npm", "ci"] },
     { name: "`check:all`", command: ["npm", "run", "check:all"] },

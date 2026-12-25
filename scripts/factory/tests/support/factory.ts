@@ -213,6 +213,8 @@ export async function createFactory() {
       agentDir: join(runDir, "agent"),
       /** Names of the files attached to the Actions run. */
       attachments: existsSync(attachments) ? readdirSync(attachments) : [],
+      /** Folder with the attached files. */
+      attachmentsDir: attachments,
       readAttachment: (name: string) =>
         readFileSync(join(attachments, name), "utf8"),
       /** What the stages printed, which is public on GitHub. */

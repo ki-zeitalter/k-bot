@@ -1,0 +1,37 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { Scenario } from "../fake-agent.ts";
+
+/** What the fake agent does in one commit. */
+export type Step = {
+  /** Files to write; `null` deletes one. */
+  files?: Record<string, string | null>;
+  /** A shell command, run after writing the files. */
+  run?: string;
+};
+
+export type Script = { steps: Step[]; outcome?: ReturnType<Scenario> };
+
+/** The file with the `Script`. Tests push it to `main`; the real repo has none. */
+export const SCRIPT_FILE = "fake-agent-script.json";
+
+/** Does what the script in the repo says, for tests that need many small variations. */
+export const scenario: Scenario = (agent) => {
+  const script: Script = JSON.parse(readFileSync(SCRIPT_FILE, "utf8"));
+  for (const { files = {}, run } of script.steps) {
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(path), { recursive: true });
+      if (content === null) rmSync(path);
+      else writeFileSync(path, content);
+    }
+    if (run) execFileSync("sh", ["-ec", run], { stdio: "inherit" });
+    execFileSync("git", ["add", "--all", "--force"]);
+    execFileSync("git", ["commit", "--quiet", "--allow-empty", "-m", "Step"]);
+  }
+  const outcome = script.outcome ?? "done";
+  agent.writeResult(
+    outcome === "gave up" ? agent.gaveUpResult() : agent.doneResult(),
+  );
+  return outcome;
+};

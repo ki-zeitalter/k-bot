@@ -248,14 +248,30 @@ If GitHub does not fully answer these questions, the run fails and the label sta
 
 The run explains itself in a comment on the ticket and never tries again by itself. The comment names one of these outcomes:
 
-| Outcome         | Meaning                                                                                                |
-| --------------- | ------------------------------------------------------------------------------------------------------ |
-| `gave up`       | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
-| `limit reached` | The agent reached its time or spend limit                                                              |
-| `error`         | The agent or the run broke, or the agent left no valid result                                          |
-| `failed checks` | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
+| Outcome           | Meaning                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `gave up`         | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
+| `limit reached`   | The agent reached its time or spend limit                                                              |
+| `error`           | The agent or the run broke, or the agent left no valid result                                          |
+| `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
+| `refused changes` | The agent changed files that only humans may change. See below                                         |
 
 If the agent committed anything, the commits are on the branch `factory/<ticket number>`, and you can continue there by hand. Otherwise nothing is pushed, and a branch with that name is from an earlier run. A new run always starts from the current `main` and replaces the branch.
+
+After `refused changes`, nothing is pushed either. The comment lists the files, and the change is attached to the Actions run as `refused-changes.patch`. Read it before you apply it with `git am`, or with `git apply` if it contains no single commits.
+
+### What agents may not change
+
+Changes to these files are refused, even if a later commit reverts them ([ADR 0004](adr/0004-factory-acts-as-one-github-app.md)). If a feature needs one, change it in a PR of your own first.
+
+- **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`
+- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.mcp.json`
+- **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
+- **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
+
+New comments that suppress a finding, skipped or focused tests, and code that Repowise leaves out as generated or copied are not refused, but count as failed checks. The log of the Actions run lists them.
+
+These rules bind only agents in a run. CI does not enforce them, so your own PRs are not affected. `node scripts/factory/agent-check.ts <starting commit>` checks the commits in the current repo.
 
 ### The size rule
 

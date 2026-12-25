@@ -1,9 +1,13 @@
 // Repowise health and security as one pass/fail check, for CI and the software factory:
 //
-//   node scripts/repowise-gate.ts <base> <head>
+//   node scripts/repowise-gate.ts <base> <head> [--no-left-out-code]
 //
 // Judges what <head> adds since it branched off <base>, as committed in the repository of the
 // current directory. Exit codes: 0 passed, 1 findings rated `high` or worse, 2 could not evaluate.
+//
+// Repowise leaves out code that looks generated or copied from elsewhere, because of a comment such
+// as `@generated` or a folder such as `vendor/`. With --no-left-out-code, changing such a file is a
+// finding. That is for agents only, who could hide code this way; CI does not use it.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +19,9 @@ const NOT_EVALUATED = 2;
 
 /** Why Repowise did not analyse a file it should have. Other reasons are normal, e.g. `not_code`. */
 const UNREAD = /^(base_)?(parse_failed|unreadable|too_large)$/;
+
+/** Why Repowise left out a file that has code it could judge. */
+const LEFT_OUT = /^(generated|vendored)$/;
 
 type Finding = {
   file_path: string;
@@ -87,6 +94,7 @@ function check(
   change: string,
   repository: string,
   options: readonly string[],
+  allowLeftOut: boolean,
 ) {
   const { status, stdout, stderr } = run("repowise", [
     name,
@@ -121,21 +129,35 @@ function check(
     }
   }
 
+  const skipped = Object.entries(report.skipped ?? {});
+  const leftOut = allowLeftOut
+    ? []
+    : skipped.filter(([, reason]) => LEFT_OUT.test(reason));
+  for (const [path, reason] of leftOut) {
+    console.log(`  failed  ${path}: left out, because it looks ${reason}`);
+  }
+
   // Repowise only warns about these as long as it could analyse any other file.
-  const unread = Object.entries(report.skipped ?? {}).filter(([, reason]) =>
-    UNREAD.test(reason),
-  );
+  const unread = skipped.filter(([, reason]) => UNREAD.test(reason));
   if (report.gate.passed && unread.length > 0) {
     const list = unread.map(([path, reason]) => `${path} (${reason})`);
     throw new NotEvaluated(`${name}: not analysed: ${list.join(", ")}`);
   }
-  return report.gate.passed;
+  return report.gate.passed && leftOut.length === 0;
 }
 
 function main(args: string[]) {
-  const [base, head] = args;
-  if (!base || !head || args.length !== 2) {
-    throw new NotEvaluated("Usage: repowise-gate.ts <base> <head>");
+  const [base, head, option] = args;
+  const allowLeftOut = option === undefined;
+  if (
+    !base ||
+    !head ||
+    args.length > 3 ||
+    (!allowLeftOut && option !== "--no-left-out-code")
+  ) {
+    throw new NotEvaluated(
+      "Usage: repowise-gate.ts <base> <head> [--no-left-out-code]",
+    );
   }
   const change = `${commitId(base)}...${commitId(head)}`;
   if (git("rev-parse", "--is-shallow-repository") !== "false") {
@@ -157,7 +179,7 @@ function main(args: string[]) {
       ["security", ["--fail-on", "high"]],
     ] as const) {
       try {
-        results.push(check(name, change, clone, options));
+        results.push(check(name, change, clone, options, allowLeftOut));
       } catch (error) {
         if (!(error instanceof NotEvaluated)) throw error;
         problems.push(error);

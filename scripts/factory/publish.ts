@@ -16,10 +16,13 @@ import { createGit, type Git } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
 import { forLog } from "./log.ts";
 import { outgoingContainsModelKey, send, type Outgoing } from "./outgoing.ts";
+import { createPatch } from "./patch.ts";
 import { describePullRequest } from "./pull-request.ts";
+import { findRefusedChanges } from "./refused-changes.ts";
 import { describeRefusal } from "./refusal.ts";
 import { describeBlockedRun, describeUnsuccessfulRun } from "./report.ts";
 import {
+  PATCH_NAME,
   readAgentRun,
   readRun,
   runFiles,
@@ -120,8 +123,14 @@ function compose(
   const transcriptNote = transcript.note;
   const outgoing: Outgoing = {
     push: decision.push,
-    attachments: transcript.attachments,
+    attachments: [...transcript.attachments],
   };
+  if (decision.attachPatch)
+    // From the ticket's branch, because the original messages could close tickets once applied.
+    outgoing.attachments.push({
+      name: PATCH_NAME,
+      content: createPatch(git, run.startCommit, `refs/heads/${branch}`),
+    });
   if (decision.pullRequest)
     outgoing.pullRequest = describePullRequest({
       ticket: run.ticket,
@@ -132,7 +141,7 @@ function compose(
     });
   if (decision.report)
     outgoing.comment = describeUnsuccessfulRun({
-      agentRun: decision.report,
+      report: decision.report,
       branch,
       pushed: decision.push,
       runUrl,
@@ -165,6 +174,10 @@ async function publish(run: Run): Promise<void> {
       ? updateReport(agentRun, commits.usable.updateIds)
       : agentRun,
     hasCommits: commits.usable !== undefined,
+    // The agent stage checked this too, but only for finished work.
+    refusedChanges: commits.usable
+      ? findRefusedChanges(git, run.startCommit, `refs/heads/${branch}`)
+      : [],
   };
   let outgoing = compose(git, run, branch, situation);
   if (outgoingContainsModelKey(outgoing))
