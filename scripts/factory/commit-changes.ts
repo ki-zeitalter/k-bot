@@ -2,6 +2,7 @@
 // not from the agent's report. Everything read here is the agent's input: names and contents may be
 // malformed on purpose.
 import type { createGit } from "./git.ts";
+import { readPackageChanges, type PackageChanges } from "./package-changes.ts";
 
 type Git = ReturnType<typeof createGit>;
 
@@ -12,6 +13,7 @@ export type TestChange =
 export type CommitChanges = {
   /** Tests that existed before, and files that support them. */
   tests: TestChange[];
+  packages: PackageChanges;
 };
 
 /**
@@ -48,7 +50,7 @@ function readTestChanges(git: Git, start: string, end: string): TestChange[] {
     changed: [],
   };
   // Each entry is a status and a path, or two paths for a rename.
-  for (let i = 0; i + 1 < fields.length; ) {
+  for (let i = 0; i + 1 < fields.length;) {
     const status = fields[i++] ?? "";
     const path = fields[i++] ?? "";
     const to = status.startsWith("R") ? (fields[i++] ?? "") : undefined;
@@ -68,5 +70,8 @@ export function readCommitChanges(
   start: string,
   end: string,
 ): CommitChanges {
-  return { tests: readTestChanges(git, start, end) };
+  return {
+    tests: readTestChanges(git, start, end),
+    packages: readPackageChanges(git, start, end),
+  };
 }

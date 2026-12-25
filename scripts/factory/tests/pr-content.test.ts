@@ -49,10 +49,15 @@ test("empty lists are left out, but not who did the self-review", async () => {
   expect(body).toContain("The agent reviewed its work without sub-agents.");
 });
 
+/** Long enough for git to recognise the file after a move. */
+function lines(name: string): string {
+  return Array.from({ length: 20 }, (_, i) => `// ${name}, line ${i}\n`).join(
+    "",
+  );
+}
+
 test("changed, moved and deleted tests are listed, whatever the agent claims", async () => {
   const factory = await createFactory();
-  const lines = (name: string) =>
-    Array.from({ length: 20 }, (_, i) => `// ${name}, line ${i}\n`).join("");
   factory.push({
     "tests/changed.test.ts": "// strict\n",
     "tests/deleted.test.ts": lines("deleted"),
@@ -80,4 +85,83 @@ test("changed, moved and deleted tests are listed, whatever the agent claims", a
   expect(body.indexOf("deleted: `tests/")).toBeLessThan(
     body.indexOf("None, I promise."),
   );
+});
+
+const source = (name: string, version: string) => ({
+  version,
+  resolved: `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`,
+  integrity: `sha512-${name}-${version}`,
+});
+const PACKAGES = {
+  "package.json": JSON.stringify({
+    dependencies: { kept: "1.0.0", updated: "1.0.0" },
+    devDependencies: { repointed: "1.0.0", removed: "1.0.0" },
+  }),
+  "package-lock.json": JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      "": {},
+      "node_modules/kept": source("kept", "1.0.0"),
+      "node_modules/updated": source("updated", "1.0.0"),
+      "node_modules/repointed": source("repointed", "1.0.0"),
+      "node_modules/removed": source("removed", "1.0.0"),
+      "node_modules/promoted": source("promoted", "1.0.0"),
+      "node_modules/helper": source("helper", "1.0.0"),
+    },
+  }),
+};
+
+test("new and updated packages are listed, whatever the agent claims", async () => {
+  const factory = await createFactory();
+  factory.push(PACKAGES);
+  const body = await pullRequestOf(factory, { scenario: "changed-packages" });
+
+  expect(section(body, "Packages")).toBe(
+    [
+      "- new: `added` `3.0.0`",
+      "- new: `@scope/tool` `^4.0.0`, locked at `4.5.6` (development)",
+      "- new: `promoted` `1.0.0` (development)",
+      "- updated: `updated` `1.0.0` to `2.0.0`",
+      "- updated: `repointed` `1.0.0`, same version from a different source or with a different checksum (development)",
+      "- indirect packages: 2 added, 1 updated",
+    ].join("\n"),
+  );
+});
+
+test("malformed package files are reported and do not stop the PR", async () => {
+  const factory = await createFactory();
+  factory.push(PACKAGES);
+  const body = await pullRequestOf(factory, { scenario: "malformed-packages" });
+
+  expect(section(body, "Packages")).toBe(
+    ["package.json", "package-lock.json"]
+      .map(
+        (file) =>
+          `- **\`${file}\` could not be read**, so this list may be incomplete. Check the file by hand.`,
+      )
+      .join("\n"),
+  );
+});
+
+test("hostile names stay inline code, and long lists and texts are cut", async () => {
+  const factory = await createFactory();
+  factory.push({ "tests/odd\n## Forged\n`.test.ts": "// strict\n" });
+  const body = await pullRequestOf(factory, { scenario: "hostile-names" });
+
+  const packages = section(body, "Packages")?.split("\n") ?? [];
+  expect(packages.slice(0, 2)).toEqual([
+    "- new: `__proto__` `1.0.0`",
+    "- new: ``` tick` ## Forged <!-- `` ``` `1.0.0\uFFFD`",
+  ]);
+  expect(packages.slice(50)).toEqual([
+    "- and 4952 more",
+    "- indirect packages: 0 added, 0 updated",
+  ]);
+  expect(section(body, "Changed and deleted tests")).toBe(
+    "- changed: `` tests/odd ## Forged `.test.ts ``",
+  );
+  expect(body).not.toMatch(/^## Forged/m);
+  expect(body).toMatch(/^Closes #30$/m);
+  expect(body).toContain("Start of the description.");
+  expect(body).toMatch(/Cut here, because GitHub allows no longer text\.\n$/);
 });

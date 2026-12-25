@@ -30,10 +30,9 @@ export function agentItem(text: string): string {
 /** A name or version as inline code, which nothing in the text can end or format. */
 export function agentCode(text: string): string {
   const line = agentLine(text).replaceAll(/[\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD");
-  const characters = [...line];
   const shown =
-    characters.length > MAX_CODE_LENGTH
-      ? `${characters.slice(0, MAX_CODE_LENGTH).join("")}…`
+    line.length > MAX_CODE_LENGTH
+      ? `${line.slice(0, MAX_CODE_LENGTH).toWellFormed()}…`
       : line;
   const runs = shown.match(/`+/g) ?? [];
   const fence = "`".repeat(Math.max(0, ...runs.map((run) => run.length)) + 1);
