@@ -92,14 +92,21 @@ process.exitCode = await exitCode;
 if (process.exitCode === NOT_STARTED)
   console.error("The factory container did not start. The reason is above.");
 
-// Usually it is gone by now, but it would go on if only docker's client had ended.
-if (mayExist()) {
-  spawnSync("docker", ["rm", "--force", name], {
-    stdio: "inherit",
-    timeout: 10_000,
-  });
-  if (mayExist()) {
-    console.error(`The factory container ${name} is still running.`);
-    process.exitCode = 1;
+/** Removes the container and returns whether it is gone. Docker may need a moment for it. */
+async function remove(): Promise<boolean> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!mayExist()) return true;
+    spawnSync("docker", ["rm", "--force", name], {
+      stdio: "ignore",
+      timeout: 5000,
+    });
+    await sleep(500);
   }
+  return !mayExist();
+}
+
+// Usually it is gone by now, but it would go on if only docker's client had ended.
+if (!(await remove())) {
+  console.error(`The factory container ${name} is still running.`);
+  process.exitCode = 1;
 }
