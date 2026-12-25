@@ -123,6 +123,16 @@ assistant([
     text: `USD budget: $0/$88.01; $3 remaining. The function keeps its $1. The prompt gives ${find(/(\d+) minutes/)} minutes.`,
   },
 ]);
+// As if Claude had looked at its own transcript, once as it is and once within another JSON text.
+const own = JSON.stringify({
+  total_cost_usd: 88.0003,
+  usage: { input_tokens: 777008 },
+  costUSD: "88.0004",
+});
+assistant([
+  { type: "text", text: `${own}\n${JSON.stringify({ own })}\ntokens = 777009` },
+  { type: "tool_use", id: "u", name: "Other", input: { cost: "88.0005" } },
+]);
 writeFileSync("claude.txt", `Started from ${start}\n`);
 execFileSync("git", ["add", "claude.txt"]);
 execFileSync("git", ["commit", "--quiet", "--message", "Add a file"]);

@@ -11,6 +11,8 @@ import type { DoneResult, GaveUpResult } from "./result.ts";
 /** From prepare, for the other stages. */
 export type Run = {
   ticket: number;
+  /** The branch for the agent's work. */
+  branch: string;
   /** The commit of `main` the agent starts from. */
   startCommit: string;
   /** Why prepare refused the ticket, one full sentence each. If there are any, no agent runs. */
@@ -48,6 +50,8 @@ export function runFiles() {
     commits: join(dir, "commits.bundle"),
     /** The clone for the checks after the agent, which the agent cannot see. */
     checksRepo: join(dir, "checks"),
+    /** The starting commit, for running its tests; the agent cannot see it either. */
+    startRepo: join(dir, "start"),
     /** Publish's own clone. */
     publishRepo: join(dir, "publish.git"),
     /** What the agent did, without cost figures; missing if there is none. May hold the model key. */

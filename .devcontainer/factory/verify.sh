@@ -12,17 +12,6 @@ source "$(dirname -- "$0")/verify-lib.sh"
 
 SCRIPTS=${1:?}
 
-# As in the library, but shows why a check failed: nobody can log in to the runner to find out.
-check() {
-    local name=$1 output
-    shift
-    if output=$("$@" 2>&1); then
-        pass "$name"
-    else
-        fail "$name"
-        tail -n 20 <<< "$output" | sed 's/^/         /'
-    fi
-}
 equal() { echo "expected '$1', found '$2'"; [[ "$1" == "$2" ]]; }
 
 echo "Network"
@@ -36,12 +25,7 @@ done
 refuse "IPv6 HTTPS probe did not connect (not proof of egress filtering)" \
     curl -6 -s --max-time 5 -o /dev/null https://api.anthropic.com
 refuse "169.254.169.254:80 (metadata of the runner's machine) is blocked" tcp_open 169.254.169.254 80
-gateway=$(ip -4 route show default | awk '{print $3; exit}')
-if [[ -n "$gateway" ]]; then
-    refuse "the runner ($gateway) port 22 is blocked" tcp_open "$gateway" 22
-else
-    fail "the runner is blocked (no IPv4 default gateway; connectivity unknown)"
-fi
+refuse_gateway "the runner"
 
 echo "Privileges"
 no_capabilities() { ! grep -E '^Cap(Inh|Prm|Eff|Amb):' /proc/self/status | grep -vE '\s0+$'; }
@@ -72,21 +56,9 @@ check "Repowise has the pinned version" \
     equal "$(cat "$SCRIPTS/repowise-version")" "$(repowise --version 2>&1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1)"
 
 echo "Chromium for Playwright $IMAGE_PLAYWRIGHT_VERSION"
-webgl_renders() {
-    timeout 60 node -e '
-        const { chromium } = require("playwright-core");
-        (async () => {
-            const browser = await chromium.launch();
-            const page = await browser.newPage();
-            const ok = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl2"));
-            await browser.close();
-            if (!ok) throw new Error("No WebGL2");
-        })().catch((error) => { console.error(error); process.exit(1); });
-    '
-}
 echo '{"name":"verify","private":true}' > package.json
 check "npm installs a package" \
     npm install --no-audit --no-fund "playwright-core@$IMAGE_PLAYWRIGHT_VERSION"
-check "Chromium starts and renders WebGL2" webgl_renders
+check "Chromium starts and renders WebGL2" webgl_renders "$PWD/node_modules"
 
 finish

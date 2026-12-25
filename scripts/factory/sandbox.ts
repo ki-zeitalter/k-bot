@@ -32,7 +32,7 @@ export function runInSandbox(options: {
   cwd: string;
   env?: string[];
   command: string[];
-  timeLimitMs?: number;
+  timeLimitMs: number;
 }): Promise<SandboxResult> {
   const program = requireEnv("FACTORY_SANDBOX");
   const { mount, cwd, command, timeLimitMs } = options;
@@ -49,17 +49,14 @@ export function runInSandbox(options: {
     let timedOut = false;
     let stopTimer: NodeJS.Timeout | undefined;
     let outputTimer: NodeJS.Timeout | undefined;
-    const limitTimer =
-      timeLimitMs === undefined
-        ? undefined
-        : setTimeout(() => {
-            timedOut = true;
-            child.kill("SIGTERM");
-            stopTimer = setTimeout(() => {
-              child.kill("SIGKILL");
-              reject(new Error("The container did not stop."));
-            }, STOP_LIMIT_MS);
-          }, timeLimitMs);
+    const limitTimer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      stopTimer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error("The container did not stop."));
+      }, STOP_LIMIT_MS);
+    }, timeLimitMs);
     const clearTimers = () => {
       clearTimeout(limitTimer);
       clearTimeout(stopTimer);

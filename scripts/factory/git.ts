@@ -6,9 +6,10 @@ export type Git = ReturnType<typeof createGit>;
 const WITHOUT_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 
 /**
- * Returns a function that runs git in a folder and returns its output as trimmed text. It uses no global or system
- * configuration and runs no hooks. A repo's own configuration still applies, so never use it in a
- * repo an agent had access to.
+ * Returns a function that runs git in a folder and returns its output as trimmed text. It uses no
+ * global or system configuration and runs no hooks. A repo's own configuration still applies. So in
+ * a repo an agent had access to, never use it outside the container, or where the result must be
+ * trusted: `agent-check.ts` may, when the agent checks itself.
  */
 export function createGit(
   cwd: string,

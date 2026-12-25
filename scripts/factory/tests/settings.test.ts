@@ -42,6 +42,8 @@ test.each([
   ["FACTORY_AGENT", FAKE, { FACTORY_AGENT: "" }],
   ["FACTORY_AGENT", FAKE, { FACTORY_AGENT: "constructor" }],
   ["FACTORY_FAKE_SCENARIO", FAKE, { FACTORY_FAKE_SCENARIO: "../success" }],
+  // It exists, but only for the factory's tests.
+  ["FACTORY_FAKE_SCENARIO", FAKE, { FACTORY_FAKE_SCENARIO: "gave-up" }],
   [
     "FACTORY_AGENT_TIME_LIMIT_MINUTES",
     FAKE,

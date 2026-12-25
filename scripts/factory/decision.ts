@@ -1,4 +1,4 @@
-// What publish does for which outcome: the table under "Publish" in the spec of the factory.
+// What publish does for which outcome: the table under "Publish" in the factory's spec, issue #24.
 import type { DoneResult } from "./result.ts";
 import type { RefusedChange } from "./refused-changes.ts";
 import type { AgentRun } from "./run-files.ts";
@@ -13,9 +13,10 @@ export type Situation = {
   refusedChanges: RefusedChange[];
 };
 
-/** What the ticket is told. */
+/** What the ticket is told if there is no PR. */
 export type Report =
-  AgentRun | { outcome: "refused changes"; refusedChanges: RefusedChange[] };
+  | Exclude<AgentRun, { outcome: "done" }>
+  | { outcome: "refused changes"; refusedChanges: RefusedChange[] };
 
 export type Decision = {
   /** Whether the agent's commits replace the ticket's branch. */

@@ -258,7 +258,13 @@ The agent gets only text that a trusted author wrote and last edited:
 - **Comments** from before the label. All others are left out, including those edited after the label.
 - **The parent's title and body.** If it was edited after the label or by somebody else, the run refuses the ticket.
 
-HTML comments and invisible characters are removed, even from code blocks. A refused run explains the reason on the ticket and removes the label. If you edited the ticket while applying the label, apply it again.
+The agent sees only what you see when you read the ticket on GitHub:
+
+- **Removed**: HTML comments, even from code blocks; invisible characters; link definitions that nothing uses; the alternative text of images.
+- **Refused, with the line**: text that GitHub may hide, such as other HTML with attributes, unknown tags, footnotes, link titles and diagrams, and code blocks whose end is not clear. Tags like `<string>` belong in backticks.
+- **Not checked**: the addresses of links, which you see only when you point at them.
+
+A refused run explains the reason on the ticket and removes the label. If you edited the ticket while applying the label, apply it again.
 
 ### Tickets that are not ready
 
@@ -278,9 +284,11 @@ The run explains itself in a comment on the ticket and never tries again by itse
 | ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `gave up`         | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
 | `limit reached`   | The agent reached its time or spend limit. The comment says which one                                  |
-| `error`           | The agent or the run broke, or the agent left no valid result                                          |
+| `error`           | The agent or the run broke, the agent left no valid result, or GitHub did not accept the result        |
 | `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
 | `refused changes` | The agent changed files that only humans may change. See below                                         |
+
+The spend limit and errors of the agent are reported from inside the container, where a manipulated agent could fake them. That gains it a wrong reason on the ticket, but never a PR.
 
 If the agent committed anything, the commits are on the branch `factory/<ticket number>`, and you can continue there by hand. Otherwise nothing is pushed, and a branch with that name is from an earlier run. A new run always starts from the current `main` and replaces the branch.
 
@@ -294,8 +302,14 @@ Changes to these files are refused, even if a later commit reverts them ([ADR 00
 - **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.mcp.json`
 - **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
 - **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
+- **Packages that build or check the project**: everything in `devDependencies` except `@types/*`, and all packages these need, in `package.json` and `package-lock.json`. Update them in a PR of your own.
+- **Packages from elsewhere**: a new or updated package must come from the npm registry under its own name. Files, folders, git, URLs and aliases (`npm:`) are refused, and so is a package that installs a command the checks use, such as `oxlint` or `node`. An `npm-shrinkwrap.json` is refused, too, because npm prefers it to `package-lock.json`.
+
+Other packages can be added, updated and removed, together with the changes that npm makes to the lockfile for it.
 
 New comments that suppress a finding, skipped or focused tests, and code that Repowise leaves out as generated or copied are not refused, but count as failed checks. The log of the Actions run lists them.
+
+Skipped tests are also counted when `check:all` runs, because code can skip a test without looking like it. Only if there are any, the tests of the starting commit run as well, for comparison; that takes part of the time for the checks.
 
 These rules bind only agents in a run. CI does not enforce them, so your own PRs are not affected. `node scripts/factory/agent-check.ts <starting commit>` checks the commits in the current repo.
 

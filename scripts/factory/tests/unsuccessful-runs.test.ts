@@ -1,7 +1,11 @@
 import { expect, test } from "vitest";
-import { createFactory, RUN_URL, type RunOptions } from "./support/factory.ts";
-
-type Factory = Awaited<ReturnType<typeof createFactory>>;
+import { SCRIPT_FILE, type Script } from "../agents/fake/scenarios/scripted.ts";
+import {
+  createFactory,
+  RUN_URL,
+  type RunOptions,
+  type Factory,
+} from "./support/factory.ts";
 
 /** Checks what is the same after every unsuccessful run, and returns the report on the ticket. */
 function expectReport(factory: Factory, outcome: string): string {
@@ -52,6 +56,33 @@ test("an agent that gives up explains itself on the ticket and keeps its commits
   expect(report).toContain("- Everything else");
   expect(report).toMatch(/split/i);
   expect(report).toContain("- One ticket for the landing");
+});
+
+test("an agent that gives up also reports what else would improve the spec", async () => {
+  const factory = await createFactory();
+  const script: Script = {
+    steps: [],
+    outcome: "gave up",
+    result: {
+      summary: "Built the jump, but not the landing.",
+      seams: { agreed: [], added: [{ seam: "The clock", reason: "No other" }] },
+      assumptions: ["The jump takes a second"],
+      openFindings: ["The object sinks into the ground"],
+      notes: ["The glossary lacks a term"],
+    },
+  };
+  factory.push({ [SCRIPT_FILE]: JSON.stringify(script) });
+  await factory.run({ scenario: "scripted" });
+
+  const report = expectReport(factory, "gave up");
+  for (const text of [
+    "### Summary\n\nBuilt the jump, but not the landing.",
+    "### Assumptions\n\n- The jump takes a second",
+    "### Test seams that were not agreed\n\n- The clock\n  Reason: No other",
+    "### Open review findings\n\n- The object sinks into the ground",
+    "### Notes on glossary and ADRs\n\n- The glossary lacks a term",
+  ])
+    expect(report).toContain(text);
 });
 
 test("without commits, an earlier branch stays and the report says so", async () => {
@@ -164,4 +195,30 @@ test("a report that is too long for a comment is shortened", async () => {
   const report = expectReport(factory, "gave up");
   expectNothingPushed(factory, earlier, report);
   expect(report).toContain("Too long.");
+});
+
+test.each(["success", "gave-up"])(
+  "if GitHub rejects the push of the scenario %s, the ticket says so and the run fails",
+  async (scenario) => {
+    const factory = await createFactory();
+    factory.rejectPushes();
+    await expect(factory.run({ scenario })).rejects.toThrow(
+      "publish.ts ended with 1",
+    );
+
+    const report = expectReport(factory, "error");
+    expect(report).toContain("could not publish");
+    expect(report).toContain("This run pushed nothing.");
+    expect(factory.branches()).toEqual(["main"]);
+  },
+);
+
+test("if GitHub does not open the PR, the ticket says so and names the branch", async () => {
+  const factory = await createFactory();
+  factory.github.refusesPullRequests = true;
+  await expect(factory.run()).rejects.toThrow("publish.ts ended with 1");
+
+  const report = expectReport(factory, "error");
+  expect(report).toContain("could not publish");
+  expectCommitsPushed(factory, report);
 });

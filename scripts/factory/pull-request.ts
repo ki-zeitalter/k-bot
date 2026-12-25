@@ -1,6 +1,5 @@
 import {
   agentCode,
-  agentItem,
   agentTitle,
   agentMarkdown,
   limitBody,
@@ -8,6 +7,7 @@ import {
 import type { CommitChanges, TestChange } from "./commit-changes.ts";
 import type { PackageChange, PackageChanges } from "./package-changes.ts";
 import type { DoneResult } from "./result.ts";
+import { describeWork, listSection, writtenBy } from "./work-text.ts";
 
 /** Keeps the factory's own lists far below that limit, whatever the agent changed. */
 const MAX_LIST_LENGTH = 50;
@@ -19,14 +19,12 @@ function limitList(items: string[]): string[] {
     : items;
 }
 
-/** A section with a list, or nothing if the list is empty. */
-function listSection(heading: string, items: string[]): string[] {
-  return items.length === 0 ? [] : [`## ${heading}\n\n${items.join("\n")}`];
-}
-
 function describeTestChange(change: TestChange): string {
-  const target = change.kind === "moved" ? ` to ${agentCode(change.to)}` : "";
-  return `- ${change.kind}: ${agentCode(change.path)}${target}`;
+  if (change.kind !== "moved")
+    return `- ${change.kind}: ${agentCode(change.path)}`;
+  const { path, to, changed, disabled } = change;
+  const what = `moved${changed ? " and changed" : ""}${disabled ? ", no longer runs as a test" : ""}`;
+  return `- ${what}: ${agentCode(path)} to ${agentCode(to)}`;
 }
 
 function describeVersion({ wanted, locked }: PackageChange["to"]): string {
@@ -78,21 +76,13 @@ export function describePullRequest(options: {
     : "The agent reviewed its work without sub-agents.";
   const sections = [
     `Closes #${ticket}`,
-    `Written by the factory task \`implement\` for #${ticket} in [this Actions run](${runUrl}). ${transcriptNote} ${reviewer}`,
-    ...listSection("Packages", describePackages(changes.packages)),
+    `${writtenBy(runUrl)} ${transcriptNote} ${reviewer}`,
+    ...listSection("## Packages", describePackages(changes.packages)),
     ...listSection(
-      "Changed and deleted tests",
+      "## Changed and deleted tests",
       limitList(changes.tests.map(describeTestChange)),
     ),
-    ...listSection("Assumptions", result.assumptions.map(agentItem)),
-    ...listSection(
-      "Test seams that were not agreed",
-      result.seams.added.map(({ seam, reason }) =>
-        agentItem(`${seam.trimEnd()}\nReason: ${reason.trimStart()}`),
-      ),
-    ),
-    ...listSection("Open review findings", result.openFindings.map(agentItem)),
-    ...listSection("Notes on glossary and ADRs", result.notes.map(agentItem)),
+    ...describeWork(result, "##"),
     `## Description\n\n${agentMarkdown(result.pullRequest.description)}`,
   ];
   return {

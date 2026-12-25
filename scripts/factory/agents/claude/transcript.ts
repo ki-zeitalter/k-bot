@@ -8,25 +8,34 @@ const COST_FIELD = /cost|usage|tokens$/i;
 
 /**
  * Amounts in text. Claude Code tells the model its budget, so they can be anywhere. Without
- * decimals, only those that look like a budget: `$1` is also common in code.
+ * decimals, only those that look like a budget: `$1` is also common in code. A cost field with a
+ * number is there if Claude printed its own transcript; the name of the field stays.
  */
-const COSTS_IN_TEXT = [
-  /<usage>.*?<\/usage>/gs,
-  /\$\s?\d[\d,]*\.\d+/g,
-  /\$\s?\d[\d,]*(?=\s*(?:\/\s*\$|USD\b|dollars?\b|remaining\b|left\b))/gi,
-  /\b\d[\d,.]*(?=\s?(?:USD|dollars?)\b)/gi,
+const COSTS_IN_TEXT: [pattern: RegExp, replacement: string][] = [
+  [/<usage>.*?<\/usage>/gs, REMOVED],
+  [
+    /((?:cost|usage|tokens)\w*[\\"'`]*\s*[:=]\s*[\\"'`]*)\$?\d+(?:[.,]\d+)*(?:e[+-]?\d+)?/gi,
+    `$1${REMOVED}`,
+  ],
+  [/\$\s?\d[\d,]*\.\d+/g, REMOVED],
+  [
+    /\$\s?\d[\d,]*(?=\s*(?:\/\s*\$|USD\b|dollars?\b|remaining\b|left\b))/gi,
+    REMOVED,
+  ],
+  [/\b\d[\d,.]*(?=\s?(?:USD|dollars?)\b)/gi, REMOVED],
 ];
 
 function cleanText(text: string): string {
   return COSTS_IN_TEXT.reduce(
-    (cleaned, pattern) => cleaned.replaceAll(pattern, REMOVED),
+    (cleaned, [pattern, replacement]) =>
+      cleaned.replaceAll(pattern, replacement),
     text,
   );
 }
 
 function cleanValue(key: string, value: unknown): unknown {
-  if (typeof value === "string") return cleanText(value);
-  return COST_FIELD.test(key) && value !== null ? REMOVED : value;
+  if (COST_FIELD.test(key) && value !== null) return REMOVED;
+  return typeof value === "string" ? cleanText(value) : value;
 }
 
 /**

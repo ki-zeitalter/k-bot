@@ -1,18 +1,13 @@
 // Stage 2, the run script: runs the agent in the container, then checks the work and decides the
 // outcome. Needs no access to GitHub. It runs outside the container and must not run git in the
 // agent's repo once the agent has run, because the agent controls its configuration and hooks.
-import {
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, join } from "node:path";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
+import { AGENTS } from "./agents.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
+import { isRegularFileIn } from "./container-files.ts";
 import { SCRIPTS_DIR } from "./image.ts";
 import { forLog } from "./log.ts";
 import { parseResult, resultSchema } from "./result.ts";
@@ -33,12 +28,6 @@ import {
 } from "./time-limits.ts";
 import { readTranscript } from "./transcript.ts";
 
-/** The agents that FACTORY_AGENT can name, and the settings each adapter gets. */
-const AGENT_SETTINGS = new Map([
-  ["claude", ["FACTORY_MODEL", "FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"]],
-  ["fake", ["FACTORY_FAKE_SCENARIO"]],
-]);
-
 const files = runFiles();
 const outputs = {
   result: join(files.output, "result.json"),
@@ -47,18 +36,7 @@ const outputs = {
   commits: join(files.output, "commits.bundle"),
 };
 
-/**
- * Checks that a file from the container is a regular file in its place. A link could make a later
- * step read a file from outside the container.
- */
-function isAgentFile(file: string): boolean {
-  return (
-    existsSync(file) &&
-    lstatSync(file).isFile() &&
-    realpathSync(file) ===
-      join(realpathSync(files.agentDir), "output", basename(file))
-  );
-}
+const isAgentFile = (file: string) => isRegularFileIn(files.agentDir, file);
 
 /** Installs `main`'s dependencies for the agent, before it starts and without its settings. */
 async function installDependencies(): Promise<boolean> {
@@ -74,17 +52,19 @@ async function installDependencies(): Promise<boolean> {
 /**
  * Starts the agent's adapter, `agents/<name>/adapter.ts`, in the agent's repo in the container.
  *
- * - In: the prompt, the schema of the result file, and the settings in AGENT_SETTINGS as variables.
+ * - In: the prompt, which also names the schema of the result file, and the settings that
+ *   `agents.ts` lists for the agent, as variables.
  * - Out: local commits on `HEAD`; the result file, which the agent writes; the transcript, written
  *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit) or
- *   `error`. Between `done` and `gave up`, the result file decides.
+ *   `error`. Between `done` and `gave up`, the result file decides. All of this is written where the
+ *   agent could change it, so the texts for GitHub say that the adapter reported it.
  * - It prints neither the transcript nor costs, because its output goes to the public log.
  * - The time limit is enforced here: it ends the adapter without a warning.
  */
 async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
-  const agent = requireEnv("FACTORY_AGENT");
-  const settings = AGENT_SETTINGS.get(agent);
-  if (!settings) throw new Error(`FACTORY_AGENT names no agent: ${agent}`);
+  const name = requireEnv("FACTORY_AGENT");
+  const agent = AGENTS.get(name);
+  if (!agent) throw new Error(`FACTORY_AGENT names no agent: ${name}`);
 
   const template = readFileSync(
     new URL("run-prompt.md", import.meta.url),
@@ -102,8 +82,8 @@ async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
   };
   writeFileSync(
     files.prompt,
-    template.replaceAll(/\{\{(\w+)\}\}/g, (placeholder, name: string) => {
-      const value = values[name];
+    template.replaceAll(/\{\{(\w+)\}\}/g, (placeholder, key: string) => {
+      const value = values[key];
       if (!value) throw new Error(`Unknown in the run prompt: ${placeholder}`);
       return value;
     }),
@@ -113,15 +93,13 @@ async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
   return runInSandbox({
     mount: files.agentDir,
     cwd: files.repo,
-    env: settings,
+    env: [...Object.keys(agent.settings), ...agent.shared],
     timeLimitMs: time.limitMs,
     command: [
       "node",
-      fileURLToPath(new URL(`agents/${agent}/adapter.ts`, import.meta.url)),
+      fileURLToPath(new URL(`agents/${name}/adapter.ts`, import.meta.url)),
       "--prompt",
       files.prompt,
-      "--result-schema",
-      files.resultSchema,
       "--result",
       outputs.result,
       "--transcript",
@@ -181,9 +159,15 @@ function readOutcome(ended: SandboxResult["ended"], time: AgentTime): AgentRun {
     return { outcome: "error", reason: "The agent reported no outcome." };
   const reported = readFileSync(outputs.outcome, "utf8").trim();
   if (reported === "limit reached")
-    return { outcome: reported, reason: "The agent reached its spend limit." };
+    return {
+      outcome: reported,
+      reason: "The agent's adapter reported that the spend limit was reached.",
+    };
   if (reported !== "done" && reported !== "gave up")
-    return { outcome: "error", reason: "The agent ended with an error." };
+    return {
+      outcome: "error",
+      reason: "The agent's adapter reported an error.",
+    };
 
   if (!isAgentFile(outputs.result))
     return { outcome: "error", reason: "The agent wrote no result file." };

@@ -4,7 +4,7 @@ import type { Scenario } from "../fake-agent.ts";
 export const scenario: Scenario = (agent) => {
   const dependencies: [string, string][] = [
     ["__proto__", "1.0.0"],
-    ["tick`\n\n## Forged\n\n<!-- ``", "1.0.0\u202E"],
+    ["tick`\n\n## Forged\n\n<!-- ``\u202E", "1.0.0"],
   ];
   for (let i = 0; i < 5000; i++)
     dependencies.push([`package-${i}-${"x".repeat(300)}`, "1.0.0"]);

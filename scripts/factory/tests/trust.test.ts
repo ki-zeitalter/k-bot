@@ -340,10 +340,148 @@ test("the agent sees only what a human reading the ticket on GitHub sees", async
   expect(seenByAgent).not.toContain("hidden");
 });
 
+test.each([
+  ["an unused link definition", "A\n\n[//]: # (hidden)\n\nB", "A\n\nB"],
+  [
+    "unused definitions, also with a word as address",
+    "A\n\n[x]: hidden\n[y]: <#> 'hidden'\n",
+    "A",
+  ],
+  ["the text for a missing image", "A ![hidden](a.png) B", "A ![](a.png) B"],
+  [
+    "the text of a pasted image",
+    'A <img width="9" height="9" alt="hidden" src="https://x.test/a" /> B',
+    'A <img width="9" height="9" src="https://x.test/a" /> B',
+  ],
+])("the agent does not see %s", async (_, body, seen) => {
+  const { seenByAgent } = await runFactory({ ticket: { body } });
+  expect(seenByAgent).toContain(seen);
+  expect(seenByAgent).not.toContain("hidden");
+});
+
+describe("a ticket with text that GitHub may not show", () => {
+  test.each([
+    ["a definition under a text", "A\n[//]: # (hidden)", 2],
+    ["a definition over several lines", "A\n\n[x]:\n#\n(hidden)", 3],
+    ["a definition with a label over two lines", "[x\ny]: # (hidden)", 1],
+    ["a definition in a list", "- [x]: # (hidden)", 1],
+    ["a used definition with a title", "[x]\n\n[x]: # (hidden)", 3],
+    ["a footnote", "A\n\n[^1]: hidden", 3],
+    ["a processing instruction", "A\n<?x hidden ?>", 2],
+    ["a declaration", "A <!X hidden>", 1],
+    ["a CDATA section", "A <![CDATA[ hidden ]]>", 1],
+    ["an attribute", 'A <b title="hidden">b</b>', 1],
+    ["an unknown tag", "A\n\nArray<hidden>", 3],
+    ["a tag over two lines", "A <b\nhidden>", 1],
+    ["a link with a title", 'A [a](b "hidden")', 1],
+    ["a link with a title on the next line", "A [a](b\n'hidden')", 1],
+    ["a link with brackets and a title", "A [a](b_(c)\\) 'hidden')", 1],
+    ["a link without a text", "A [](hidden)", 1],
+    ["brackets in the text of an image", "A ![a [hidden] b](c)", 1],
+    ["words behind a code block's language", "```ts hidden\n```", 1],
+    ["a diagram", "```mermaid\n%% hidden\n```", 1],
+    // What only looks like code:
+    ["code over two lines", "A ` b\nc ` <b hidden> `d`", 2],
+    ["an escaped backtick", "A \\` <b hidden> `", 1],
+    ["code in an HTML block", "<details>\n`<b hidden>`", 2],
+    ["code in the line of a comment", "<!-- a --> `<b hidden>`", 1],
+    ["code between table cells", "|a|b|\n|-|-|\n| ` | <b hidden> ` |", 3],
+    ["a comment that ends code", "`<!--` --> <b hidden>`", 1],
+    [
+      "a comment that ends a code block",
+      "```\n<!--\n```\n-->\n<b hidden>\n```",
+      2,
+    ],
+    ["a comment with an empty line", "A ` <!--\n\n--> <b hidden> `", 3],
+    ["a code block in an HTML block", "<details>\n```\n<b hidden>\n```", 2],
+    ["a code block that a list ends", "- a\n  ```\n  b\nc\n```\n<b hidden>", 2],
+    [
+      "a code block behind a list mark",
+      "- ```\n  a\n  ```\n<b hidden>\n  ```",
+      1,
+    ],
+    ["a code block without an end", "A\n```\nb", 2],
+    [
+      "a deep code block under a text",
+      "A\n    ```\n    <b hidden>\n    ```",
+      2,
+    ],
+    [
+      "invisible characters before a code block",
+      "\u200B```\n<b hidden>\n```",
+      2,
+    ],
+  ])("is refused, with the line of %s", async (_, body, line) => {
+    const outcome = await runFactory({ ticket: { body } });
+    expectRefusal(outcome, new RegExp(`Line ${line} of the ticket's body `));
+    expect(outcome.comments[0]?.body).not.toContain("hidden");
+  });
+
+  test("is also refused for a comment or its parent", async () => {
+    const body = "<!-- a\nb -->\n<?x hidden ?>";
+    expectRefusal(
+      await runFactory({ ticket: { comments: [{ body }] } }),
+      /Line 3 of the comment from \S+ /,
+    );
+    expectRefusal(
+      await runFactory({
+        ticket: { parent: { number: 24, title: "P", body } },
+      }),
+      /Line 3 of the body of the parent ticket #24 /,
+    );
+  });
+
+  test("does not matter in comments that are left out", async () => {
+    const { pullRequests } = await runFactory({
+      ticket: { comments: [{ author: STRANGER, body: "<?x hidden ?>" }] },
+    });
+    expect(pullRequests).toHaveLength(1);
+  });
+});
+
+test("ordinary Markdown reaches the agent unchanged", async () => {
+  const body = `# Title
+
+Use \`Map<string, X>\` or \`\`<!X a\`b>\`\`, a < b, x <- y and <https://x.test/a>.
+See [the docs](docs/a.md#b), [ref] (see [b](b_(c)) (d)) and arr[0].
+
+- [ ] a task
+  - [x] deep
+
+    \`\`\`html
+    <div title="shown">
+
+    [x]: # (shown)
+    \`\`\`
+1. one
+   ~~~
+   <?x shown ?>
+   ~~~
+
+| a | b |
+|---|---|
+| \`<T>\` | 2<br>3 |
+
+<details>
+<summary>More</summary>
+
+Press <kbd>A</kbd>
+
+</details>
+
+[ref]: https://x.test/ref
+
+\`\`\`ts
+const a: Set<string> = b; // "[y]: # (shown)"
+\`\`\``;
+  const { seenByAgent } = await runFactory({ ticket: { body } });
+  expect(seenByAgent).toContain(body);
+});
+
 test("images and attachments are not downloaded", async () => {
   const factory = await createFactory();
   // The run would fail, because the fake GitHub has no such file.
-  const image = `![screenshot](${factory.github.url}/user-attachments/1.png)`;
+  const image = `![](${factory.github.url}/user-attachments/1.png)`;
   await factory.run({ ticket: { body: image } });
   expect(factory.github.pullRequests[0]?.body).toContain(image);
 });

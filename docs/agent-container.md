@@ -1,6 +1,6 @@
 # Agent Dev Container
 
-Claude Code on this repository runs only inside the Agent Dev Container ([ADR 0001](adr/0001-agent-dev-container.md)). Your IDE and browser stay on the host; the agent, its tools and its `npm` installs run in the container.
+Claude Code on this repository runs only inside the Agent Dev Container ([ADR 0001](adr/0001-agent-dev-container.md)), except in factory runs on GitHub ([ADR 0003](adr/0003-factory-runs-in-three-stages.md)). Your IDE and browser stay on the host; the agent, its tools and its `npm` installs run in the container.
 
 | Area         | Behavior and limits                                                                                                                                                                                                                                                                  |
 | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

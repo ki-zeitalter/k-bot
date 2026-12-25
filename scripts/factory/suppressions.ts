@@ -12,22 +12,19 @@ type Rule = { what: string; pattern: RegExp };
 /** Start of a comment, or of a line within a longer one. The tools want the word right after it. */
 const COMMENT = String.raw`(?:(?:\/\/+|\/\*+|#|<!--)\s*|^[\s*]*)`;
 
+/** Ignores case, as TypeScript does for some of its comments. */
+const asComment = (text: string) => new RegExp(COMMENT + text, "i");
+
 const COMMENT_RULES: Rule[] = [
-  { what: "lint", pattern: new RegExp(`${COMMENT}(ox|es)lint-disable`) },
-  {
-    what: "types",
-    pattern: new RegExp(`${COMMENT}@ts-(ignore|expect-error|nocheck)`),
-  },
-  {
-    what: "formatting",
-    pattern: new RegExp(`${COMMENT}prettier-ignore(?!-end)`),
-  },
-  { what: "Repowise", pattern: /repowise-security-ignore/ },
+  { what: "lint", pattern: asComment("(ox|es)lint-disable") },
+  { what: "types", pattern: asComment("@ts-(ignore|expect-error|nocheck)") },
+  { what: "formatting", pattern: asComment("prettier-ignore(?!-end)") },
+  { what: "Repowise", pattern: /repowise-security-ignore/i },
   // Repowise also obeys the comments of other tools.
   {
     what: "Repowise",
-    pattern: new RegExp(
-      `${COMMENT}(pragma:\\s*allowlist\\s|gitleaks:allow|trufflehog:ignore|nosec\\b|noqa:.*\\bS10[5-7])`,
+    pattern: asComment(
+      String.raw`(pragma:\s*allowlist\s|gitleaks:allow|trufflehog:ignore|nosec\b|noqa:.*\bS10[5-7])`,
     ),
   },
 ];
@@ -36,7 +33,7 @@ const COMMENT_RULES: Rule[] = [
 const MARKDOWN_RULES: Rule[] = [
   {
     what: "formatting",
-    pattern: /^[\s>*+-]*(?:<!--|\{\/\*)\s*prettier-ignore(?!-end)/,
+    pattern: /^(?:[\s>*+-]|\d+[.)])*(?:<!--|\{\/\*)\s*prettier-ignore(?!-end)/i,
   },
 ];
 
@@ -61,17 +58,26 @@ const MARKDOWN_FILE = /\.(md|mdx|markdown)$/i;
 /** Oxlint leaves out files with such names. */
 const MINIFIED_NAME = /[.\-_]min\.[cm]?[jt]sx?$/i;
 
-/** Empties the lines of code blocks, which only show code to the reader. */
+/**
+ * Empties the lines of code blocks, which only show code to the reader. Leaves out only blocks that
+ * certainly are some: one in a list or quote ends with it, and in HTML or front matter, the same
+ * characters start none. What comes after such a start must not go unnoticed.
+ */
 function withoutCodeBlocks(lines: string[]): string[] {
   let fence: string | undefined;
+  let unclear = lines[0]?.trim() === "---";
   return lines.map((line) => {
-    const marker = /^[\s>]*(?:[*+-]\s+)*(`{3,}|~{3,})(.*)$/.exec(line);
-    const [, characters = "", rest = ""] = marker ?? [];
-    if (fence === undefined) {
-      if (!characters) return line;
-      fence = characters;
-    } else if (characters.startsWith(fence) && rest.trim() === "")
-      fence = undefined;
+    const marker = /^(?:(`{3,})([^`]*)|(~{3,})(.*))$/.exec(line);
+    const characters = marker?.[1] ?? marker?.[3];
+    if (fence !== undefined) {
+      const rest = marker?.[2] ?? marker?.[4] ?? "";
+      if (characters?.startsWith(fence) && rest.trim() === "")
+        fence = undefined;
+      return "";
+    }
+    unclear ||= /^(?:[\s>*+-]|\d+[.)])*</.test(line);
+    if (!characters || unclear) return line;
+    fence = characters;
     return "";
   });
 }
@@ -103,7 +109,7 @@ function findInText(path: string, text: string): Found[] {
         .map((rule) => rule.what),
     )) {
       const isTest = TEST_RULES.some((rule) => rule.what === what);
-      const standsAlone = /^(\/[/*]|\*|#|<!--|\{\/\*|@ts-)/.test(code);
+      const standsAlone = /^(\/[/*]|\*|#|<!--|\{\/\*|@ts-)/i.test(code);
       const continues = standsAlone || code.endsWith("(");
       const next = continues
         ? lines.slice(index + 1).find((other) => other.trim() !== "")

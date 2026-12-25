@@ -3,21 +3,12 @@
 import { spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import { requireEnv } from "../../actions.ts";
+import { readAdapterFiles } from "../adapter-files.ts";
 import { parseEvent } from "./events.ts";
 
-const file = { type: "string", default: "" } as const;
-const { values: files } = parseArgs({
-  options: {
-    prompt: file,
-    // The prompt names these two, so there is nothing to do with them here.
-    "result-schema": file,
-    result: file,
-    transcript: file,
-    outcome: file,
-  },
-});
+// The prompt names the result file, so there is nothing to do with it here.
+const files = readAdapterFiles();
 
 const OPTIONS = [
   "--print",

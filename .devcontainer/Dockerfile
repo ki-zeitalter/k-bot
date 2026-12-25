@@ -1,4 +1,5 @@
-# Agent Dev Container: the only place Claude Code runs on this repository (ADR 0001).
+# Agent Dev Container: the only place Claude Code runs on this repository (ADR 0001), except in
+# factory runs, whose image is built from this one (ADR 0003).
 # Toolchain for a three.js/Vite project: Node.js, npm, git, gh, Claude Code, Repowise and the
 # system libraries Playwright's Chromium needs (the browsers themselves are installed by
 # `scripts/agent-container setup` into a volume, matching the project's Playwright version).

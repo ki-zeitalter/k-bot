@@ -1,5 +1,6 @@
 import { agentCommitMessage } from "./agent-text.ts";
 import type { Git } from "./git.ts";
+import { AUTHOR } from "./identity.ts";
 import type { Run } from "./run-files.ts";
 import { searchModelKey } from "./secrets.ts";
 
@@ -28,9 +29,10 @@ export function importCommits(
 export type UpdateIds = (text: string) => string;
 
 /**
- * Creates a branch with the agent's commits in which only the messages differ: mentions and closing
- * keywords in them are disabled, because they work in commits, too. Files, order, authors and dates
- * stay the same. Signatures are dropped, because they no longer fit.
+ * Creates a branch with the agent's commits in which only messages and names differ. What GitHub
+ * acts on is disabled in the messages, because it works in commits, too. Author and committer are the
+ * factory, because the agent could use any name. Files, order and dates stay the same. Signatures are
+ * dropped, because they no longer fit.
  */
 export function rewriteCommits(
   git: Git,
@@ -58,7 +60,6 @@ export function rewriteCommits(
     const commit = git.raw(["cat-file", "commit", id]);
     const headerEnd = commit.indexOf("\n\n");
     if (headerEnd < 0) throw new Error("A commit has no message.");
-    // Names are kept byte by byte, whatever their encoding.
     const header = commit.subarray(0, headerEnd).toString("latin1").split("\n");
     const encoding = header.find((line) => line.startsWith("encoding "));
     const message = decode(
@@ -68,11 +69,16 @@ export function rewriteCommits(
     const newHeader = header
       .filter((line) => /^(tree|parent|author|committer) /.test(line))
       .map((line) =>
-        line.replace(
-          /^(parent) (.*)$/,
-          (_, name: string, parent: string) =>
-            `${name} ${newIds.get(parent) ?? parent}`,
-        ),
+        line
+          .replace(
+            /^parent (.*)$/,
+            (_, parent: string) => `parent ${newIds.get(parent) ?? parent}`,
+          )
+          // What follows the address is the date.
+          .replace(
+            /^(author|committer) .*>/,
+            `$1 ${AUTHOR.name} <${AUTHOR.email}>`,
+          ),
       );
     const rewritten = Buffer.concat([
       Buffer.from(`${newHeader.join("\n")}\n\n`, "latin1"),

@@ -89,7 +89,7 @@ test.each(["API error", "cut off", "cannot start"] as const)(
     expect(factory.github.pullRequests).toEqual([]);
     expect(comment).toContain("Outcome: **error**");
     // And not that the result file is missing, which would hide the cause.
-    expect(comment).toContain("The agent ended with an error.");
+    expect(comment).toContain("The agent's adapter reported an error.");
     expect(factory.branches().includes("factory/30")).toBe(
       ending === "cut off",
     );

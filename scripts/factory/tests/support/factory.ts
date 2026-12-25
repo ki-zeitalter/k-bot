@@ -86,6 +86,8 @@ function runScript(
 }
 
 /** A repo on a fake GitHub on which whole factory runs can be started. */
+export type Factory = Awaited<ReturnType<typeof createFactory>>;
+
 export async function createFactory() {
   const root = mkdtempSync(join(tmpdir(), "factory-test-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
@@ -263,5 +265,12 @@ export async function createFactory() {
     return result();
   }
 
-  return { run, push, git, branches, github };
+  /** Lets GitHub reject every push from now on, as its push protection does with a token. */
+  function rejectPushes() {
+    writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", {
+      mode: 0o755,
+    });
+  }
+
+  return { run, push, rejectPushes, git, branches, github };
 }

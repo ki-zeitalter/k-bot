@@ -3,79 +3,14 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { DUMMY_MODEL_KEY } from "../agents/fake/fake-agent.ts";
-import { SCRIPT_FILE, type Script } from "../agents/fake/scenarios/scripted.ts";
-import { createFactory, type RunOptions } from "./support/factory.ts";
-
-type Files = Record<string, string>;
-
-const PACKAGE = {
-  name: "test-repo",
-  scripts: { "check:all": "node check.mjs" },
-  dependencies: { three: "1.0.0" },
-  devDependencies: { vite: "1.0.0" },
-};
-const packageFile = (changes: object) =>
-  JSON.stringify({ ...PACKAGE, ...changes });
-
-/** What is on `main` before the run, besides the usual test repo. */
-const MAIN: Files = {
-  "package.json": packageFile({}),
-  "tsconfig.base.json": "{}\n",
-  "src/tsconfig.json": "{}\n",
-  "src/app.ts": "export const app = 1;\n",
-  "scripts/factory/publish.ts": "// publishes\n",
-  "scripts/repowise-gate.ts": "// judges\n",
-  ".github/workflows/checks.yml": "name: Checks\n",
-  "CLAUDE.md": "# Instructions\n",
-};
-
-/** A run after an earlier one of the same ticket, so that a push would be noticed. */
-async function run(options: RunOptions, files: Files = {}) {
-  const factory = await createFactory();
-  factory.push({ ...MAIN, ...files });
-  factory.push({ "earlier.txt": "from an earlier run\n" }, "factory/30");
-  const earlier = factory.git("rev-parse", "factory/30");
-  const result = await factory.run(options);
-  const pushed = factory.git("rev-parse", "factory/30") !== earlier;
-  return { factory, pushed, ...result };
-}
-
-function runScript(script: Script, files: Files = {}) {
-  return run(
-    { scenario: "scripted" },
-    { ...files, [SCRIPT_FILE]: JSON.stringify(script) },
-  );
-}
-
-/** Checks that a run was refused, and returns the listed files. */
-function expectRefused({
-  factory,
-  pushed,
-  attachments,
-}: Awaited<ReturnType<typeof run>>): string[] {
-  expect(factory.github.comments).toHaveLength(1);
-  const report = factory.github.comments[0]?.body ?? "";
-  expect(report).toContain("Outcome: **refused changes**");
-  expect(report).toContain("`refused-changes.patch`");
-  expect(report).toContain("it is from an earlier run");
-  expect(pushed).toBe(false);
-  expect(factory.github.pullRequests).toEqual([]);
-  expect(factory.github.labels.get(30)).toEqual(["ready-for-agent"]);
-  expect(attachments).toEqual(["refused-changes.patch", "transcript.txt"]);
-  return [...report.matchAll(/^- `+ ?(.*?) ?`+: /gm)].map(
-    ([, path]) => path ?? "",
-  );
-}
-
-function expectAccepted({
-  factory,
-  attachments,
-  log,
-}: Awaited<ReturnType<typeof run>>) {
-  expect(factory.github.comments, log).toEqual([]);
-  expect(factory.github.pullRequests).toHaveLength(1);
-  expect(attachments).toEqual(["transcript.txt"]);
-}
+import type { Script } from "../agents/fake/scenarios/scripted.ts";
+import {
+  MAIN,
+  run,
+  runScript,
+  expectRefused,
+  expectAccepted,
+} from "./support/refusals.ts";
 
 /** A clone of `main` in which the code owner applies a patch by hand. */
 function cloneMainFor({ agentDir }: Awaited<ReturnType<typeof run>>) {
@@ -170,41 +105,6 @@ test("other files with similar names are not refused", async () => {
       ],
     }),
   );
-});
-
-test("dependencies in package.json may change", async () => {
-  expectAccepted(
-    await runScript({
-      steps: [
-        {
-          files: {
-            "package.json": packageFile({
-              dependencies: { three: "2.0.0", added: "1.0.0" },
-              devDependencies: {},
-            }),
-          },
-        },
-      ],
-    }),
-  );
-});
-
-test.each<[string, string, string | null]>([
-  ["a changed script", "package.json", packageFile({ scripts: {} })],
-  [
-    "a new field",
-    "package.json",
-    packageFile({ overrides: { vite: "1.0.0" } }),
-  ],
-  ["invalid JSON", "package.json", "{"],
-  ["very deep nesting", "package.json", "[".repeat(100_000)],
-  ["no object", "package.json", "[]"],
-  ["a deleted file", "package.json", null],
-  ["settings in a subfolder", "src/package.json", `{ "prettier": {} }`],
-])("a package.json with %s is refused", async (_, path, content) => {
-  const result = await runScript({ steps: [{ files: { [path]: content } }] });
-
-  expect(expectRefused(result)).toEqual([path]);
 });
 
 test("a change that a later commit reverts is refused", async () => {

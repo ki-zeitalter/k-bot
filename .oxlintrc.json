@@ -6,23 +6,26 @@
     "reportUnusedDisableDirectives": "error"
   },
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import"],
-  "categories": { "correctness": "error", "suspicious": "error" },
+  "jsPlugins": ["./oxlint.config.simulation.ts"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
   "ignorePatterns": ["/.claude/", "/.agents/"],
   "overrides": [
     {
       "files": ["src/simulation/**"],
       "rules": {
-        "no-restricted-imports": [
+        "simulation/boundary": "error",
+        "typescript/triple-slash-reference": [
           "error",
           {
-            "patterns": [
-              {
-                "regex": "^([^.]|\\.[^/])",
-                "message": "The Simulation imports only its own files: no three.js, no Rendering, no packages (ADR 0002)."
-              }
-            ]
+            "lib": "never",
+            "path": "never",
+            "types": "never"
           }
-        ]
+        ],
+        "no-restricted-globals": ["error", "globalThis", "eval", "Function"]
       }
     }
   ]

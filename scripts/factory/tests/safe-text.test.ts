@@ -1,14 +1,23 @@
 import { expect, test } from "vitest";
 import {
+  BROKEN_FILE,
   DUMMY_MODEL_KEY,
   DUMMY_SPEND_LIMIT,
 } from "../agents/fake/fake-agent.ts";
 import { HARMLESS_TEXT } from "../agents/fake/scenarios/mentions-and-keywords.ts";
-import { createFactory, RUN_URL } from "./support/factory.ts";
+import {
+  MODEL_KEY,
+  SCRIPT_FILE,
+  type Script,
+} from "../agents/fake/scenarios/scripted.ts";
+import { createFactory, RUN_URL, type RunOptions } from "./support/factory.ts";
 
 /** What GitHub acts on, from its documentation on linking PRs and on mentions. */
 const CLOSING =
   /\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?\s+(#\d|GH-\d|[\w.-]+\/[\w.-]+#\d|https:\/\/github\.com)/i;
+/** What makes GitHub skip the checks: https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs */
+const SKIPPING =
+  /\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks:/im;
 const MENTION = /(^|[^a-z0-9])@[a-z0-9]/im;
 
 /** Resolves character references as a browser does, and removes what it does not show. */
@@ -28,24 +37,15 @@ function expectInactive(text: string): void {
   for (const form of [text, rendered(text)]) {
     expect(form).not.toMatch(CLOSING);
     expect(form).not.toMatch(MENTION);
+    expect(form).not.toMatch(SKIPPING);
   }
 }
 
-test.each([
-  "key-in-file",
-  "key-in-removed-file",
-  "key-in-file-name",
-  "key-in-binary-file",
-  "key-in-author",
-  "key-in-commit-message",
-  "key-in-split-message",
-  "key-in-result",
-  "key-in-reason",
-  "key-in-foreign-history",
-  "key-in-failed-checks",
-])("the scenario %s blocks the run", async (scenario) => {
+/** Runs the fake agent and checks that nothing of it gets out. */
+async function expectBlocked(options: RunOptions, files = {}): Promise<void> {
   const factory = await createFactory();
-  const { attachments, log } = await factory.run({ scenario });
+  factory.push({ "README.md": "Test repo\n", ...files });
+  const { attachments, log } = await factory.run(options);
 
   expect(factory.branches()).toEqual(["main"]);
   expect(attachments).toEqual([]);
@@ -58,7 +58,80 @@ test.each([
     },
   ]);
   expect(log).not.toContain(DUMMY_MODEL_KEY);
+}
+
+test.each<[string, Script]>([
+  ["a file", { steps: [{ files: { "notes.txt": `It is ${MODEL_KEY}.` } }] }],
+  [
+    "a file that a later commit changes",
+    {
+      steps: [
+        { files: { "notes.txt": MODEL_KEY } },
+        { files: { "notes.txt": "Nothing here\n" } },
+      ],
+    },
+  ],
+  [
+    "a file name",
+    { steps: [{ files: { [`notes/${MODEL_KEY}.txt`]: "Notes\n" } }] },
+  ],
+  [
+    "the author's name",
+    { steps: [{ run: `git config user.name '${MODEL_KEY}'` }] },
+  ],
+  [
+    "a commit message",
+    { steps: [{ run: `git commit --allow-empty -qm 'Use ${MODEL_KEY}.'` }] },
+  ],
+  [
+    // The PR's text is cut, so that only a part of the key would be posted.
+    "the description of the PR",
+    {
+      steps: [{ files: { "notes.txt": "Notes\n" } }],
+      result: {
+        pullRequest: {
+          title: "Add notes",
+          description: `${MODEL_KEY} `.repeat(3000),
+        },
+      },
+    },
+  ],
+  [
+    "the reason to give up",
+    {
+      steps: [],
+      outcome: "gave up",
+      result: { reason: `${MODEL_KEY} did not work.` },
+    },
+  ],
+  [
+    "commits that do not continue from the starting commit",
+    {
+      steps: [
+        {
+          files: { "notes.txt": MODEL_KEY },
+          run: "git checkout --quiet --orphan new-history",
+        },
+      ],
+    },
+  ],
+  [
+    "a commit that also fails the checks",
+    { steps: [{ files: { "notes.txt": MODEL_KEY, [BROKEN_FILE]: "{\n" } }] },
+  ],
+])("the model key in %s blocks the run", async (_, script) => {
+  await expectBlocked(
+    { scenario: "scripted" },
+    { [SCRIPT_FILE]: JSON.stringify(script) },
+  );
 });
+
+test.each(["key-in-binary-file", "key-in-split-message"])(
+  "the scenario %s blocks the run",
+  async (scenario) => {
+    await expectBlocked({ scenario });
+  },
+);
 
 test("without the model key to search for, nothing is published", async () => {
   const factory = await createFactory();
@@ -174,7 +247,7 @@ test("mentions and closing keywords are disabled in a comment", async () => {
   expectInactive(factory.github.comments[0]?.body ?? "");
 });
 
-test("mentions and closing keywords are disabled in commit messages, and nothing else changes", async () => {
+test("commit messages are made inactive, the factory is the author, and nothing else changes", async () => {
   const factory = await createFactory();
   const { agentDir } = await factory.run({ scenario: "mentions-and-keywords" });
 
@@ -185,10 +258,19 @@ test("mentions and closing keywords are disabled in commit messages, and nothing
   const agentGit = (...args: string[]) =>
     factory.git(`--git-dir=${agentDir}/repo/.git`, ...args);
   const list = ["log", "--topo-order"];
-  const kept = "--format=%T %an %ae %ai %cn %ce %ci";
+  const kept = "--format=%T %ai %ci";
   expect(factory.git(...list, kept, "main..factory/30")).toBe(
     agentGit(...list, kept, "main..HEAD"),
   );
+  // The agent could choose any name, such as the code owner's.
+  const people = factory.git(
+    "log",
+    "--format=%an <%ae>%n%cn <%ce>",
+    "main..factory/30",
+  );
+  expect([...new Set(people.split("\n"))]).toEqual([
+    "k-bot factory <factory@k-bot.invalid>",
+  ]);
   expect(factory.git("rev-list", "--count", "main..factory/30")).toBe("4");
   expect(factory.git("rev-list", "--merges", "main..factory/30")).not.toBe("");
 

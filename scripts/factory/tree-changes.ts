@@ -56,3 +56,13 @@ export function readTreeChanges(
   }
   return changes;
 }
+
+/** Finds one file of a commit by its path from the repo's root. */
+export function readTreeFile(
+  git: Git,
+  commit: string,
+  path: string,
+): TreeFile | undefined {
+  const [mode, , blob] = git("ls-tree", "-z", commit, "--", path).split(/\s+/);
+  return mode && blob ? { mode, blob } : undefined;
+}

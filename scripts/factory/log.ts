@@ -1,6 +1,8 @@
 // The log of an Actions run is public, and the runner follows commands in it, such as `::error::`.
 // Everything that agent-written text could be in goes through here on its way to the log: output of
-// the container and of git, and answers from GitHub.
+// the container and of git, and answers from GitHub. For the steps that run the agent and publish, the
+// workflow also stops the runner from following commands. That is a deliberate second layer, for output
+// that misses this file.
 import type { Readable, Writable } from "node:stream";
 import { hideModelKey, hideSpendLimit } from "./secrets.ts";
 
