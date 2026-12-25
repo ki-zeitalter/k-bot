@@ -1,0 +1,121 @@
+# Throwaway: tries the Agent Dev Container on a hosted runner. Never merge.
+# https://github.com/ki-zeitalter/k-bot/issues/19
+name: Try container
+on:
+  push:
+    branches: [try/container-on-runner]
+permissions: {}
+env:
+  PW: 1.66.1
+  IMAGE: ghcr.io/ki-zeitalter/k-bot-try-container:${{ github.run_id }}
+
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        run: |
+          start=$SECONDS
+          docker build --build-arg USER_UID="$(id -u)" --build-arg USER_GID="$(id -g)" \
+            --build-arg PLAYWRIGHT_VERSION="$PW" -t base .devcontainer
+          echo "RESULT build base image: $((SECONDS - start))s" | tee -a "$GITHUB_STEP_SUMMARY"
+          start=$SECONDS
+          docker build -t "$IMAGE" - <<EOF
+          FROM base
+          RUN npx -y playwright@$PW install chromium && chown -R dev /home/dev/.cache
+          EOF
+          echo "RESULT build Chromium layer: $((SECONDS - start))s" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "RESULT size: $(docker image inspect -f '{{.Size}}' "$IMAGE" | numfmt --to=iec)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Try the container
+        run: |
+          failures=0
+          report() { echo "RESULT $1: $2" | tee -a "$GITHUB_STEP_SUMMARY"; [[ "$1" != FAIL ]] || failures=$((failures + 1)); }
+          check() { local name=$1; shift; if "$@"; then report PASS "$name"; else report FAIL "$name"; fi; }
+          work=$RUNNER_TEMP/work
+          mkdir -p "$work"
+          echo '{"name":"try","private":true}' > "$work/package.json"
+          opts=(--init --security-opt no-new-privileges:true --shm-size 1g -e AGENT_WORKSPACE=/work -v "$work:/work" -w /work)
+
+          # Controls: the blocked host answers without the firewall, and no NET_ADMIN means no start.
+          check "control: example.com is reachable without the firewall" \
+            docker run --rm --entrypoint curl "$IMAGE" -s --max-time 10 -o /dev/null https://example.com
+          code=0
+          timeout 60 docker run --rm --name nocap "${opts[@]}" "$IMAGE" || code=$?
+          docker rm -f nocap >/dev/null 2>&1 || true
+          check "fails closed without NET_ADMIN (exit $code)" test "$code" -ne 0 -a "$code" -ne 124
+
+          start=$SECONDS
+          docker run -d --name agent --cap-add NET_ADMIN "${opts[@]}" "$IMAGE"
+          for _ in $(seq 60); do
+            docker exec agent test -f /run/agent-container-ready && break
+            sleep 1
+          done
+          docker logs agent
+          check "firewall starts and its self-test passes ($((SECONDS - start))s)" \
+            docker exec agent test -f /run/agent-container-ready
+
+          in_agent() { docker exec --user dev agent "$@"; }
+          # Exit code 7 is "could not connect"; a DNS error (6) would prove nothing.
+          blocked() { local c=0; in_agent curl -4 -s --max-time 10 -o /dev/null "https://$1" || c=$?; echo "curl exit $c"; [[ $c -eq 7 ]]; }
+          check "allowed: api.anthropic.com" in_agent curl -s --max-time 10 -o /dev/null https://api.anthropic.com
+          check "allowed: registry.npmjs.org" in_agent curl -s --max-time 10 -o /dev/null https://registry.npmjs.org/three
+          check "blocked: example.com" blocked example.com
+          check "blocked: storage.googleapis.com" blocked storage.googleapis.com
+          nft_denied() { ! in_agent nft list ruleset; }
+          check "dev user cannot touch the firewall" nft_denied
+
+          start=$SECONDS
+          check "npm installs a package" in_agent npm install --no-audit --no-fund "playwright-core@$PW"
+          echo "RESULT npm install: $((SECONDS - start))s" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat > "$work/webgl.cjs" <<'EOF'
+          const { chromium } = require("playwright-core");
+          (async () => {
+            const browser = await chromium.launch();
+            const page = await browser.newPage();
+            const ok = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl2"));
+            console.log(browser.version(), "webgl2:", ok);
+            await browser.close();
+            process.exit(ok ? 0 : 1);
+          })().catch((e) => { console.error(e); process.exit(1); });
+          EOF
+          check "headless Chromium starts and has WebGL2" in_agent timeout 60 node webgl.cjs
+          exit $((failures > 0))
+
+      - name: Push the image to measure pulling
+        if: ${{ !cancelled() }}
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          start=$SECONDS
+          docker push -q "$IMAGE"
+          echo "RESULT push: $((SECONDS - start))s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  pull:
+    needs: try
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Pull on a fresh runner
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          start=$SECONDS
+          docker pull -q "$IMAGE"
+          echo "RESULT pull: $((SECONDS - start))s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Delete the throwaway package
+        if: always()
+        run: gh api -X DELETE /users/ki-zeitalter/packages/container/k-bot-try-container
