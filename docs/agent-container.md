@@ -54,7 +54,7 @@ Run `setup` again after `package-lock.json` changes; after a Playwright upgrade,
 
 **Browser tests:** `npm run test:e2e` builds the app with its test hook and runs the Playwright tests headless inside the container; `npm run check:all` runs them after all other checks. `npx playwright test` alone tests the last test build, which may be outdated. `npm run screenshot -- --steps 60` saves `screenshots/app.png` after 60 Simulation Steps. None of them needs the dev server or its port. Chromium renders WebGL2 in software (SwiftShader), so three.js scenes work, slower than on a GPU; keep performance measurements on the host. Only Chromium is installed.
 
-**Repowise:** `setup` builds the index (`.repowise/`, not committed) and registers the MCP server; the post-commit hooks keep it current. `repowise init` also generated `.claude/CLAUDE.md`, `.github/copilot-instructions.md` and `.vscode/` files.
+**Repowise:** `setup` builds the index (`.repowise/`, not committed) and registers the MCP server; the post-commit hooks keep it current. `repowise init` also generated `.claude/CLAUDE.md`, `.github/copilot-instructions.md` and `.vscode/` files. `node scripts/repowise-gate.ts origin/main HEAD` runs the required check on your commits. It insists on the version in `scripts/repowise-version`; when changing that, also change the `Dockerfile` and the date in `.github/actions/install-repowise`, then rebuild the container.
 
 ## Good to Know
 

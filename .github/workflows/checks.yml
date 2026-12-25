@@ -1,0 +1,67 @@
+# The required checks: the same for every PR, whoever wrote it, and again on main after a merge.
+# Rulesets refer to the job names. Renaming a job blocks every PR until the ruleset is changed too.
+# Keep it free of path filters and job conditions: a filtered workflow leaves a required check
+# pending forever, and a skipped job counts as passed.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check-all:
+    name: "check:all"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+      # The tests of the Repowise gate need it.
+      - uses: ./.github/actions/install-repowise
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run check:all
+
+  repowise:
+    name: Repowise health and security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+      - uses: ./.github/actions/install-repowise
+      # A PR is compared with its target branch, a push to main with main before the push.
+      # The event name decides, because PR events can have a `before` too.
+      - run: node scripts/repowise-gate.ts "$BASE" "$HEAD"
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  dependency-review:
+    name: Dependency review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          # The default is `runtime` only, but build and test tools run on our machines too.
+          fail-on-scopes: runtime, development, unknown
+          license-check: false
+          show-openssf-scorecard: false
+          # On a push the action has no refs of its own.
+          base-ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.sha }}
