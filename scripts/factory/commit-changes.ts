@@ -6,7 +6,14 @@ import { readPackageChanges, type PackageChanges } from "./package-changes.ts";
 
 export type TestChange =
   | { kind: "deleted" | "changed"; path: string }
-  | { kind: "moved"; path: string; to: string };
+  | {
+      kind: "moved";
+      path: string;
+      to: string;
+      changed: boolean;
+      /** Whether it was run as a test before, but is not at its new place. */
+      disabled: boolean;
+    };
 
 export type CommitChanges = {
   /** Tests that existed before, and files that support them. */
@@ -23,6 +30,14 @@ export function isTestFile(path: string): boolean {
     /^(tests|e2e)\//.test(path) ||
     /^scripts\/(.*\/)?tests\//.test(path) ||
     /^scripts\/.*\.test\.[^/]+$/.test(path)
+  );
+}
+
+/** Whether Vitest or Playwright picks up the file by its name, according to their settings. */
+function runsAsTest(path: string): boolean {
+  return (
+    /^(tests|scripts)\/.*\.test\.ts$/.test(path) ||
+    /^e2e\/.*\.(test|spec)\.[cm]?[jt]sx?$/.test(path)
   );
 }
 
@@ -53,7 +68,15 @@ function readTestChanges(git: Git, start: string, end: string): TestChange[] {
     const path = fields[i++] ?? "";
     const to = status.startsWith("R") ? (fields[i++] ?? "") : undefined;
     if (status === "A" || !isTestFile(path)) continue;
-    if (to !== undefined) changes.moved.push({ kind: "moved", path, to });
+    if (to !== undefined)
+      changes.moved.push({
+        kind: "moved",
+        path,
+        to,
+        // Git adds how much of the content is the same, in percent.
+        changed: status !== "R100",
+        disabled: runsAsTest(path) && !runsAsTest(to),
+      });
     else {
       const kind = status === "D" ? "deleted" : "changed";
       changes[kind].push({ kind, path });

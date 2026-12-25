@@ -63,8 +63,10 @@ test("changed, moved and deleted tests are listed, whatever the agent claims", a
     "tests/deleted.test.ts": lines("deleted"),
     "tests/renamed.test.ts": lines("renamed"),
     "tests/restored.test.ts": "// restored\n",
+    "tests/weakened.test.ts": lines("weakened"),
     "tests/untouched.test.ts": "// untouched\n",
     "e2e/app.spec.ts": "// strict\n",
+    "e2e/off.spec.ts": lines("off"),
     "scripts/tests/tool.test.sh": "# strict\n",
     "scripts/tool/disabled.test.ts": lines("disabled"),
     "src/latest.ts": "// old\n",
@@ -75,8 +77,10 @@ test("changed, moved and deleted tests are listed, whatever the agent claims", a
   expect(section(body, "Changed and deleted tests")).toBe(
     [
       "- deleted: `tests/deleted.test.ts`",
-      "- moved: `scripts/tool/disabled.test.ts` to `scripts/tool/disabled.ts`",
+      "- moved, no longer runs as a test: `e2e/off.spec.ts` to `e2e/off.ts`",
+      "- moved, no longer runs as a test: `scripts/tool/disabled.test.ts` to `scripts/tool/disabled.ts`",
       "- moved: `tests/renamed.test.ts` to `tests/moved/renamed.test.ts`",
+      "- moved and changed: `tests/weakened.test.ts` to `tests/moved/weakened.test.ts`",
       "- changed: `e2e/app.spec.ts`",
       "- changed: `scripts/tests/tool.test.sh`",
       "- changed: `tests/changed.test.ts`",

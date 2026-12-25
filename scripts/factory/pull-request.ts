@@ -25,8 +25,11 @@ function listSection(heading: string, items: string[]): string[] {
 }
 
 function describeTestChange(change: TestChange): string {
-  const target = change.kind === "moved" ? ` to ${agentCode(change.to)}` : "";
-  return `- ${change.kind}: ${agentCode(change.path)}${target}`;
+  if (change.kind !== "moved")
+    return `- ${change.kind}: ${agentCode(change.path)}`;
+  const { path, to, changed, disabled } = change;
+  const what = `moved${changed ? " and changed" : ""}${disabled ? ", no longer runs as a test" : ""}`;
+  return `- ${what}: ${agentCode(path)} to ${agentCode(to)}`;
 }
 
 function describeVersion({ wanted, locked }: PackageChange["to"]): string {
