@@ -11,7 +11,7 @@ This repo is public. Never write keys or amounts of money into tickets, commits 
 
 ## Settings
 
-The names are fixed, because the workflow and scripts use them. Everything except the environment itself can be changed without a PR.
+The names are fixed, because the workflow and scripts use them. All values are set on GitHub and can be changed there at any time, without a PR.
 
 | Name                               | Type                | Meaning                                          | Permitted values                                                                                         |
 | ---------------------------------- | ------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
@@ -62,12 +62,16 @@ You need to be the owner of `ki-zeitalter/k-bot` and an admin of the Claude Cons
 5. Click **Create GitHub App**.
 6. On the App's settings page, note the **Client ID** for step 4.
 
-### 2. Install the App and create its key
+### 2. Create the App's key and install the App
 
-1. On the App's settings page, click **Install App**, then **Install** next to your account.
-2. Select **Only select repositories**, choose `ki-zeitalter/k-bot` and nothing else, and click **Install**.
-3. Go back to the App's settings page (**Settings** > **Developer settings** > **GitHub Apps** > **Edit**).
-4. Open **Credentials** > **Key pairs** and click **New key**. The browser downloads a `.pem` file, which GitHub cannot show again. Do not save it inside the repository folder, because the Agent Dev Container can read everything there.
+Create the key first: GitHub may refuse to install an App that has none.
+
+1. On the App's settings page (**Settings** > **Developer settings** > **GitHub Apps** > **Edit**), create a private key. Depending on which version of the page GitHub shows you:
+   - open **Credentials** > **Key pairs** and click **New key**, or
+   - scroll to **Private keys** and click **Generate a private key**.
+2. The browser downloads a `.pem` file, which GitHub cannot show again. Do not save it inside the repository folder, because the Agent Dev Container can read everything there.
+3. On the same settings page, click **Install App**, then **Install** next to your account.
+4. Select **Only select repositories**, choose `ki-zeitalter/k-bot` and nothing else, and click **Install**.
 
 ### 3. Create the environment and the model key
 
@@ -117,7 +121,85 @@ You need to be the owner of `ki-zeitalter/k-bot` and an admin of the Claude Cons
 
 ### 6. Set up the rulesets
 
-Rulesets protect `main` and limit which branches the App can write. Checks can become required only after they have run once. The details are added with [#28](https://github.com/ki-zeitalter/k-bot/issues/28).
+Rulesets protect `main` and limit which branches the App can write. The reasons are in [ADR 0004](adr/0004-factory-acts-as-one-github-app.md).
+
+**Before you start**
+
+- `.github/CODEOWNERS` and `.github/workflows/checks.yml` must be on `main`. GitHub reads the code owners from the PR's base branch.
+- The three checks named below must have run on at least one PR. If a required check never runs, no PR can be merged.
+
+**Create the rulesets**
+
+Create four rulesets under **Settings** > **Rules** (on some pages called **Rulesets**) > **Rulesets** > **New ruleset**: three with **New branch ruleset**, the last with **New tag ruleset**. For each one:
+
+1. Enter the name and set **Enforcement status** to **Active**.
+2. Under **Bypass list**, add what the table says. **Add bypass** finds your account by its login. Never add the App or a role.
+3. Under **Target branches** or **Target tags**, add the targets with **Add target**.
+4. Select exactly the rules listed. **Restrict deletions** and **Block force pushes** may be selected already; deselect them where they are not listed. Leave settings that are not mentioned as they are.
+5. Click **Create**.
+
+| Name             | Bypass list                                           | Targets                                                                          | Rules                                                                                                                         |
+| ---------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `main: checks`   | empty                                                 | Include by pattern `main`                                                        | Restrict deletions; Block force pushes; Require a pull request before merging; Require status checks to pass (settings below) |
+| `main: approval` | `ki-zeitalter`, changed to **For pull requests only** | Include by pattern `main`                                                        | Require a pull request before merging (settings below)                                                                        |
+| `other branches` | `ki-zeitalter`, **Always allow**                      | Include all branches; exclude by pattern `main`; exclude by pattern `factory/**` | Restrict creations; Restrict updates; Restrict deletions                                                                      |
+| `tags`           | `ki-zeitalter`, **Always allow**                      | Include all tags                                                                 | Restrict creations; Restrict updates; Restrict deletions                                                                      |
+
+To change a bypass to **For pull requests only**, open the **...** menu next to **Always allow**.
+
+Settings in `main: checks`:
+
+- **Require a pull request before merging**: **Required approvals** is `0`, and none of the review options is selected. Approval belongs in the other ruleset, because this one has no bypass.
+- **Require status checks to pass**: add these three checks. Type each name exactly and click **+**. If GitHub offers a source for the check, choose **GitHub Actions**.
+  - `check:all`
+  - `Repowise health and security`
+  - `Dependency review`
+- **Require branches to be up to date before merging**: not selected.
+
+Settings in `main: approval`, under **Require a pull request before merging**:
+
+- **Required approvals**: `1`
+- **Dismiss stale pull request approvals when new commits are pushed**: selected
+- **Require review from Code Owners**: selected
+- **Require approval of the most recent reviewable push**: selected. Without it, the App could add commits to a PR you opened, approve them and merge.
+
+`factory/**` covers `factory/24`, but not nested names such as `factory/24/fix`.
+
+**Confirm that they work**
+
+Run the commands on the host, in a clone of the repo and with `gh` logged in as the code owner. GitHub shows the bypass lists only to accounts that can edit rulesets.
+
+1. **The rulesets are as described.** Compare the output with the table and settings above. All four must have `"enforcement": "active"`, and `main: checks` must have an empty `bypass_actors`:
+
+   ```bash
+   for id in $(gh api repos/ki-zeitalter/k-bot/rulesets --jq '.[].id'); do
+     gh api "repos/ki-zeitalter/k-bot/rulesets/$id" --jq '{name, target, enforcement, bypass_actors, conditions, rules}'
+   done
+   ```
+
+2. **The code owners file is valid.** This prints `{"errors":[]}`:
+
+   ```bash
+   gh api repos/ki-zeitalter/k-bot/codeowners/errors
+   ```
+
+3. **A direct push to `main` is refused.** This pushes an empty commit without touching your checkout. The push must fail with `GH013: Repository rule violations found`. If it succeeds, `main` has an extra empty commit and the ruleset is wrong:
+
+   ```bash
+   git fetch origin
+   git push origin "$(git commit-tree -p origin/main -m 'Test the rulesets' 'origin/main^{tree}'):refs/heads/main"
+   ```
+
+4. **You cannot merge while a check fails.** Open a PR from a new branch with a badly formatted `.ts` file, so that `check:all` fails. When the checks have finished, the PR must not offer you any way to merge, not even with the bypass.
+5. **You can merge your own PR with the bypass.** Fix the formatting in the same PR. Once all checks pass, the PR still lacks an approval, but offers to merge by bypassing the rules. Merge it: only the merge itself proves that the bypass works. Choose a harmless change for this PR.
+
+That the App can write only `factory/**` cannot be tried by hand, because it needs the App's token. It was tested with the same rules in [#20](https://github.com/ki-zeitalter/k-bot/issues/20).
+
+**Later changes**
+
+- If you rename a check in the workflow, rename it in `main: checks` too. Otherwise every PR waits for a check that never runs.
+- If a required check itself is broken and even the PR that fixes it cannot pass, remove the check from `main: checks`, merge the fix and add the check again.
+- If you push a fix to the App's PR, your own approval no longer counts. Merge with the bypass.
 
 ### 7. Check the result
 
@@ -126,6 +208,7 @@ Rulesets protect `main` and limit which branches the App can write. Checks can b
 - The Console shows the monthly spend limit for the workspace `k-bot-factory`.
 - There are five `FACTORY_` repository variables.
 - `factory:implement` is the only label starting with `factory:`.
+- Four rulesets are active, and the confirmations in [step 6](#6-set-up-the-rulesets) succeeded.
 
 ## Working with the factory
 
@@ -159,7 +242,7 @@ Use it if a key may have leaked, the factory posts or pushes something it should
 
 To start again after finding the cause:
 
-1. If the App key may have leaked, create a new one, replace the secret `FACTORY_APP_PRIVATE_KEY`, and delete the old key under **Credentials** > **Key pairs**.
+1. If the App key may have leaked, create a new one, replace the secret `FACTORY_APP_PRIVATE_KEY`, and delete the old key on the page where you created it ([step 2](#2-create-the-apps-key-and-install-the-app)).
 2. Create a new model key as in [step 3](#3-create-the-environment-and-the-model-key) and replace the secret `FACTORY_MODEL_KEY`.
 3. Unsuspend the App on the page where you suspended it.
 4. Open the workflow under **Actions** and click **Enable workflow**.
