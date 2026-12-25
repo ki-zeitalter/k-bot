@@ -1,0 +1,44 @@
+import type { SimulationInput } from "../simulation/index.ts";
+
+const DIRECTIONS = new Map<string, SimulationInput>([
+  ["ArrowUp", { x: 0, z: -1 }],
+  ["KeyW", { x: 0, z: -1 }],
+  ["ArrowDown", { x: 0, z: 1 }],
+  ["KeyS", { x: 0, z: 1 }],
+  ["ArrowLeft", { x: -1, z: 0 }],
+  ["KeyA", { x: -1, z: 0 }],
+  ["ArrowRight", { x: 1, z: 0 }],
+  ["KeyD", { x: 1, z: 0 }],
+]);
+
+export interface KeyboardInput {
+  /** What the keys held down right now ask of the Simulation. */
+  read(): SimulationInput;
+}
+
+export function createKeyboardInput(target: Window): KeyboardInput {
+  const held = new Set<string>();
+
+  target.addEventListener("keydown", (event) => {
+    // Leave browser shortcuts alone. macOS also reports no keyup for keys pressed with Cmd.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (DIRECTIONS.has(event.code)) held.add(event.code);
+  });
+  target.addEventListener("keyup", (event) => held.delete(event.code));
+  // The window gets no keyup while it is not focused.
+  target.addEventListener("blur", () => held.clear());
+
+  return {
+    read() {
+      let x = 0;
+      let z = 0;
+      for (const code of held) {
+        const direction = DIRECTIONS.get(code);
+        x += direction?.x ?? 0;
+        z += direction?.z ?? 0;
+      }
+      // Two keys for the same direction count once.
+      return { x: Math.sign(x), z: Math.sign(z) };
+    },
+  };
+}

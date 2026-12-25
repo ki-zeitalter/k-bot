@@ -1,11 +1,13 @@
 # 0001. Claude Code Runs Only in the Agent Dev Container
 
 ## Context
+
 Company policy requires coding agents to run in a sandbox, so that they can never read sensitive data outside the project. Run directly on a developer machine, Claude Code can read everything the developer can, including other repositories, SSH keys, cloud credentials and the transcripts of other Claude Code projects. The team works on macOS and Windows with Podman or Docker. This repository is a three.js game built with Node.js tooling (npm, Vite), tested in the browser with Playwright, and navigated by agents through Repowise.
 
 The concept is taken over from the Agent Dev Container of `bit-ki-plattform` (its ADR 0050) and reduced to this stack: no infra services, no backend secrets, Claude Code only.
 
 ## Decision
+
 - Claude Code on this repository runs only inside the **Agent Dev Container** (`.devcontainer/`, started via `scripts/agent-container`). The container mounts the repository and named dependency and login volumes, not other host repositories or host agent credentials.
 - **Container, not Claude Code's built-in sandbox.** The built-in sandbox isolates only Bash commands (Claude's own file tools are governed by permission rules that settings can loosen) and does not run on native Windows.
 - **Agent in the container, IDE and browser on the host.** The repository is mounted at the same absolute path as on the host, so git worktrees, hook paths and printed file paths work on both sides.
@@ -19,6 +21,7 @@ The concept is taken over from the Agent Dev Container of `bit-ki-plattform` (it
 - **Bypass permissions mode is disabled** in the container via managed settings; the container is an additional layer, not a reason to drop permission prompts.
 
 ## Consequences
+
 - The policy is enforced by team rule plus a `SessionStart` warning hook, not technically: anyone can still run `claude` on the host. Real enforcement needs IT-managed settings or MDM.
 - Pushes to `develop` and `main` from the container are blocked only on the client (pre-push hook installed by `setup`). A server-side branch ruleset is recommended.
 - A leaked repository PAT grants write access to this repository; it is scoped to this repository and expires within 90 days.

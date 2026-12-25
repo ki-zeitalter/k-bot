@@ -2,21 +2,21 @@
 
 Claude Code on this repository runs only inside the Agent Dev Container ([ADR 0001](adr/0001-agent-dev-container.md)). Your IDE and browser stay on the host; the agent, its tools and its `npm` installs run in the container.
 
-| Area | Behavior and limits |
-| :--- | :--- |
-| Files | The repository is mounted at the same absolute path as on the host. No host SSH keys, agent credentials or other repositories. Anything inside the repository, including git-ignored files, is visible to the agent. |
-| Dependencies | `node_modules` is a Linux-only named volume, separate from your host install. An empty `node_modules/` mount point appears on the host. Playwright browsers live in their own volume. |
-| Tools | Node.js, npm, git, `gh`, Claude Code, Repowise (MCP server for Claude), Playwright's Chromium (headless, WebGL2 via SwiftShader). |
-| Network | Default-deny firewall. Allowed: DNS and TCP 443 to the hosts in `.devcontainer/firewall-allowlist.txt` (Claude, GitHub, npm). Inbound: only the Vite dev server port. Playwright browser downloads are blocked inside; `setup`/`browsers` fetch them from the host side (see below). |
-| Permissions | No sudo. Managed settings disable bypass-permissions mode; individual approvals still apply. |
-| Git | Commit, pull and push feature branches. The pre-push hook blocks pushes to `develop` and `main` from the container; it is not server-side protection. |
-| GitHub | `gh` and git use your repository-scoped PAT. |
+| Area         | Behavior and limits                                                                                                                                                                                                                                                                  |
+| :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Files        | The repository is mounted at the same absolute path as on the host. No host SSH keys, agent credentials or other repositories. Anything inside the repository, including git-ignored files, is visible to the agent.                                                                 |
+| Dependencies | `node_modules` is a Linux-only named volume, separate from your host install. An empty `node_modules/` mount point appears on the host. Playwright browsers live in their own volume.                                                                                                |
+| Tools        | Node.js, npm, git, `gh`, Claude Code, Repowise (MCP server for Claude), Playwright's Chromium (headless, WebGL2 via SwiftShader).                                                                                                                                                    |
+| Network      | Default-deny firewall. Allowed: DNS and TCP 443 to the hosts in `.devcontainer/firewall-allowlist.txt` (Claude, GitHub, npm). Inbound: only the Vite dev server port. Playwright browser downloads are blocked inside; `setup`/`browsers` fetch them from the host side (see below). |
+| Permissions  | No sudo. Managed settings disable bypass-permissions mode; individual approvals still apply.                                                                                                                                                                                         |
+| Git          | Commit, pull and push feature branches. The pre-push hook blocks pushes to `develop` and `main` from the container; it is not server-side protection.                                                                                                                                |
+| GitHub       | `gh` and git use your repository-scoped PAT.                                                                                                                                                                                                                                         |
 
 ## Prerequisites
 
-| Host | Requirements |
-| :--- | :--- |
-| macOS | Podman (with a running `podman machine`) or Docker Desktop. |
+| Host    | Requirements                                                                                                                    |
+| :------ | :------------------------------------------------------------------------------------------------------------------------------ |
+| macOS   | Podman (with a running `podman machine`) or Docker Desktop.                                                                     |
 | Windows | WSL2 plus Docker Desktop (WSL integration enabled) or Podman. Clone the repository **inside WSL2** and run every command there. |
 
 The launcher uses Podman if installed, otherwise Docker; override with `AGENT_ENGINE=docker|podman`. Give the engine **8 GiB of memory** (`podman machine stop && podman machine set --memory 8192 && podman machine start`, or Docker Desktop → Settings → Resources); parallel subagents run out of memory with less, and `up` warns below about 6 GiB.

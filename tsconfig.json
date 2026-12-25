@@ -1,0 +1,10 @@
+{
+  // Everything that Node runs: tool configuration, scripts and tests.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"]
+  },
+  "include": ["*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
+}
