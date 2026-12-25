@@ -258,7 +258,13 @@ The agent gets only text that a trusted author wrote and last edited:
 - **Comments** from before the label. All others are left out, including those edited after the label.
 - **The parent's title and body.** If it was edited after the label or by somebody else, the run refuses the ticket.
 
-HTML comments and invisible characters are removed, even from code blocks. A refused run explains the reason on the ticket and removes the label. If you edited the ticket while applying the label, apply it again.
+The agent sees only what you see when you read the ticket on GitHub:
+
+- **Removed**: HTML comments, even from code blocks; invisible characters; link definitions that nothing uses; the alternative text of images.
+- **Refused, with the line**: text that GitHub may hide, such as other HTML with attributes, unknown tags, footnotes, link titles and diagrams, and code blocks whose end is not clear. Tags like `<string>` belong in backticks.
+- **Not checked**: the addresses of links, which you see only when you point at them.
+
+A refused run explains the reason on the ticket and removes the label. If you edited the ticket while applying the label, apply it again.
 
 ### Tickets that are not ready
 

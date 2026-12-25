@@ -4,7 +4,7 @@
 import { readLabelEvent, TRIGGER_LABEL } from "./actions.ts";
 import type { GitHub } from "./github.ts";
 import type { Actor, TrustedAuthors } from "./trusted-authors.ts";
-import { visibleText } from "./visible-text.ts";
+import { visibleBody, visibleTitle } from "./visible-text.ts";
 
 /** What tickets and comments have in common. `editor` and `lastEditedAt` are about the body only. */
 type Text = {
@@ -165,7 +165,7 @@ function isTrustedParent(
 }
 
 const asMarkdown = (title: string, body: string) =>
-  `# ${visibleText(title)}\n\n${visibleText(body).trim()}\n`;
+  `# ${visibleTitle(title)}\n\n${body}\n`;
 
 export type TrustedText = {
   /** Why the run must not go on; one full sentence each. If there are any, ignore the texts. */
@@ -235,15 +235,32 @@ export async function readTrustedText(
     `The agent gets ${trustedComments.length} of ${comments.length} comments; the others are not trusted or changed after the label.`,
   );
 
+  /** Refuses a text if GitHub may hide a part of it from the human who approved it. */
+  const readBody = (body: string, name: string) => {
+    const { text, hidden } = visibleBody(body);
+    if (hidden)
+      refusals.push(`Line ${hidden.line} of ${name} ${hidden.reason}.`);
+    return text.trim();
+  };
   return {
     refusals,
     ticket: [
-      asMarkdown(issue.title, labelledBody),
+      asMarkdown(issue.title, readBody(labelledBody, "the ticket's body")),
       ...trustedComments.map(
         ({ createdAt, body }) =>
-          `\n## Comment from ${createdAt}\n\n${visibleText(body).trim()}\n`,
+          `\n## Comment from ${createdAt}\n\n${readBody(body, `the comment from ${createdAt}`)}\n`,
       ),
     ].join(""),
-    ...(parent ? { parent: asMarkdown(parent.title, parent.body) } : {}),
+    ...(parent
+      ? {
+          parent: asMarkdown(
+            parent.title,
+            readBody(
+              parent.body,
+              `the body of the parent ticket #${parent.number}`,
+            ),
+          ),
+        }
+      : {}),
   };
 }
