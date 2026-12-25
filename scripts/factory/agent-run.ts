@@ -13,6 +13,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
+import { SCRIPTS_DIR } from "./image.ts";
 import { forLog } from "./log.ts";
 import { parseResult, resultSchema } from "./result.ts";
 import {
@@ -22,17 +23,21 @@ import {
   type AgentRun,
   type Run,
 } from "./run-files.ts";
-import { runInSandbox } from "./sandbox.ts";
+import { runInSandbox, type SandboxResult } from "./sandbox.ts";
 import { requireSecrets } from "./secrets.ts";
+import {
+  agentTime,
+  COLLECT_LIMIT_MS,
+  INSTALL_LIMIT_MS,
+  type AgentTime,
+} from "./time-limits.ts";
 import { readTranscript } from "./transcript.ts";
 
 /** The agents that FACTORY_AGENT can name, and the settings each adapter gets. */
-const AGENT_SETTINGS = new Map([["fake", ["FACTORY_FAKE_SCENARIO"]]]);
-
-const INSTALL_LIMIT_MS = 3 * 60_000;
-
-/** Git's configuration in the agent's repo could make it hang. */
-const COLLECT_LIMIT_MS = 2 * 60_000;
+const AGENT_SETTINGS = new Map([
+  ["claude", ["FACTORY_MODEL", "FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"]],
+  ["fake", ["FACTORY_FAKE_SCENARIO"]],
+]);
 
 const files = runFiles();
 const outputs = {
@@ -66,7 +71,17 @@ async function installDependencies(): Promise<boolean> {
   return result.ended === "by itself" && result.exitCode === 0;
 }
 
-async function runAgent(run: Run): Promise<void> {
+/**
+ * Starts the agent's adapter, `agents/<name>/adapter.ts`, in the agent's repo in the container.
+ *
+ * - In: the prompt, the schema of the result file, and the settings in AGENT_SETTINGS as variables.
+ * - Out: local commits on `HEAD`; the result file, which the agent writes; the transcript, written
+ *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit) or
+ *   `error`. Between `done` and `gave up`, the result file decides.
+ * - It prints neither the transcript nor costs, because its output goes to the public log.
+ * - The time limit is enforced here: it ends the adapter without a warning.
+ */
+async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
   const agent = requireEnv("FACTORY_AGENT");
   const settings = AGENT_SETTINGS.get(agent);
   if (!settings) throw new Error(`FACTORY_AGENT names no agent: ${agent}`);
@@ -82,6 +97,8 @@ async function runAgent(run: Run): Promise<void> {
     startCommit: run.startCommit,
     result: outputs.result,
     resultSchema: files.resultSchema,
+    scripts: SCRIPTS_DIR,
+    minutes: String(Math.max(1, Math.floor(time.limitMs / 60_000))),
   };
   writeFileSync(
     files.prompt,
@@ -93,10 +110,11 @@ async function runAgent(run: Run): Promise<void> {
   );
   writeJson(files.resultSchema, resultSchema);
 
-  await runInSandbox({
+  return runInSandbox({
     mount: files.agentDir,
     cwd: files.repo,
     env: settings,
+    timeLimitMs: time.limitMs,
     command: [
       "node",
       fileURLToPath(new URL(`agents/${agent}/adapter.ts`, import.meta.url)),
@@ -150,12 +168,20 @@ async function collectTranscript(): Promise<void> {
 }
 
 /** The outcome before the checks. */
-function readOutcome(): AgentRun {
+function readOutcome(ended: SandboxResult["ended"], time: AgentTime): AgentRun {
+  // Whatever the agent has written by then, it was not finished.
+  if (ended === "at time limit")
+    return {
+      outcome: "limit reached",
+      reason: time.shortened
+        ? "The agent reached its time limit. It got less time than the setting allows, because the job would otherwise have run out of time."
+        : "The agent reached its time limit.",
+    };
   if (!isAgentFile(outputs.outcome))
     return { outcome: "error", reason: "The agent reported no outcome." };
   const reported = readFileSync(outputs.outcome, "utf8").trim();
   if (reported === "limit reached")
-    return { outcome: reported, reason: "The agent reached a limit." };
+    return { outcome: reported, reason: "The agent reached its spend limit." };
   if (reported !== "done" && reported !== "gave up")
     return { outcome: "error", reason: "The agent ended with an error." };
 
@@ -172,8 +198,7 @@ function readOutcome(): AgentRun {
   }
 }
 
-async function decideOutcome(run: Run): Promise<AgentRun> {
-  const agentRun = readOutcome();
+async function checkWork(run: Run, agentRun: AgentRun): Promise<AgentRun> {
   if (agentRun.outcome !== "done") return agentRun;
   try {
     const failedChecks = await runChecks(run);
@@ -191,10 +216,17 @@ async function work(run: Run): Promise<AgentRun> {
       outcome: "error",
       reason: "The dependencies could not be installed.",
     };
-  await runAgent(run);
+  const time = agentTime();
+  if (!time)
+    return {
+      outcome: "error",
+      reason:
+        "The job had no time left for the agent, because the steps before it took too long.",
+    };
+  const { ended } = await runAgent(run, time);
   await collectTranscript();
   await collectCommits(run);
-  return decideOutcome(run);
+  return checkWork(run, readOutcome(ended, time));
 }
 
 function messageOf(error: unknown): string {

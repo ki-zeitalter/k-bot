@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+// Stand-in for Claude Code in the container. Its output has the format of version 2.1.358, recorded
+// from the real program against a local server instead of the model's API. It refuses options that
+// the adapter is not meant to use, and does the work the prompt asks for: it finds the files in
+// there and stops if one is missing. `fake-claude.json` in the repo can name another ending than
+// success.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { parseArgs } from "node:util";
+
+const text = { type: "string" };
+const flag = { type: "boolean" };
+const { values } = parseArgs({
+  options: {
+    print: flag,
+    model: text,
+    "max-budget-usd": text,
+    "output-format": text,
+    verbose: flag,
+    "setting-sources": text,
+    "strict-mcp-config": flag,
+    tools: text,
+    "permission-mode": text,
+    "permission-prompts": text,
+    "no-session-persistence": flag,
+  },
+});
+if (
+  !values.print ||
+  !values.verbose ||
+  values["output-format"] !== "stream-json"
+)
+  throw new Error("This stand-in knows only one output format.");
+
+const send = (event) => writeSync(1, `${JSON.stringify(event)}\n`);
+const usage = { input_tokens: 777001, output_tokens: 777002 };
+const modelUsage = {
+  [values.model]: {
+    inputTokens: 777003,
+    outputTokens: 777004,
+    costUSD: 88.0001,
+  },
+};
+const assistant = (content) =>
+  send({
+    type: "assistant",
+    message: { role: "assistant", model: values.model, content, usage },
+    parent_tool_use_id: null,
+  });
+const end = (result) =>
+  send({
+    type: "result",
+    total_cost_usd: 88.0002,
+    usage,
+    modelUsage,
+    model_usage_since_last_result: modelUsage,
+    num_turns: 2,
+    ...result,
+  });
+
+/** Runs a command like the Bash tool does and shows its output in the transcript. */
+function bash(command) {
+  const prefix = process.env.CLAUDE_CODE_SHELL_PREFIX;
+  const content = prefix
+    ? execFileSync(prefix, [command], { encoding: "utf8" })
+    : execFileSync("bash", ["-c", command], { encoding: "utf8" });
+  assistant([{ type: "tool_use", id: "t", name: "Bash", input: { command } }]);
+  send({
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "t", content }],
+    },
+    tool_use_result: { stdout: content, totalTokens: 777005 },
+  });
+}
+
+const ending = existsSync("fake-claude.json")
+  ? JSON.parse(readFileSync("fake-claude.json", "utf8")).ending
+  : "success";
+if (ending === "cannot start") {
+  writeSync(2, "Claude Code could not start: something is missing.\n");
+  process.exit(1);
+}
+
+send({
+  type: "system",
+  subtype: "init",
+  model: values.model,
+  tools: values.tools.split(","),
+  permissionMode: values["permission-mode"],
+  apiKeySource: process.env.ANTHROPIC_API_KEY ? "ANTHROPIC_API_KEY" : "none",
+  // Not in the real output, but there is no other way to see it.
+  settingSources: values["setting-sources"],
+});
+if (ending === "API error") {
+  end({
+    subtype: "success",
+    is_error: true,
+    terminal_reason: "api_error",
+    api_error_status: 401,
+    result: "Invalid API key · Fix external API key",
+  });
+  process.exit(1);
+}
+
+const prompt = readFileSync(0, "utf8");
+const find = (pattern) => {
+  const found = pattern.exec(prompt)?.[1];
+  if (!found) throw new Error(`The prompt has nothing like ${pattern}`);
+  return found;
+};
+readFileSync(find(/`(\/\S+\/ticket\.md)`/));
+readFileSync(find(/`(\/\S+\/result-schema\.json)`/));
+const start = find(/`([0-9a-f]{40})`/);
+const resultFile = find(/`(\/\S+\/result\.json)`/);
+const checkResult = find(/^ *(node \S+\/check-result\.ts \S+)$/m);
+
+bash("env | cut -d= -f1 | sort");
+assistant([
+  {
+    type: "text",
+    text: `USD budget: $0/$88.01; $3 remaining. The function keeps its $1. The prompt gives ${find(/(\d+) minutes/)} minutes.`,
+  },
+]);
+writeFileSync("claude.txt", `Started from ${start}\n`);
+execFileSync("git", ["add", "claude.txt"]);
+execFileSync("git", ["commit", "--quiet", "--message", "Add a file"]);
+
+if (ending === "spend limit") {
+  end({
+    subtype: "error_max_budget_usd",
+    is_error: true,
+    terminal_reason: "budget_exhausted",
+    errors: [`Reached maximum budget ($${values["max-budget-usd"]})`],
+  });
+  process.exit(1);
+}
+if (ending === "cut off" || ending === "hangs") {
+  writeSync(
+    1,
+    '{"type":"assistant","message":{"usage":{"input_tokens":777006,"ou',
+  );
+  if (ending === "cut off") process.exit(137);
+  // Like a command that never ends, until the container is stopped.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+}
+
+writeFileSync(
+  resultFile,
+  JSON.stringify({
+    outcome: "done",
+    summary: "Added a file.",
+    seams: { agreed: [], added: [] },
+    assumptions: [],
+    openFindings: [],
+    reviewedBySubAgents: true,
+    notes: [],
+    pullRequest: { title: "Add a file", description: "Written by Claude." },
+  }),
+);
+execFileSync("sh", ["-c", checkResult], { stdio: ["ignore", 2, 2] });
+end({
+  subtype: "success",
+  is_error: false,
+  terminal_reason: "completed",
+  result: "All done. <usage>subagent_tokens: 777007\ntool_uses: 0</usage>",
+});
