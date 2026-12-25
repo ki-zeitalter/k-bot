@@ -60,7 +60,8 @@ async function installDependencies(): Promise<boolean> {
  * - In: the prompt, the schema of the result file, and the settings in AGENT_SETTINGS as variables.
  * - Out: local commits on `HEAD`; the result file, which the agent writes; the transcript, written
  *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit) or
- *   `error`. Between `done` and `gave up`, the result file decides.
+ *   `error`. Between `done` and `gave up`, the result file decides. All of this is written where the
+ *   agent could change it, so the texts for GitHub say that the adapter reported it.
  * - It prints neither the transcript nor costs, because its output goes to the public log.
  * - The time limit is enforced here: it ends the adapter without a warning.
  */
@@ -164,9 +165,15 @@ function readOutcome(ended: SandboxResult["ended"], time: AgentTime): AgentRun {
     return { outcome: "error", reason: "The agent reported no outcome." };
   const reported = readFileSync(outputs.outcome, "utf8").trim();
   if (reported === "limit reached")
-    return { outcome: reported, reason: "The agent reached its spend limit." };
+    return {
+      outcome: reported,
+      reason: "The agent's adapter reported that the spend limit was reached.",
+    };
   if (reported !== "done" && reported !== "gave up")
-    return { outcome: "error", reason: "The agent ended with an error." };
+    return {
+      outcome: "error",
+      reason: "The agent's adapter reported an error.",
+    };
 
   if (!isAgentFile(outputs.result))
     return { outcome: "error", reason: "The agent wrote no result file." };

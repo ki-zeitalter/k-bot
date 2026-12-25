@@ -282,6 +282,8 @@ The run explains itself in a comment on the ticket and never tries again by itse
 | `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
 | `refused changes` | The agent changed files that only humans may change. See below                                         |
 
+The spend limit and errors of the agent are reported from inside the container, where a manipulated agent could fake them. That gains it a wrong reason on the ticket, but never a PR.
+
 If the agent committed anything, the commits are on the branch `factory/<ticket number>`, and you can continue there by hand. Otherwise nothing is pushed, and a branch with that name is from an earlier run. A new run always starts from the current `main` and replaces the branch.
 
 After `refused changes`, nothing is pushed either. The comment lists the files, and the change is attached to the Actions run as `refused-changes.patch`. Read it before you apply it with `git am`, or with `git apply` if it contains no single commits.
