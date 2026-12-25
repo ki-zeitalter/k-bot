@@ -15,6 +15,11 @@ export type TreeChange = {
   after: TreeFile | undefined;
 };
 
+/** Git writes the mode 000000 if there is no file. */
+function treeFile(mode: string, blob: string): TreeFile | undefined {
+  return mode === "000000" ? undefined : { mode, blob };
+}
+
 /**
  * Compares the files of two commits. A renamed file appears twice, under its old and its new path.
  * Attributes and configuration have no influence, because git compares no contents here.
@@ -45,12 +50,10 @@ export function readTreeChanges(
     )
       .slice(1)
       .split(" ");
-    const file = (mode: string, blob: string) =>
-      mode === "000000" ? undefined : { mode, blob };
     changes.push({
       path: fields[i + 1] ?? "",
-      before: file(oldMode, oldBlob),
-      after: file(newMode, newBlob),
+      before: treeFile(oldMode, oldBlob),
+      after: treeFile(newMode, newBlob),
     });
   }
   return changes;

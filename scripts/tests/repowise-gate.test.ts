@@ -162,6 +162,24 @@ describe.skipIf(!HAS_REPOWISE && !process.env["CI"])(
       expect(await repo.gate()).toMatchObject({ status: 0 });
     });
 
+    test.for([
+      ["src/b.ts", "// @generated\n"],
+      ["src/b.ts", "// DO NOT EDIT\n"],
+      ["vendor/b.ts", ""],
+    ] as const)(
+      "fails on code it leaves out only if asked to: %s %j",
+      async ([path, header], { repo }) => {
+        repo.commit({ [path]: header + COMPLEX, "docs/a.md": "# A\n" });
+        expect(await repo.gate()).toMatchObject({ status: 0 });
+
+        const strict = ["main", "change", "--no-left-out-code"];
+        const { status, output } = await repo.gate(strict);
+        expect(status).toBe(1);
+        expect(output).toContain(path);
+        expect(output).not.toContain("docs/a.md");
+      },
+    );
+
     test("ignores Repowise settings in the checked out files", async ({
       repo,
     }) => {

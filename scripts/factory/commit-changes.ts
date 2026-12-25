@@ -20,7 +20,7 @@ export type CommitChanges = {
  * Everything in the test folders, because a changed helper can weaken tests too, and tests next to
  * the scripts they cover. Matches the locations in `vite.config.ts` and `playwright.config.ts`.
  */
-function isTestFile(path: string): boolean {
+export function isTestFile(path: string): boolean {
   return (
     /^(tests|e2e)\//.test(path) ||
     /^scripts\/(.*\/)?tests\//.test(path) ||
