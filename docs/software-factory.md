@@ -34,7 +34,7 @@ The spend limit is a secret because logs are public and GitHub hides only secret
 
 The spend limit is an estimate by Claude Code and can be exceeded a little: it is compared after each answer of the model, and reviews by sub-agents count too. Only the monthly limit in the Console is certain.
 
-The agent can get less time than `FACTORY_AGENT_TIME_LIMIT_MINUTES` says. The agent stage ends 70 minutes after the job began, and the last 12 of them are reserved for saving the commits and running the checks. The agent gets what is left after building the image and installing the dependencies, so a value close to `60` is probably never fully used. The ticket says so if this stopped the agent.
+The agent can get less time than `FACTORY_AGENT_TIME_LIMIT_MINUTES` says. The agent stage ends 70 minutes after the job began, and the last 19 of them are reserved for saving the commits and running the checks. The agent gets what is left after building the image and installing the dependencies, so a value close to `60` is probably never fully used. The ticket says so if this stopped the agent.
 
 To change the agent, the model or a limit, change its value on GitHub. It applies to runs that start afterwards.
 

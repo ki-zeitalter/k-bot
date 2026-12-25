@@ -10,7 +10,8 @@ export const INSTALL_LIMIT_MS = 3 * MINUTE;
 /** Git's configuration in the agent's repo could make it hang. */
 export const COLLECT_LIMIT_MS = 2 * MINUTE;
 
-const CHECKS_LIMIT_MS = 8 * MINUTE;
+// `check:all` alone took over 6 minutes on a hosted runner.
+const CHECKS_LIMIT_MS = 15 * MINUTE;
 
 /** For all checks after the agent together. Only tests shorten it, with the variable. */
 export const checksLimitMs = (): number =>

@@ -131,10 +131,10 @@ const minutesLeft = (minutes: number) =>
   String(Math.floor(Date.now() / 1000) + minutes * 60);
 
 test("Claude is stopped before its time limit if the job would run out of time", async () => {
-  // Everything after the agent needs 12 minutes. Waiting for the rest would take too long here, so
+  // Everything after the agent needs 19 minutes. Waiting for the rest would take too long here, so
   // this looks at what the agent is told.
   const { factory, transcript } = await runClaude("success", {
-    FACTORY_DEADLINE: minutesLeft(20),
+    FACTORY_DEADLINE: minutesLeft(27),
   });
 
   expect(factory.github.pullRequests).toHaveLength(1);
@@ -144,7 +144,7 @@ test("Claude is stopped before its time limit if the job would run out of time",
 test("no agent starts if the job has no time left for it", async () => {
   const factory = await createFactory();
   const { attachments } = await factory.run({
-    settings: { FACTORY_DEADLINE: minutesLeft(12) },
+    settings: { FACTORY_DEADLINE: minutesLeft(19) },
   });
 
   expect(attachments).toEqual([]);
