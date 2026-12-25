@@ -33,6 +33,9 @@ export type AgentRun =
   | { outcome: "gave up"; result: GaveUpResult }
   | { outcome: "limit reached" | "error"; reason: string };
 
+/** The attached file with the commits of a refused run. */
+export const PATCH_NAME = "refused-changes.patch";
+
 export function runFiles() {
   const dir = resolve(requireEnv("FACTORY_RUN_DIR"));
   const agentDir = join(dir, "agent");

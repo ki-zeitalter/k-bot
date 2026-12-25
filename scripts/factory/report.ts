@@ -1,5 +1,11 @@
-import { agentItem, agentMarkdown, limitBody } from "./agent-text.ts";
-import type { AgentRun } from "./run-files.ts";
+import {
+  agentCode,
+  agentItem,
+  agentMarkdown,
+  limitBody,
+} from "./agent-text.ts";
+import type { Report } from "./decision.ts";
+import { PATCH_NAME } from "./run-files.ts";
 
 /**
  * The comment about a run that would have published the model key. It gives no reason, and names
@@ -14,38 +20,44 @@ export function describeBlockedRun(runUrl: string): string {
  * first, so that nothing in the agent's text can hide them.
  */
 export function describeUnsuccessfulRun(options: {
-  agentRun: AgentRun;
+  report: Report;
   branch: string;
   pushed: boolean;
   runUrl: string;
   /** Says whether the transcript is attached. */
   transcriptNote: string;
 }): string {
-  const { agentRun, branch, pushed, runUrl, transcriptNote } = options;
+  const { report, branch, pushed, runUrl, transcriptNote } = options;
   const sections = [
-    `The factory run ended without a PR. Outcome: **${agentRun.outcome}**`,
+    `The factory run ended without a PR. Outcome: **${report.outcome}**`,
     `Written by the factory task \`implement\` in [this Actions run](${runUrl}). ${transcriptNote}`,
     pushed
       ? `The commits of this run are on the branch \`${branch}\`.`
       : `This run pushed nothing. If the branch \`${branch}\` exists, it is from an earlier run.`,
     "The factory does not try again by itself. To start a new run from the current `main`, apply the label again.",
-    describeDetails(agentRun),
+    describeDetails(report),
   ];
   return limitBody(`${sections.join("\n\n")}\n`);
 }
 
-function describeDetails(agentRun: AgentRun): string {
-  if (agentRun.outcome === "done")
+function describeDetails(report: Report): string {
+  if (report.outcome === "done")
     throw new Error("A successful run has nothing to explain.");
-  if (agentRun.outcome === "failed checks") {
-    const lines = agentRun.failedChecks.map(
+  if (report.outcome === "refused changes") {
+    const lines = report.refusedChanges.map(
+      ({ path, reason }) => `- ${agentCode(path)}: ${reason}`,
+    );
+    return `Only humans may change the files below, but at least one commit does, even if a later one reverts it. The change is attached to the Actions run as \`${PATCH_NAME}\`; read it before you apply anything from it.\n\n${lines.join("\n")}`;
+  }
+  if (report.outcome === "failed checks") {
+    const lines = report.failedChecks.map(
       ({ name, problem }) => `- ${name}: ${problem}`,
     );
     return `The agent said that the work is done, but these checks did not pass:\n\n${lines.join("\n")}`;
   }
-  if (agentRun.outcome !== "gave up") return agentRun.reason;
+  if (report.outcome !== "gave up") return report.reason;
 
-  const { reason, completed, missing, suggestedSplit } = agentRun.result;
+  const { reason, completed, missing, suggestedSplit } = report.result;
   const sections = [
     `### Reason\n\n${agentMarkdown(reason)}`,
     `### Done\n\n${list(completed) || "Nothing."}`,
