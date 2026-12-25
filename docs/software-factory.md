@@ -221,18 +221,56 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 - **Review the PR as you would a stranger's.** Nothing the factory writes is merged without a human.
 - **If the label stays on the ticket** although no run is active, publish never ran. Remove the label by hand before you apply it again.
 
+### Whose text the agent reads
+
+The accounts in `scripts/factory/trusted-authors.json` on `main` are the trusted authors. Only they can start or re-run a run; for anyone else, the run ends with a note in its log and leaves the label on the ticket.
+
+The agent gets only text that a trusted author wrote and last edited:
+
+- **The ticket**, as it was when it was labelled. If somebody else wrote it, or last changed its title or body, the run refuses it.
+- **Comments** from before the label. All others are left out, including those edited after the label.
+- **The parent's title and body.** If it was edited after the label or by somebody else, the run refuses the ticket.
+
+HTML comments and invisible characters are removed, even from code blocks. A refused run explains the reason on the ticket and removes the label. If you edited the ticket while applying the label, apply it again.
+
+### Tickets that are not ready
+
+A run also refuses a ticket, before the agent starts, if it
+
+- **has open blockers**: wait until they are closed, or remove the relationship
+- **has sub-issues**, open or closed: label those instead
+- **already has an open PR from the factory**: merge or close it first. PRs from forks do not count.
+
+If GitHub does not fully answer these questions, the run fails and the label stays.
+
 ### When a run opens no PR
 
 The run explains itself in a comment on the ticket and never tries again by itself. The comment names one of these outcomes:
 
-| Outcome         | Meaning                                                                                                |
-| --------------- | ------------------------------------------------------------------------------------------------------ |
-| `gave up`       | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
-| `limit reached` | The agent reached its time or spend limit                                                              |
-| `error`         | The agent or the run broke, or the agent left no valid result                                          |
-| `failed checks` | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
+| Outcome           | Meaning                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `gave up`         | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
+| `limit reached`   | The agent reached its time or spend limit                                                              |
+| `error`           | The agent or the run broke, or the agent left no valid result                                          |
+| `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
+| `refused changes` | The agent changed files that only humans may change. See below                                         |
 
 If the agent committed anything, the commits are on the branch `factory/<ticket number>`, and you can continue there by hand. Otherwise nothing is pushed, and a branch with that name is from an earlier run. A new run always starts from the current `main` and replaces the branch.
+
+After `refused changes`, nothing is pushed either. The comment lists the files, and the change is attached to the Actions run as `refused-changes.patch`. Read it before you apply it with `git am`, or with `git apply` if it contains no single commits.
+
+### What agents may not change
+
+Changes to these files are refused, even if a later commit reverts them ([ADR 0004](adr/0004-factory-acts-as-one-github-app.md)). If a feature needs one, change it in a PR of your own first.
+
+- **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`
+- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.mcp.json`
+- **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
+- **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
+
+New comments that suppress a finding, skipped or focused tests, and code that Repowise leaves out as generated or copied are not refused, but count as failed checks. The log of the Actions run lists them.
+
+These rules bind only agents in a run. CI does not enforce them, so your own PRs are not affected. `node scripts/factory/agent-check.ts <starting commit>` checks the commits in the current repo.
 
 ### The size rule
 

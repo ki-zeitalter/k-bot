@@ -12,6 +12,7 @@ import { connectToGitHub } from "./github.ts";
 import { writePatch } from "./patch.ts";
 import { describePullRequest } from "./pull-request.ts";
 import { findRefusedChanges } from "./refused-changes.ts";
+import { describeRefusal } from "./refusal.ts";
 import { describeUnsuccessfulRun } from "./report.ts";
 import { readAgentRun, readRun, runFiles, type Run } from "./run-files.ts";
 
@@ -64,6 +65,13 @@ function importAgentCommits(
 }
 
 async function publish(run: Run): Promise<void> {
+  if (run.refusals.length > 0) {
+    const refusal = { reasons: run.refusals, runUrl: actionsRunUrl() };
+    await github.comment(run.ticket, describeRefusal(refusal));
+    console.log("Explained the refusal on the ticket.");
+    return;
+  }
+
   const branch = `factory/${run.ticket}`;
   const git = cloneMain();
   const hasCommits = importAgentCommits(git, run, branch);

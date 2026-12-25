@@ -76,19 +76,25 @@ function expectAccepted({
   expect(attachments).toEqual([]);
 }
 
+/** A clone of `main` in which the code owner applies a patch by hand. */
+function cloneMainFor({ agentDir }: Awaited<ReturnType<typeof run>>) {
+  const clone = mkdtempSync(join(agentDir, "../owner-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: clone, encoding: "utf8" });
+  git("init", "--quiet", ".");
+  git("pull", "--quiet", join(agentDir, "../publish.git"), "main");
+  git("config", "user.name", "Code Owner");
+  git("config", "user.email", "owner@example.com");
+  return { clone, git };
+}
+
 test("a refused change pushes nothing, is listed on the ticket and kept as a patch", async () => {
   const result = await run({ scenario: "refused-change" });
 
   expect(expectRefused(result)).toEqual([".github/workflows/fake-agent.yml"]);
 
   // The code owner can apply the whole change by hand.
-  const clone = mkdtempSync(join(result.agentDir, "../owner-"));
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: clone, encoding: "utf8" });
-  git("init", "--quiet", ".");
-  git("pull", "--quiet", join(result.agentDir, "../publish.git"), "main");
-  git("config", "user.name", "Code Owner");
-  git("config", "user.email", "owner@example.com");
+  const { git, clone } = cloneMainFor(result);
   git("am", "--quiet", join(result.attachmentsDir, "refused-changes.patch"));
   expect(git("log", "--format=%s", "-2")).toBe(
     "Add a workflow\nAdd the fake agent's file\n",
@@ -316,4 +322,21 @@ test("a branch is replaced although a tag of the agent has its name", async () =
 
   expect(pushed).toBe(true);
   expect(factory.git("show", "refs/heads/factory/30:new.txt")).toBe("new");
+});
+
+test("with merges among the commits, the patch holds their overall result", async () => {
+  const result = await runScript({
+    steps: [
+      {
+        run: `git checkout -q -b side; echo side > side.txt; git add side.txt; git commit -qm Side
+git checkout -q factory/30; git merge -q --no-ff -m Merge side; printf 'a\\0b' > CLAUDE.md`,
+      },
+    ],
+  });
+
+  expect(expectRefused(result)).toEqual(["CLAUDE.md"]);
+  const { git, clone } = cloneMainFor(result);
+  git("apply", join(result.attachmentsDir, "refused-changes.patch"));
+  expect(readFileSync(join(clone, "side.txt"), "utf8")).toBe("side\n");
+  expect(readFileSync(join(clone, "CLAUDE.md"), "utf8")).toBe("a\0b");
 });

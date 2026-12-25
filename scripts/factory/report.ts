@@ -37,7 +37,7 @@ function describeDetails(report: Report): string {
     const lines = report.refusedChanges.map(
       ({ path, reason }) => `- ${agentCode(path)}: ${reason}`,
     );
-    return `The commits change files that only humans may change, in at least one commit. The Actions run has all commits as the file \`${PATCH_NAME}\`; read it before you apply anything from it.\n\n${lines.join("\n")}`;
+    return `Only humans may change the files below, but at least one commit does, even if a later one reverts it. The change is attached to the Actions run as \`${PATCH_NAME}\`; read it before you apply anything from it.\n\n${lines.join("\n")}`;
   }
   if (report.outcome === "failed checks") {
     const lines = report.failedChecks.map(

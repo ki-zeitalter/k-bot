@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,16 +14,19 @@ import { fileURLToPath } from "node:url";
 import { onTestFinished, vi } from "vitest";
 import {
   APP_TOKEN,
+  LABELLED_AT,
   READ_TOKEN,
   REPOSITORY,
   startFakeGitHub,
+  ticketAt,
+  TRIGGER_LABEL,
+  TRUSTED_AUTHOR,
   type Ticket,
 } from "./github.ts";
 
 // One run starts several processes, which takes longer than a unit test on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
 
-const LABEL = "factory:implement";
 const SCRIPTS = fileURLToPath(new URL("../..", import.meta.url));
 const SANDBOX = fileURLToPath(new URL("sandbox.ts", import.meta.url));
 
@@ -44,8 +48,17 @@ if (Object.keys(process.env).some((name) => name.startsWith("FACTORY_")))
 };
 
 export type RunOptions = {
-  /** The ticket as it was when the label was applied. */
+  /** The ticket and its history. */
   ticket?: Partial<Ticket>;
+  /** The label that was applied, if not the trigger label. */
+  label?: string;
+  labelledBy?: string;
+  /** The branch the workflow has checked out, if not `main`. */
+  checkout?: string;
+  /** Title or body in the label event, if they differ from the ticket's at that time. */
+  labelledText?: { title?: string; body?: string };
+  /** Who pressed "Re-run", and whether only for failed jobs, which skips the trust check. */
+  rerun?: { by: string; onlyFailedJobs?: boolean };
   /** Scenario of the fake agent: a file in `agents/fake/scenarios/`. */
   scenario?: string;
   /** More settings, or other values for the usual ones. */
@@ -117,40 +130,55 @@ export async function createFactory() {
     gitIn(clone, "commit", "--quiet", "--message", `Add to ${branch}`);
     gitIn(clone, "push", "--quiet", "origin", branch);
   }
-  push(PROJECT);
+  push({
+    ...PROJECT,
+    "scripts/factory/trusted-authors.json": JSON.stringify([TRUSTED_AUTHOR]),
+  });
 
   /** Applies the label to a ticket and runs the stages like the workflow does. */
   async function run(options: RunOptions = {}) {
+    const label = options.label ?? TRIGGER_LABEL;
+    const labelledBy = options.labelledBy ?? TRUSTED_AUTHOR;
     const ticket: Ticket = {
       number: 30,
       title: "Make it jump",
       body: "Pressing space makes the object jump.",
+      triggers: [{ at: LABELLED_AT, by: labelledBy }],
       ...options.ticket,
     };
-    if (!github.tickets.has(ticket.number))
-      github.tickets.set(ticket.number, ticket);
-    github.labels.set(ticket.number, ["ready-for-agent", LABEL]);
+    github.tickets.set(ticket.number, ticket);
+    github.labels.set(ticket.number, ["ready-for-agent", label]);
 
     const dir = mkdtempSync(join(root, "run-"));
     const checkout = join(dir, "checkout");
     gitIn(dir, "clone", "--quiet", remote, checkout);
+    gitIn(checkout, "checkout", "--quiet", options.checkout ?? "main");
     const eventFile = join(dir, "event.json");
     writeFileSync(
       eventFile,
       JSON.stringify({
         action: "labeled",
-        label: { name: LABEL },
-        issue: ticket,
+        label: { name: label },
+        issue: { ...ticketAt(ticket, LABELLED_AT), ...options.labelledText },
+        sender: {
+          login: labelledBy,
+          type: labelledBy.endsWith("[bot]") ? "Bot" : "User",
+        },
       }),
     );
 
     const runDir = join(dir, "run");
+    const outputFile = join(dir, "output.txt");
+    writeFileSync(outputFile, "");
     const gitHubEnv = {
       GITHUB_API_URL: github.url,
       GITHUB_EVENT_PATH: eventFile,
+      GITHUB_GRAPHQL_URL: `${github.url}/graphql`,
+      GITHUB_OUTPUT: outputFile,
       GITHUB_REPOSITORY: REPOSITORY,
       GITHUB_RUN_ID: "4711",
       GITHUB_SERVER_URL: "https://github.com",
+      GITHUB_TRIGGERING_ACTOR: options.rerun?.by ?? labelledBy,
       GITHUB_WORKSPACE: checkout,
     };
     let log = "";
@@ -175,6 +203,24 @@ export async function createFactory() {
         );
     }
 
+    const attachments = join(runDir, "attachments");
+    const result = () => ({
+      /** Folder with the agent's repo and files, for looking at what an agent left behind. */
+      agentDir: join(runDir, "agent"),
+      /** Names of the files attached to the Actions run. */
+      attachments: existsSync(attachments) ? readdirSync(attachments) : [],
+      /** Folder with the attached files. */
+      attachmentsDir: attachments,
+      /** What the stages printed, which is public on GitHub. */
+      log,
+    });
+
+    if (!options.rerun?.onlyFailedJobs) {
+      // A job of its own in the workflow; the others start only if it says so.
+      mustSucceed(await stage("trust-check.ts", gitHubEnv));
+      if (!readFileSync(outputFile, "utf8").includes("trusted=true\n"))
+        return result();
+    }
     mustSucceed(
       await stage("prepare.ts", { ...gitHubEnv, GITHUB_TOKEN: READ_TOKEN }),
     );
@@ -194,17 +240,7 @@ export async function createFactory() {
         `The fake GitHub has no route for: ${github.unknownRequests.join(", ")}`,
       );
 
-    const attachments = join(runDir, "attachments");
-    return {
-      /** Folder with the agent's repo and files, for looking at what an agent left behind. */
-      agentDir: join(runDir, "agent"),
-      /** Names of the files attached to the Actions run. */
-      attachments: existsSync(attachments) ? readdirSync(attachments) : [],
-      /** Folder with the attached files. */
-      attachmentsDir: attachments,
-      /** What the stages printed, which is public on GitHub. */
-      log,
-    };
+    return result();
   }
 
   return { run, push, git, branches, github };

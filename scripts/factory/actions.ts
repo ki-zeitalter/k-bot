@@ -1,11 +1,15 @@
 // What a stage learns from GitHub Actions: its environment and the label event.
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 
 export const TRIGGER_LABEL = "factory:implement";
 
 /** The parts of an `issues` / `labeled` event that the factory uses. */
 export type LabelEvent = {
+  action: string;
+  label: { name: string };
   issue: { number: number; title: string; body: string | null };
+  /** The account that applied the label. */
+  sender: { login: string; type: string };
 };
 
 export function requireEnv(name: string): string {
@@ -18,6 +22,11 @@ export function readLabelEvent(): LabelEvent {
   const file = requireEnv("GITHUB_EVENT_PATH");
   const event: LabelEvent = JSON.parse(readFileSync(file, "utf8"));
   return event;
+}
+
+/** Sets an output of this step, for conditions in the workflow. */
+export function setOutput(name: string, value: string): void {
+  appendFileSync(requireEnv("GITHUB_OUTPUT"), `${name}=${value}\n`);
 }
 
 export function actionsRunUrl(): string {
