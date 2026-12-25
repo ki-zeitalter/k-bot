@@ -301,6 +301,8 @@ Other packages can be added, updated and removed, together with the changes that
 
 New comments that suppress a finding, skipped or focused tests, and code that Repowise leaves out as generated or copied are not refused, but count as failed checks. The log of the Actions run lists them.
 
+Skipped tests are also counted when `check:all` runs, because code can skip a test without looking like it. Only if there are any, the tests of the starting commit run as well, for comparison; that takes part of the time for the checks.
+
 These rules bind only agents in a run. CI does not enforce them, so your own PRs are not affected. `node scripts/factory/agent-check.ts <starting commit>` checks the commits in the current repo.
 
 ### The size rule

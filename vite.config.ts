@@ -5,6 +5,9 @@ import { defineConfig } from "vitest/config";
 // because "**/.claude/**" would also match everything when Vite runs inside such a worktree.
 const agentFiles = fileURLToPath(new URL(".claude/**", import.meta.url));
 
+/** Set by the software factory, which looks for skipped tests (scripts/factory/skipped-tests.ts). */
+const reportDir = process.env["TEST_REPORT_DIR"];
+
 export default defineConfig({
   optimizeDeps: { entries: ["index.html"] },
   // three.js alone is larger than Vite's default limit of 500 kB.
@@ -13,5 +16,9 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts", "scripts/**/*.test.ts"],
+    ...(reportDir && {
+      reporters: ["default", "json"],
+      outputFile: { json: `${reportDir}/vitest.json` },
+    }),
   },
 });

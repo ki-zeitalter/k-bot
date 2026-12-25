@@ -1,18 +1,12 @@
 // Stage 2, the run script: runs the agent in the container, then checks the work and decides the
 // outcome. Needs no access to GitHub. It runs outside the container and must not run git in the
 // agent's repo once the agent has run, because the agent controls its configuration and hooks.
-import {
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, join } from "node:path";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
+import { isRegularFileIn } from "./container-files.ts";
 import { SCRIPTS_DIR } from "./image.ts";
 import { forLog } from "./log.ts";
 import { parseResult, resultSchema } from "./result.ts";
@@ -47,18 +41,7 @@ const outputs = {
   commits: join(files.output, "commits.bundle"),
 };
 
-/**
- * Checks that a file from the container is a regular file in its place. A link could make a later
- * step read a file from outside the container.
- */
-function isAgentFile(file: string): boolean {
-  return (
-    existsSync(file) &&
-    lstatSync(file).isFile() &&
-    realpathSync(file) ===
-      join(realpathSync(files.agentDir), "output", basename(file))
-  );
-}
+const isAgentFile = (file: string) => isRegularFileIn(files.agentDir, file);
 
 /** Installs `main`'s dependencies for the agent, before it starts and without its settings. */
 async function installDependencies(): Promise<boolean> {

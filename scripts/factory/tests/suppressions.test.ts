@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { SCRIPT_FILE, type Script } from "../agents/fake/scenarios/scripted.ts";
 import { createFactory } from "./support/factory.ts";
 
@@ -230,4 +230,55 @@ test("a refused change is reported as such, not as a failed check", async () => 
 
   expect(factory.github.comments[0]?.body).toContain("**refused changes**");
   expect(factory.github.comments[0]?.body).not.toContain(CHECK);
+});
+
+/** A step after which the tests end as given, by script and name; see `support/bin/npm`. */
+const tests = (results: object) => ({
+  files: { "fake-tests.json": JSON.stringify(results) },
+});
+
+describe("tests that are skipped when they run", () => {
+  const SKIPPED = "- Skipped tests: failed";
+
+  test.each([
+    ["by Vitest", { test: { jumps: "skipped", lands: "passed" } }],
+    ["by Vitest, as planned", { test: { jumps: "todo" } }],
+    ["by Playwright", { "test:e2e": { jumps: "skipped" } }],
+    ["by Playwright, as failing", { "test:e2e": { jumps: "failed" } }],
+  ])("count as a failed check: %s", async (_, results) => {
+    const { factory, log } = await run([tests(results)]);
+
+    expect(factory.github.pullRequests).toEqual([]);
+    expect(factory.github.comments[0]?.body).toContain(SKIPPED);
+    expect(log).toMatch(/"(group )?jumps"/);
+  });
+
+  test("do not count if they were skipped before", async () => {
+    const before = { test: { jumps: "skipped" }, "test:e2e": { a: "skipped" } };
+    const after = { ...before, test: { jumps: "skipped", new: "passed" } };
+    expectAccepted(await run([tests(after)], tests(before).files));
+  });
+
+  test("count if another test of the same name was skipped before", async () => {
+    const { factory } = await run(
+      [tests({ "test:e2e": { jumps: "skipped" }, test: { jumps: "skipped" } })],
+      tests({ test: { jumps: "skipped" } }).files,
+    );
+
+    expect(factory.github.comments[0]?.body).toContain(SKIPPED);
+  });
+
+  test("without any, the tests of the starting commit do not run", async () => {
+    const result = await run([tests({ test: { jumps: "passed" } })]);
+
+    expectAccepted(result);
+    expect(result.log).toContain("npm run check:all");
+    expect(result.log).not.toMatch(/npm run test/);
+  });
+
+  test("a missing report counts as a failed check", async () => {
+    const { factory } = await run([tests({ missing: "vitest.json" })]);
+
+    expect(factory.github.comments[0]?.body).toContain(SKIPPED);
+  });
 });
