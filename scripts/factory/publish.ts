@@ -24,10 +24,10 @@ import {
 import { createPatch } from "./patch.ts";
 import { describePullRequest } from "./pull-request.ts";
 import { findRefusedChanges } from "./refused-changes.ts";
-import { describeRefusal } from "./refusal.ts";
 import {
   describeBlockedRun,
   describeFailedPublishing,
+  describeRefusal,
   describeUnsuccessfulRun,
 } from "./report.ts";
 import {
@@ -75,6 +75,9 @@ function cloneMain() {
   return createGit(files.publishRepo, access);
 }
 
+/** The rewritten commits in publish's clone, up to the last one. */
+const endOf = (run: Run) => `refs/heads/${run.branch}`;
+
 type AgentCommits = {
   /** Branches in publish's clone that must be searched for the model key. */
   toSearch: string[];
@@ -83,12 +86,12 @@ type AgentCommits = {
 };
 
 /** Imports the agent's commits and puts them, rewritten, on the ticket's branch. */
-function importAgentCommits(git: Git, run: Run, branch: string): AgentCommits {
+function importAgentCommits(git: Git, run: Run): AgentCommits {
   if (!existsSync(files.commits)) return { toSearch: [] };
   try {
     importCommits(git, run, files.commits, ORIGINAL);
-    const updateIds = rewriteCommits(git, run, ORIGINAL, branch);
-    return { toSearch: [ORIGINAL, branch], usable: { updateIds } };
+    const updateIds = rewriteCommits(git, run, ORIGINAL, run.branch);
+    return { toSearch: [ORIGINAL, run.branch], usable: { updateIds } };
   } catch (error) {
     // No reason to fail: the ticket still needs its report.
     console.error(forLog(String(error)));
@@ -98,8 +101,8 @@ function importAgentCommits(git: Git, run: Run, branch: string): AgentCommits {
   }
 }
 
-/** The agent's report, with the ids that its commits have after they were rewritten. */
-function updateReport(agentRun: AgentRun, updateIds: UpdateIds): AgentRun {
+/** What the agent stage reported, with the ids that its commits have after they were rewritten. */
+function updateAgentRun(agentRun: AgentRun, updateIds: UpdateIds): AgentRun {
   const updated: AgentRun = JSON.parse(
     JSON.stringify(agentRun),
     (_, value: unknown) =>
@@ -109,12 +112,7 @@ function updateReport(agentRun: AgentRun, updateIds: UpdateIds): AgentRun {
 }
 
 /** Works out everything the run publishes, without publishing any of it. */
-function compose(
-  git: Git,
-  run: Run,
-  branch: string,
-  situation: Situation,
-): Outgoing {
+function compose(git: Git, run: Run, situation: Situation): Outgoing {
   const decision = decide(situation);
   const runUrl = actionsRunUrl();
   if (decision.blocked) {
@@ -138,7 +136,7 @@ function compose(
     // From the ticket's branch, because the original messages could close tickets once applied.
     outgoing.attachments.push({
       name: PATCH_NAME,
-      content: createPatch(git, run.startCommit, `refs/heads/${branch}`),
+      content: createPatch(git, run.startCommit, endOf(run)),
     });
   if (decision.pullRequest)
     outgoing.pullRequest = describePullRequest({
@@ -146,20 +144,18 @@ function compose(
       runUrl,
       transcriptNote,
       result: decision.pullRequest,
-      changes: readCommitChanges(git, run.startCommit, `refs/heads/${branch}`),
+      changes: readCommitChanges(git, run.startCommit, endOf(run)),
     });
   if (decision.report)
     outgoing.comment = describeUnsuccessfulRun({
       report: decision.report,
-      branch,
+      branch: run.branch,
       pushed: decision.push,
       runUrl,
       transcriptNote,
     });
   return outgoing;
 }
-
-const branchFor = (run: Run) => `factory/${run.ticket}`;
 
 async function publish(run: Run): Promise<void> {
   if (run.refusals.length > 0) {
@@ -170,9 +166,8 @@ async function publish(run: Run): Promise<void> {
   }
 
   requireSecrets();
-  const branch = branchFor(run);
   const git = cloneMain();
-  const commits = importAgentCommits(git, run, branch);
+  const commits = importAgentCommits(git, run);
   const agentRun = readAgentRun();
 
   const situation: Situation = {
@@ -182,24 +177,24 @@ async function publish(run: Run): Promise<void> {
       (commits.toSearch.length > 0 &&
         (await commitsContainModelKey(git, run, commits.toSearch))),
     agentRun: commits.usable
-      ? updateReport(agentRun, commits.usable.updateIds)
+      ? updateAgentRun(agentRun, commits.usable.updateIds)
       : agentRun,
     hasCommits: commits.usable !== undefined,
     // The agent stage checked this too, but only for finished work.
     refusedChanges: commits.usable
-      ? findRefusedChanges(git, run.startCommit, `refs/heads/${branch}`)
+      ? findRefusedChanges(git, run.startCommit, endOf(run))
       : [],
   };
-  let outgoing = compose(git, run, branch, situation);
+  let outgoing = compose(git, run, situation);
   if (outgoingContainsModelKey(outgoing))
-    outgoing = compose(git, run, branch, { ...situation, keyFound: true });
-  await send(outgoing, { git, github, branch, ticket: run.ticket });
+    outgoing = compose(git, run, { ...situation, keyFound: true });
+  await send(outgoing, { git, github, run });
 }
 
 /** Tells the ticket that publishing failed. If GitHub refuses even that, the log has both errors. */
 async function explainFailure(run: Run, error: unknown): Promise<void> {
   const text = describeFailedPublishing({
-    branch: branchFor(run),
+    branch: run.branch,
     pushed: error instanceof SendingFailed && error.pushed,
     runUrl: actionsRunUrl(),
   });

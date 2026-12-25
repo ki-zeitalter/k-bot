@@ -1,6 +1,11 @@
-// What the agent says about its work, whether it is done or not, as sections for a PR or comment.
+// Texts that PRs and comments share: where they come from, and what the agent says about its work,
+// whether it is done or not.
 import { agentItem } from "./agent-text.ts";
 import type { CommonResult } from "./result.ts";
+
+/** Says where a PR or comment comes from. */
+export const writtenBy = (runUrl: string): string =>
+  `Written by the factory task \`implement\` in [this Actions run](${runUrl}).`;
 
 /** A section with a list, or nothing if the list is empty. `heading` includes its level. */
 export function listSection(heading: string, items: string[]): string[] {

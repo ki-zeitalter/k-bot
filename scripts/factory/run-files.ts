@@ -11,6 +11,8 @@ import type { DoneResult, GaveUpResult } from "./result.ts";
 /** From prepare, for the other stages. */
 export type Run = {
   ticket: number;
+  /** The branch for the agent's work. */
+  branch: string;
   /** The commit of `main` the agent starts from. */
   startCommit: string;
   /** Why prepare refused the ticket, one full sentence each. If there are any, no agent runs. */

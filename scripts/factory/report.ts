@@ -6,14 +6,30 @@ import {
 } from "./agent-text.ts";
 import type { Report } from "./decision.ts";
 import { PATCH_NAME } from "./run-files.ts";
-import { describeWork, listSection } from "./work-text.ts";
+import { describeWork, listSection, writtenBy } from "./work-text.ts";
 
 /**
  * The comment about a run that would have published the model key. It gives no reason, and names
  * nothing the agent did.
  */
 export function describeBlockedRun(runUrl: string): string {
-  return `The factory run was blocked.\n\nWritten by the factory task \`implement\` in [this Actions run](${runUrl}).\n`;
+  return `The factory run was blocked.\n\n${writtenBy(runUrl)}\n`;
+}
+
+/** The comment for a ticket that prepare refused. */
+export function describeRefusal(options: {
+  /** One full sentence each. */
+  reasons: string[];
+  runUrl: string;
+}): string {
+  return `The factory refused this ticket, and the agent did not start:
+
+${options.reasons.map((reason) => `- ${reason}`).join("\n")}
+
+To try again, solve this, read the whole ticket and apply the label again.
+
+${writtenBy(options.runUrl)}
+`;
 }
 
 const RETRY =
@@ -38,7 +54,7 @@ export function describeFailedPublishing(options: {
   const { branch, pushed, runUrl } = options;
   const sections = [
     "The factory run ended, but could not publish its result. Outcome: **error**",
-    `Written by the factory task \`implement\` in [this Actions run](${runUrl}). Its log says what went wrong.`,
+    `${writtenBy(runUrl)} Its log says what went wrong.`,
     describeBranch(branch, pushed),
     RETRY,
   ];
@@ -60,7 +76,7 @@ export function describeUnsuccessfulRun(options: {
   const { report, branch, pushed, runUrl, transcriptNote } = options;
   const sections = [
     `The factory run ended without a PR. Outcome: **${report.outcome}**`,
-    `Written by the factory task \`implement\` in [this Actions run](${runUrl}). ${transcriptNote}`,
+    `${writtenBy(runUrl)} ${transcriptNote}`,
     describeBranch(branch, pushed),
     RETRY,
     describeDetails(report),
@@ -71,8 +87,6 @@ export function describeUnsuccessfulRun(options: {
 const items = (texts: string[]) => texts.map(agentItem);
 
 function describeDetails(report: Report): string {
-  if (report.outcome === "done")
-    throw new Error("A successful run has nothing to explain.");
   if (report.outcome === "refused changes") {
     const lines = report.refusedChanges.map(
       ({ path, reason, subject }) =>

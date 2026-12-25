@@ -51,6 +51,7 @@ const text = await readTrustedText(github, trusted);
 const stateRefusals = await findStateRefusals(github, issue.number, branch);
 const run: Run = {
   ticket: issue.number,
+  branch,
   startCommit: createGit(checkout)("rev-parse", "HEAD"),
   refusals: [...text.refusals, ...stateRefusals],
 };

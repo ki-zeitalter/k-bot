@@ -6,7 +6,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Git } from "./git.ts";
 import type { GitHub } from "./github.ts";
-import { runFiles } from "./run-files.ts";
+import { runFiles, type Run } from "./run-files.ts";
 import { containsModelKey } from "./secrets.ts";
 
 /** A file for the Actions run. */
@@ -48,12 +48,12 @@ export async function send(
   target: {
     git: Git;
     github: GitHub;
-    branch: string;
-    ticket: number;
+    run: Run;
   },
 ): Promise<void> {
   const { push, pullRequest, comment, attachments } = outgoing;
-  const { git, github, branch, ticket } = target;
+  const { git, github } = target;
+  const { branch, ticket } = target.run;
 
   const folder = runFiles().attachments;
   // Nothing that an earlier stage may have put here gets out.

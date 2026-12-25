@@ -7,7 +7,7 @@ import {
 import type { CommitChanges, TestChange } from "./commit-changes.ts";
 import type { PackageChange, PackageChanges } from "./package-changes.ts";
 import type { DoneResult } from "./result.ts";
-import { describeWork, listSection } from "./work-text.ts";
+import { describeWork, listSection, writtenBy } from "./work-text.ts";
 
 /** Keeps the factory's own lists far below that limit, whatever the agent changed. */
 const MAX_LIST_LENGTH = 50;
@@ -76,7 +76,7 @@ export function describePullRequest(options: {
     : "The agent reviewed its work without sub-agents.";
   const sections = [
     `Closes #${ticket}`,
-    `Written by the factory task \`implement\` for #${ticket} in [this Actions run](${runUrl}). ${transcriptNote} ${reviewer}`,
+    `${writtenBy(runUrl)} ${transcriptNote} ${reviewer}`,
     ...listSection("## Packages", describePackages(changes.packages)),
     ...listSection(
       "## Changed and deleted tests",
