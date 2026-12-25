@@ -28,8 +28,10 @@ function main([start, ...others]: string[]): number {
       "Refused: only humans may change these files. Reverting is not enough, the change must not be in any commit:",
     );
     // As JSON, because names may contain line breaks.
-    for (const { path, reason } of refused)
-      console.log(`- ${JSON.stringify(path)}: ${reason}`);
+    for (const { path, reason, subject } of refused)
+      console.log(
+        `- ${JSON.stringify(path)}: ${reason}${subject ? ` (${JSON.stringify(subject)})` : ""}`,
+      );
   }
   if (suppressions.length > 0) {
     console.log("New suppressions: fix the finding instead of hiding it:");

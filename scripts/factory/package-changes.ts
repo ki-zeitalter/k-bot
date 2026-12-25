@@ -1,6 +1,14 @@
 // Which npm packages differ between two commits. `package.json` and the lockfile were written by
 // the agent: a file that is not what npm writes is reported as unreadable, never trusted.
 import type { Git } from "./git.ts";
+import {
+  asObject,
+  asText,
+  readJsonObject,
+  type JsonObject,
+} from "./json-files.ts";
+import { FOLDER, nameOf, readPackages } from "./lockfile.ts";
+import { readTreeFile } from "./tree-changes.ts";
 
 /** A direct package in one commit. */
 type DirectPackage = {
@@ -32,32 +40,10 @@ export type PackageChanges = {
   unreadable: string[];
 };
 
-/** Far more than the real files need. */
-const MAX_FILE_SIZE = 20 * 1024 ** 2;
-
-type JsonObject = Record<string, unknown>;
-
-function asObject(value: unknown): JsonObject {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error("Not an object");
-  return Object.fromEntries(Object.entries(value));
-}
-
-function asText(value: unknown): string {
-  if (typeof value !== "string") throw new Error("Not a string");
-  return value;
-}
-
 /** Reads a JSON file from the top folder of a commit; a missing file counts as empty. */
-function readJson(git: Git, commit: string, file: string): JsonObject {
-  const entry = git("ls-tree", "-l", "-z", commit, "--", file);
-  if (entry === "") return {};
-  const [mode = "", type, id = "", size] = entry.split(/\s+/);
-  // Not a link or folder, which npm would treat differently.
-  if (type !== "blob" || !mode.startsWith("100"))
-    throw new Error("Not a regular file");
-  if (Number(size) > MAX_FILE_SIZE) throw new Error("Too large");
-  return asObject(JSON.parse(git("cat-file", "blob", id)));
+function readJson(git: Git, commit: string, path: string): JsonObject {
+  const file = readTreeFile(git, commit, path);
+  return file ? readJsonObject(git, file) : {};
 }
 
 function readManifest(content: JsonObject): Map<string, DirectPackage> {
@@ -76,9 +62,8 @@ function readManifest(content: JsonObject): Map<string, DirectPackage> {
 function readLockfile(content: JsonObject): Map<string, LockedPackage> {
   const packages = new Map<string, LockedPackage>();
   if (Object.keys(content).length === 0) return packages;
-  for (const [folder, value] of Object.entries(asObject(content["packages"]))) {
-    if (!folder.includes("node_modules/")) continue;
-    const entry = asObject(value);
+  for (const [folder, entry] of readPackages(content)) {
+    if (!folder.includes(FOLDER)) continue;
     const [version, resolved, integrity] = [
       "version",
       "resolved",
@@ -90,13 +75,6 @@ function readLockfile(content: JsonObject): Map<string, LockedPackage> {
     });
   }
   return packages;
-}
-
-const FOLDER = "node_modules/";
-
-/** The name in the folder. An entry's own `name` field could claim anything. */
-function nameOf(folder: string): string {
-  return folder.slice(folder.lastIndexOf(FOLDER) + FOLDER.length);
 }
 
 export function readPackageChanges(

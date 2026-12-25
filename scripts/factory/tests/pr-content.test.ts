@@ -89,13 +89,13 @@ test("changed, moved and deleted tests are listed, whatever the agent claims", a
 
 const source = (name: string, version: string) => ({
   version,
-  resolved: `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`,
+  resolved: `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version}.tgz`,
   integrity: `sha512-${name}-${version}`,
 });
 const PACKAGES = {
   "package.json": JSON.stringify({
-    dependencies: { kept: "1.0.0", updated: "1.0.0" },
-    devDependencies: { repointed: "1.0.0", removed: "1.0.0" },
+    dependencies: { kept: "1.0.0", updated: "1.0.0", removed: "1.0.0" },
+    devDependencies: { "@types/repacked": "1.0.0" },
   }),
   "package-lock.json": JSON.stringify({
     lockfileVersion: 3,
@@ -103,7 +103,7 @@ const PACKAGES = {
       "": {},
       "node_modules/kept": source("kept", "1.0.0"),
       "node_modules/updated": source("updated", "1.0.0"),
-      "node_modules/repointed": source("repointed", "1.0.0"),
+      "node_modules/@types/repacked": source("@types/repacked", "1.0.0"),
       "node_modules/removed": source("removed", "1.0.0"),
       "node_modules/promoted": source("promoted", "1.0.0"),
       "node_modules/helper": source("helper", "1.0.0"),
@@ -122,16 +122,19 @@ test("new and updated packages are listed, whatever the agent claims", async () 
       "- new: `@\u200Bscope/tool` `^4.0.0`, locked at `4.5.6` (development)",
       "- new: `promoted` `1.0.0` (development)",
       "- updated: `updated` `1.0.0` to `2.0.0`",
-      "- updated: `repointed` `1.0.0`, same version from a different source or with a different checksum (development)",
+      "- updated: `@\u200Btypes/repacked` `1.0.0`, same version from a different source or with a different checksum (development)",
       "- indirect packages: 2 added, 1 updated",
     ].join("\n"),
   );
 });
 
-test("malformed package files are reported and do not stop the PR", async () => {
+test("malformed package files on main are reported and do not stop the PR", async () => {
   const factory = await createFactory();
-  factory.push(PACKAGES);
-  const body = await pullRequestOf(factory, { scenario: "malformed-packages" });
+  factory.push({
+    "package.json": '{ "dependencies": { "broken": 1 } }',
+    "package-lock.json": "[".repeat(100_000),
+  });
+  const body = await pullRequestOf(factory, { scenario: "success" });
 
   expect(section(body, "Packages")).toBe(
     ["package.json", "package-lock.json"]
@@ -151,7 +154,7 @@ test("hostile names stay inline code, and long lists and texts are cut", async (
   const packages = section(body, "Packages")?.split("\n") ?? [];
   expect(packages.slice(0, 2)).toEqual([
     "- new: `__proto__` `1.0.0`",
-    "- new: ``` tick` ## Forged <!-- `` ``` `1.0.0\uFFFD`",
+    "- new: ``` tick` ## Forged <!-- ``\uFFFD ``` `1.0.0`",
   ]);
   expect(packages.slice(50)).toEqual([
     "- and 4952 more",

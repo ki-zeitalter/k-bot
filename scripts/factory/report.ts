@@ -45,7 +45,8 @@ function describeDetails(report: Report): string {
     throw new Error("A successful run has nothing to explain.");
   if (report.outcome === "refused changes") {
     const lines = report.refusedChanges.map(
-      ({ path, reason }) => `- ${agentCode(path)}: ${reason}`,
+      ({ path, reason, subject }) =>
+        `- ${agentCode(path)}: ${reason}${subject ? ` (${agentCode(subject)})` : ""}`,
     );
     return `Only humans may change the files below, but at least one commit does, even if a later one reverts it. The change is attached to the Actions run as \`${PATCH_NAME}\`; read it before you apply anything from it.\n\n${lines.join("\n")}`;
   }

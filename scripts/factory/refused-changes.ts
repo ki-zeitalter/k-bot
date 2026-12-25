@@ -1,10 +1,16 @@
 // Changes that agents may not make, because they would loosen the rules the agents run under
 // (ADR 0004). Everything read here is the agent's input and may be malformed on purpose.
-import { isDeepStrictEqual } from "node:util";
 import type { Git } from "./git.ts";
+import { readJsonObject, type JsonObject } from "./json-files.ts";
+import {
+  findLockfileProblem,
+  findManifestProblem,
+  type PackageProblem,
+} from "./package-rules.ts";
 import { readTreeChanges, type TreeFile } from "./tree-changes.ts";
 
-export type RefusedChange = { path: string; reason: string };
+/** `path` and `subject`, the part of the file in question, are texts the agent may have chosen. */
+export type RefusedChange = { path: string } & PackageProblem;
 
 /** Paths from the repo's root, with everything below them. */
 const PROTECTED_PATHS = [
@@ -49,12 +55,10 @@ const CHECK_SETTINGS = [
   /^playwright(-ct)?\.config\./,
   // Repowise: the folder `.repowise` and the file `.repowiseIgnore`
   /^\.repowise/,
-  // npm
+  // npm. It prefers the second one to `package-lock.json`.
   /^\.npmrc$/,
+  /^npm-shrinkwrap\.json$/,
 ];
-
-/** The only parts of a `package.json` that agents may change. */
-const OPEN_PACKAGE_FIELDS = new Set(["dependencies", "devDependencies"]);
 
 /**
  * The path as a file system that ignores case would see it, such as that of macOS: there,
@@ -80,31 +84,33 @@ function protectionOf(folded: string): string | undefined {
   return undefined;
 }
 
-/** What agents may not change in a `package.json`. Throws if the file is not usable. */
-function readProtectedFields(git: Git, file: TreeFile | undefined): unknown {
-  if (!file) return {};
-  if (file.mode !== "100644") throw new Error("not a normal file");
-  const content: unknown = JSON.parse(git("cat-file", "blob", file.blob));
-  if (typeof content !== "object" || !content || Array.isArray(content))
-    throw new Error("not an object");
-  return Object.fromEntries(
-    Object.entries(content).filter(([name]) => !OPEN_PACKAGE_FIELDS.has(name)),
-  );
+type PackageRule = (
+  before: JsonObject,
+  after: JsonObject,
+) => PackageProblem | undefined;
+
+/** The rule for a file that says which packages npm installs. */
+function packageRuleFor(folded: string): PackageRule | undefined {
+  if (folded.split("/").at(-1) === "package.json") return findManifestProblem;
+  // In other folders, npm does not use it.
+  if (folded === "package-lock.json") return findLockfileProblem;
+  return undefined;
 }
 
-function changesOnlyPackages(
+function findPackageProblem(
   git: Git,
+  rule: PackageRule,
   before: TreeFile | undefined,
   after: TreeFile | undefined,
-): boolean {
-  if (before && !after) return false;
+): PackageProblem | undefined {
+  if (!after) return { reason: "deleted" };
   try {
-    return isDeepStrictEqual(
-      readProtectedFields(git, before),
-      readProtectedFields(git, after),
+    return rule(
+      before ? readJsonObject(git, before) : {},
+      readJsonObject(git, after),
     );
   } catch {
-    return false;
+    return { reason: "not readable, or not as npm writes it" };
   }
 }
 
@@ -121,21 +127,17 @@ export function findRefusedChanges(
   const commits = git("rev-list", "--reverse", end, `^${start}`)
     .split("\n")
     .filter(Boolean);
-  const refused = new Map<string, string>();
+  const refused = new Map<string, PackageProblem>();
   for (const commit of commits)
     for (const { path, before, after } of readTreeChanges(git, start, commit)) {
       if (refused.has(path)) continue;
       const folded = foldPath(path);
       const protection = protectionOf(folded);
-      if (protection) refused.set(path, protection);
-      else if (
-        folded.split("/").at(-1) === "package.json" &&
-        !changesOnlyPackages(git, before, after)
-      )
-        refused.set(
-          path,
-          "more than `dependencies` and `devDependencies` changed",
-        );
+      const rule = packageRuleFor(folded);
+      const problem = protection
+        ? { reason: protection }
+        : rule && findPackageProblem(git, rule, before, after);
+      if (problem) refused.set(path, problem);
     }
-  return [...refused].map(([path, reason]) => ({ path, reason }));
+  return [...refused].map(([path, problem]) => ({ path, ...problem }));
 }

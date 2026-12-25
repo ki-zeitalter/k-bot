@@ -294,6 +294,10 @@ Changes to these files are refused, even if a later commit reverts them ([ADR 00
 - **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.mcp.json`
 - **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
 - **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
+- **Packages that build or check the project**: everything in `devDependencies` except `@types/*`, and all packages these need, in `package.json` and `package-lock.json`. Update them in a PR of your own.
+- **Packages from elsewhere**: a new or updated package must come from the npm registry under its own name. Files, folders, git, URLs and aliases (`npm:`) are refused, and so is a package that installs a command the checks use, such as `oxlint` or `node`. An `npm-shrinkwrap.json` is refused, too, because npm prefers it to `package-lock.json`.
+
+Other packages can be added, updated and removed, together with the changes that npm makes to the lockfile for it.
 
 New comments that suppress a finding, skipped or focused tests, and code that Repowise leaves out as generated or copied are not refused, but count as failed checks. The log of the Actions run lists them.
 
