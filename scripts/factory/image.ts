@@ -11,7 +11,6 @@ export const CONTAINER_LABEL = "k-bot-factory-container";
 export const NOT_STARTED = 125;
 
 /** The folder with all scripts, from `main`. */
-export const SCRIPTS_DIR = fileURLToPath(new URL("..", import.meta.url)).replace(
-  /\/$/,
-  "",
-);
+export const SCRIPTS_DIR = fileURLToPath(
+  new URL("..", import.meta.url),
+).replace(/\/$/, "");

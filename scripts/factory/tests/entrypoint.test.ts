@@ -18,14 +18,16 @@ const ENTRYPOINT = fileURLToPath(
   new URL("../../../.devcontainer/factory/entrypoint.sh", import.meta.url),
 );
 
+function script(file: string, body: string): void {
+  writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+}
+
 function runEntrypoint(firewallStatus: number, command: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "factory-entrypoint-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
   mkdirSync(bin);
   const logFile = join(dir, "log");
-  const script = (file: string, body: string) =>
-    writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
 
   copyFileSync(ENTRYPOINT, join(dir, "entrypoint.sh"));
   script(
@@ -59,7 +61,9 @@ test("the command runs without privileges once the firewall is up, and its exit 
   expect(status).toBe(7);
   expect(stdout).toContain("in /home/dev");
   expect(log[0]).toBe("firewall init");
-  expect(log[1]).toMatch(/^setpriv --reuid=1001 --regid=1001 --clear-groups --inh-caps=-all /);
+  expect(log[1]).toMatch(
+    /^setpriv --reuid=1001 --regid=1001 --clear-groups --inh-caps=-all /,
+  );
 });
 
 test("without the firewall the command does not run", () => {

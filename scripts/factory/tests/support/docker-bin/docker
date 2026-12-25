@@ -45,10 +45,7 @@ if (command === "build") {
     process.exit(125);
   }
   // The real entrypoint starts nothing without the permission to set up the firewall.
-  if (
-    !args.includes("--cap-add") &&
-    problem !== "starts without the firewall"
-  )
+  if (!args.includes("--cap-add") && problem !== "starts without the firewall")
     process.exit(125);
   if (problem === "starts slowly") await sleep(1500);
   const file = join(containers, optionValue("--name"));

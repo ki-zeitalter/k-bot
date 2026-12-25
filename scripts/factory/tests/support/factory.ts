@@ -37,6 +37,7 @@ export const RUN_URL = `https://github.com/${REPOSITORY}/actions/runs/4711`;
  * the real one, and if it sees any setting of the factory, such as the model key.
  */
 const PROJECT = {
+  ".gitignore": "node_modules\n",
   "README.md": "# Test repo\n",
   "check.mjs": `import { readdirSync, readFileSync } from "node:fs";
 for (const file of readdirSync("."))

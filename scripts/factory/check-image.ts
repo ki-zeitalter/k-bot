@@ -29,7 +29,8 @@ function checkFirewallIsRequired(): void {
     { stdio: "inherit", timeout: 60_000 },
   );
   if (error) throw error;
-  if (status === 0) throw new Error("A container started without the firewall.");
+  if (status === 0)
+    throw new Error("A container started without the firewall.");
   if (status !== NOT_STARTED)
     throw new Error(`Expected exit code ${NOT_STARTED}, got ${status}.`);
   console.log("As it should be, it does not start without the firewall.");

@@ -5,12 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import {
-  CONTAINER_LABEL,
-  IMAGE,
-  NOT_STARTED,
-  SCRIPTS_DIR,
-} from "./image.ts";
+import { CONTAINER_LABEL, IMAGE, NOT_STARTED, SCRIPTS_DIR } from "./image.ts";
 
 const { values, positionals: command } = parseArgs({
   options: {
@@ -36,7 +31,6 @@ function mayExist(): boolean {
   return status !== 0 || stdout.trim() !== "";
 }
 
-let stopping = false;
 const client = spawn(
   "docker",
   [
@@ -79,18 +73,16 @@ const exitCode = new Promise<number>((resolve) => {
   });
   client.on("exit", (status) => resolve(status ?? 1));
 });
-let ended = false;
-void exitCode.then(() => (ended = true));
 
-process.on("SIGTERM", () => {
-  if (stopping) return;
-  stopping = true;
+process.once("SIGTERM", () => {
+  // Another signal must not end this program before the container.
+  process.on("SIGTERM", () => {});
   void stop();
 });
 
 /** Kills the container; repeats it, because the container may not have been created yet. */
 async function stop(): Promise<void> {
-  while (!ended) {
+  while (client.pid && client.exitCode === null && client.signalCode === null) {
     spawnSync("docker", ["kill", name], { stdio: "ignore", timeout: 5000 });
     await sleep(250);
   }

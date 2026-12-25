@@ -15,11 +15,10 @@ function read(path: string): string {
 async function run(script: string, problem?: Problem) {
   const docker = createDocker();
   const env = { RUNNER_TEMP: docker.dir };
-  const { status, output } = await docker.start(
-    process.execPath,
-    [script],
-    { env, problem },
-  ).ended;
+  const { status, output } = await docker.start(process.execPath, [script], {
+    env,
+    problem,
+  }).ended;
   return { status, output, docker };
 }
 
