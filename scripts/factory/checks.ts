@@ -11,7 +11,7 @@ import {
   readSkippedTests,
   withReports,
 } from "./skipped-tests.ts";
-import { CHECKS_LIMIT_MS } from "./time-limits.ts";
+import { checksLimitMs } from "./time-limits.ts";
 
 type Check = { name: string; command: string[] };
 
@@ -69,10 +69,7 @@ export function cloneForChecks(): void {
 
 /** Runs one command at a time in a clone, all together within the time limit of the checks. */
 function createRunner() {
-  // The variable exists for tests.
-  const seconds = process.env["FACTORY_CHECKS_TIME_LIMIT_SECONDS"];
-  const limitMs = seconds ? Number(seconds) * 1000 : CHECKS_LIMIT_MS;
-  const deadline = Date.now() + limitMs;
+  const deadline = Date.now() + checksLimitMs();
   /** Returns what went wrong, if anything. */
   return async (
     repo: string,

@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
+import { AGENTS } from "./agents.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
 import { isRegularFileIn } from "./container-files.ts";
 import { SCRIPTS_DIR } from "./image.ts";
@@ -26,12 +27,6 @@ import {
   type AgentTime,
 } from "./time-limits.ts";
 import { readTranscript } from "./transcript.ts";
-
-/** The agents that FACTORY_AGENT can name, and the settings each adapter gets. */
-const AGENT_SETTINGS = new Map([
-  ["claude", ["FACTORY_MODEL", "FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"]],
-  ["fake", ["FACTORY_FAKE_SCENARIO"]],
-]);
 
 const files = runFiles();
 const outputs = {
@@ -57,7 +52,8 @@ async function installDependencies(): Promise<boolean> {
 /**
  * Starts the agent's adapter, `agents/<name>/adapter.ts`, in the agent's repo in the container.
  *
- * - In: the prompt, the schema of the result file, and the settings in AGENT_SETTINGS as variables.
+ * - In: the prompt, which also names the schema of the result file, and the settings that
+ *   `agents.ts` lists for the agent, as variables.
  * - Out: local commits on `HEAD`; the result file, which the agent writes; the transcript, written
  *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit) or
  *   `error`. Between `done` and `gave up`, the result file decides. All of this is written where the
@@ -66,9 +62,9 @@ async function installDependencies(): Promise<boolean> {
  * - The time limit is enforced here: it ends the adapter without a warning.
  */
 async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
-  const agent = requireEnv("FACTORY_AGENT");
-  const settings = AGENT_SETTINGS.get(agent);
-  if (!settings) throw new Error(`FACTORY_AGENT names no agent: ${agent}`);
+  const name = requireEnv("FACTORY_AGENT");
+  const agent = AGENTS.get(name);
+  if (!agent) throw new Error(`FACTORY_AGENT names no agent: ${name}`);
 
   const template = readFileSync(
     new URL("run-prompt.md", import.meta.url),
@@ -86,8 +82,8 @@ async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
   };
   writeFileSync(
     files.prompt,
-    template.replaceAll(/\{\{(\w+)\}\}/g, (placeholder, name: string) => {
-      const value = values[name];
+    template.replaceAll(/\{\{(\w+)\}\}/g, (placeholder, key: string) => {
+      const value = values[key];
       if (!value) throw new Error(`Unknown in the run prompt: ${placeholder}`);
       return value;
     }),
@@ -97,15 +93,13 @@ async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
   return runInSandbox({
     mount: files.agentDir,
     cwd: files.repo,
-    env: settings,
+    env: [...Object.keys(agent.settings), ...agent.shared],
     timeLimitMs: time.limitMs,
     command: [
       "node",
-      fileURLToPath(new URL(`agents/${agent}/adapter.ts`, import.meta.url)),
+      fileURLToPath(new URL(`agents/${name}/adapter.ts`, import.meta.url)),
       "--prompt",
       files.prompt,
-      "--result-schema",
-      files.resultSchema,
       "--result",
       outputs.result,
       "--transcript",

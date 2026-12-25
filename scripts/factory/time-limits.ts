@@ -10,8 +10,13 @@ export const INSTALL_LIMIT_MS = 3 * MINUTE;
 /** Git's configuration in the agent's repo could make it hang. */
 export const COLLECT_LIMIT_MS = 2 * MINUTE;
 
-/** For all checks after the agent together. */
-export const CHECKS_LIMIT_MS = 8 * MINUTE;
+const CHECKS_LIMIT_MS = 8 * MINUTE;
+
+/** For all checks after the agent together. Only tests shorten it, with the variable. */
+export const checksLimitMs = (): number =>
+  process.env["FACTORY_CHECKS_TIME_LIMIT_SECONDS"] === undefined
+    ? CHECKS_LIMIT_MS
+    : readNumber("FACTORY_CHECKS_TIME_LIMIT_SECONDS") * 1000;
 
 /** Stopping containers that have reached a limit, reading the transcript, and the like. */
 const SLACK_MS = 2 * MINUTE;

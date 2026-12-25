@@ -1,19 +1,10 @@
 // Adapter of the fake agent, which does the same in every run. FACTORY_FAKE_SCENARIO names the
 // file in `scenarios/` that says what it does.
 import { writeFileSync } from "node:fs";
-import { parseArgs } from "node:util";
+import { readAdapterFiles } from "../adapter-files.ts";
 import { createFakeAgent, type Scenario } from "./fake-agent.ts";
 
-const file = { type: "string", default: "" } as const;
-const { values } = parseArgs({
-  options: {
-    prompt: file,
-    "result-schema": file,
-    result: file,
-    transcript: file,
-    outcome: file,
-  },
-});
+const files = readAdapterFiles();
 
 const name = process.env["FACTORY_FAKE_SCENARIO"] ?? "";
 if (!/^[a-z-]+$/.test(name))
@@ -23,7 +14,7 @@ const { scenario }: { scenario: Scenario } = await import(
   `./scenarios/${name}.ts`
 );
 writeFileSync(
-  values.transcript,
+  files.transcript,
   `Fake agent, scenario ${name}\nCost: 123456.78 made-up dollars\n`,
 );
-writeFileSync(values.outcome, scenario(createFakeAgent(values)));
+writeFileSync(files.outcome, scenario(createFakeAgent(files)));
