@@ -15,6 +15,35 @@ export function describeBlockedRun(runUrl: string): string {
   return `The factory run was blocked.\n\nWritten by the factory task \`implement\` in [this Actions run](${runUrl}).\n`;
 }
 
+const RETRY =
+  "The factory does not try again by itself. To start a new run from the current `main`, apply the label again.";
+
+/** What is on the ticket's branch. */
+function describeBranch(branch: string, pushed: boolean): string {
+  return pushed
+    ? `The commits of this run are on the branch \`${branch}\`.`
+    : `This run pushed nothing. If the branch \`${branch}\` exists, it is from an earlier run.`;
+}
+
+/**
+ * The comment about a run whose result GitHub did not accept, or that broke while publishing. It has
+ * nothing from the agent, because that may be the reason and may not have been searched for the key.
+ */
+export function describeFailedPublishing(options: {
+  branch: string;
+  pushed: boolean;
+  runUrl: string;
+}): string {
+  const { branch, pushed, runUrl } = options;
+  const sections = [
+    "The factory run ended, but could not publish its result. Outcome: **error**",
+    `Written by the factory task \`implement\` in [this Actions run](${runUrl}). Its log says what went wrong.`,
+    describeBranch(branch, pushed),
+    RETRY,
+  ];
+  return `${sections.join("\n\n")}\n`;
+}
+
 /**
  * The comment that explains on the ticket why a run opened no PR. The factory's own statements come
  * first, so that nothing in the agent's text can hide them.
@@ -31,10 +60,8 @@ export function describeUnsuccessfulRun(options: {
   const sections = [
     `The factory run ended without a PR. Outcome: **${report.outcome}**`,
     `Written by the factory task \`implement\` in [this Actions run](${runUrl}). ${transcriptNote}`,
-    pushed
-      ? `The commits of this run are on the branch \`${branch}\`.`
-      : `This run pushed nothing. If the branch \`${branch}\` exists, it is from an earlier run.`,
-    "The factory does not try again by itself. To start a new run from the current `main`, apply the label again.",
+    describeBranch(branch, pushed),
+    RETRY,
     describeDetails(report),
   ];
   return limitBody(`${sections.join("\n\n")}\n`);

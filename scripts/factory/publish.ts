@@ -15,12 +15,21 @@ import { readCommitChanges } from "./commit-changes.ts";
 import { createGit, type Git } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
 import { forLog } from "./log.ts";
-import { outgoingContainsModelKey, send, type Outgoing } from "./outgoing.ts";
+import {
+  outgoingContainsModelKey,
+  send,
+  SendingFailed,
+  type Outgoing,
+} from "./outgoing.ts";
 import { createPatch } from "./patch.ts";
 import { describePullRequest } from "./pull-request.ts";
 import { findRefusedChanges } from "./refused-changes.ts";
 import { describeRefusal } from "./refusal.ts";
-import { describeBlockedRun, describeUnsuccessfulRun } from "./report.ts";
+import {
+  describeBlockedRun,
+  describeFailedPublishing,
+  describeUnsuccessfulRun,
+} from "./report.ts";
 import {
   PATCH_NAME,
   readAgentRun,
@@ -150,6 +159,8 @@ function compose(
   return outgoing;
 }
 
+const branchFor = (run: Run) => `factory/${run.ticket}`;
+
 async function publish(run: Run): Promise<void> {
   if (run.refusals.length > 0) {
     const refusal = { reasons: run.refusals, runUrl: actionsRunUrl() };
@@ -159,7 +170,7 @@ async function publish(run: Run): Promise<void> {
   }
 
   requireSecrets();
-  const branch = `factory/${run.ticket}`;
+  const branch = branchFor(run);
   const git = cloneMain();
   const commits = importAgentCommits(git, run, branch);
   const agentRun = readAgentRun();
@@ -185,9 +196,26 @@ async function publish(run: Run): Promise<void> {
   await send(outgoing, { git, github, branch, ticket: run.ticket });
 }
 
+/** Tells the ticket that publishing failed. If GitHub refuses even that, the log has both errors. */
+async function explainFailure(run: Run, error: unknown): Promise<void> {
+  const text = describeFailedPublishing({
+    branch: branchFor(run),
+    pushed: error instanceof SendingFailed && error.pushed,
+    runUrl: actionsRunUrl(),
+  });
+  try {
+    await github.comment(run.ticket, text);
+  } catch (commentError) {
+    console.error(forLog(String(commentError)));
+  }
+}
+
 const run = readRun();
 try {
   await publish(run);
+} catch (error) {
+  await explainFailure(run, error);
+  throw error;
 } finally {
   await github.removeLabel(run.ticket, TRIGGER_LABEL);
 }

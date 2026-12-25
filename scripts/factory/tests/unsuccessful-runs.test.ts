@@ -165,3 +165,29 @@ test("a report that is too long for a comment is shortened", async () => {
   expectNothingPushed(factory, earlier, report);
   expect(report).toContain("Too long.");
 });
+
+test.each(["success", "gave-up"])(
+  "if GitHub rejects the push of the scenario %s, the ticket says so and the run fails",
+  async (scenario) => {
+    const factory = await createFactory();
+    factory.rejectPushes();
+    await expect(factory.run({ scenario })).rejects.toThrow(
+      "publish.ts ended with 1",
+    );
+
+    const report = expectReport(factory, "error");
+    expect(report).toContain("could not publish");
+    expect(report).toContain("This run pushed nothing.");
+    expect(factory.branches()).toEqual(["main"]);
+  },
+);
+
+test("if GitHub does not open the PR, the ticket says so and names the branch", async () => {
+  const factory = await createFactory();
+  factory.github.refusesPullRequests = true;
+  await expect(factory.run()).rejects.toThrow("publish.ts ended with 1");
+
+  const report = expectReport(factory, "error");
+  expect(report).toContain("could not publish");
+  expectCommitsPushed(factory, report);
+});

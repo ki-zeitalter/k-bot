@@ -263,5 +263,12 @@ export async function createFactory() {
     return result();
   }
 
-  return { run, push, git, branches, github };
+  /** Lets GitHub reject every push from now on, as its push protection does with a token. */
+  function rejectPushes() {
+    writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", {
+      mode: 0o755,
+    });
+  }
+
+  return { run, push, rejectPushes, git, branches, github };
 }

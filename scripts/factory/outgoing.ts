@@ -1,10 +1,11 @@
-// The only way out of a run: what publish makes public is first collected as `Outgoing`, searched
-// for the model key as a whole, and then sent. Add new kinds of output here, so that none of them
-// can skip the search.
+// The only way out for anything an agent could have influenced: publish first collects it as
+// `Outgoing`, searches it for the model key as a whole, and then sends it. Add new kinds of output
+// here, so that none of them can skip the search. Publish itself comments only what the factory
+// alone wrote: why it refused a ticket, and that publishing failed.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Git } from "./git.ts";
-import type { connectToGitHub } from "./github.ts";
+import type { GitHub } from "./github.ts";
 import { runFiles } from "./run-files.ts";
 import { containsModelKey } from "./secrets.ts";
 
@@ -31,11 +32,22 @@ export function outgoingContainsModelKey(outgoing: Outgoing): boolean {
   );
 }
 
+/** Sending failed. Says what got out before that. */
+export class SendingFailed extends Error {
+  readonly pushed: boolean;
+
+  constructor(pushed: boolean, cause: unknown) {
+    super("The result of the run was not fully published.", { cause });
+    this.pushed = pushed;
+  }
+}
+
+/** Throws `SendingFailed` if GitHub does not accept something. */
 export async function send(
   outgoing: Outgoing,
   target: {
     git: Git;
-    github: ReturnType<typeof connectToGitHub>;
+    github: GitHub;
     branch: string;
     ticket: number;
   },
@@ -50,18 +62,26 @@ export async function send(
   for (const { name, content } of attachments)
     writeFileSync(join(folder, basename(name)), content);
 
-  // Replaces the branch of an earlier run.
-  if (push) git("push", "--quiet", "--force", "origin", `refs/heads/${branch}`);
-  if (pullRequest) {
-    const url = await github.openPullRequest({
-      ...pullRequest,
-      head: branch,
-      base: "main",
-    });
-    console.log(`Opened ${url}`);
-  }
-  if (comment !== undefined) {
-    await github.comment(ticket, comment);
-    console.log("Opened no PR. The comment on the ticket says why.");
+  let pushed = false;
+  try {
+    if (push) {
+      // Replaces the branch of an earlier run.
+      git("push", "--quiet", "--force", "origin", `refs/heads/${branch}`);
+      pushed = true;
+    }
+    if (pullRequest) {
+      const url = await github.openPullRequest({
+        ...pullRequest,
+        head: branch,
+        base: "main",
+      });
+      console.log(`Opened ${url}`);
+    }
+    if (comment !== undefined) {
+      await github.comment(ticket, comment);
+      console.log("Opened no PR. The comment on the ticket says why.");
+    }
+  } catch (error) {
+    throw new SendingFailed(pushed, error);
   }
 }

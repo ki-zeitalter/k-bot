@@ -182,6 +182,8 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     pullRequests: [] as PullRequest[],
     /** Faulty answers to queries, by the query's name: the `page` and `errors` to send instead. */
     faultyAnswers: new Map<string, { page: unknown; errors?: unknown }>(),
+    /** Whether GitHub refuses to open PRs. */
+    refusesPullRequests: false,
     /** Requests that no route below answers. A test helper fails the run if there are any. */
     unknownRequests: [] as string[],
   };
@@ -258,6 +260,7 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       "POST",
       /^\/pulls$/,
       (_, { title = "", body = "", head = "", base = "" }) => {
+        if (state.refusesPullRequests) return { status: 422 };
         if (!branchExists(head) || !branchExists(base)) return { status: 422 };
         if (title === "" || Array.from(title).length > 256)
           return { status: 422 };
@@ -318,12 +321,11 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
   if (typeof address !== "object" || !address)
     throw new Error("The fake GitHub has no port.");
 
-  return {
-    ...state,
+  return Object.assign(state, {
     url: `http://127.0.0.1:${address.port}`,
     stop() {
       server.close();
       server.closeAllConnections();
     },
-  };
+  });
 }

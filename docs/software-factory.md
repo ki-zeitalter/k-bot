@@ -278,7 +278,7 @@ The run explains itself in a comment on the ticket and never tries again by itse
 | ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `gave up`         | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
 | `limit reached`   | The agent reached its time or spend limit. The comment says which one                                  |
-| `error`           | The agent or the run broke, or the agent left no valid result                                          |
+| `error`           | The agent or the run broke, the agent left no valid result, or GitHub did not accept the result        |
 | `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
 | `refused changes` | The agent changed files that only humans may change. See below                                         |
 
