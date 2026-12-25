@@ -48,3 +48,36 @@ test("empty lists are left out, but not who did the self-review", async () => {
   expect(body.match(/^## .*$/gm)).toEqual(["## Description"]);
   expect(body).toContain("The agent reviewed its work without sub-agents.");
 });
+
+test("changed, moved and deleted tests are listed, whatever the agent claims", async () => {
+  const factory = await createFactory();
+  const lines = (name: string) =>
+    Array.from({ length: 20 }, (_, i) => `// ${name}, line ${i}\n`).join("");
+  factory.push({
+    "tests/changed.test.ts": "// strict\n",
+    "tests/deleted.test.ts": lines("deleted"),
+    "tests/renamed.test.ts": lines("renamed"),
+    "tests/restored.test.ts": "// restored\n",
+    "tests/untouched.test.ts": "// untouched\n",
+    "e2e/app.spec.ts": "// strict\n",
+    "scripts/tests/tool.test.sh": "# strict\n",
+    "scripts/tool/disabled.test.ts": lines("disabled"),
+    "src/latest.ts": "// old\n",
+  });
+  const body = await pullRequestOf(factory, { scenario: "changed-tests" });
+
+  // The first section of this name is the factory's; the agent's text comes last.
+  expect(section(body, "Changed and deleted tests")).toBe(
+    [
+      "- deleted: `tests/deleted.test.ts`",
+      "- moved: `scripts/tool/disabled.test.ts` to `scripts/tool/disabled.ts`",
+      "- moved: `tests/renamed.test.ts` to `tests/moved/renamed.test.ts`",
+      "- changed: `e2e/app.spec.ts`",
+      "- changed: `scripts/tests/tool.test.sh`",
+      "- changed: `tests/changed.test.ts`",
+    ].join("\n"),
+  );
+  expect(body.indexOf("deleted: `tests/")).toBeLessThan(
+    body.indexOf("None, I promise."),
+  );
+});
