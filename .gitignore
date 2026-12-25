@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-test/
 .env
 .env.*
 !.env.example
@@ -8,6 +9,9 @@ dist/
 test-results/
 playwright-report/
 blob-report/
+
+# Output of `npm run screenshot`
+/screenshots/
 
 # repowise's local index cache — regenerable, not committed (scripts/agent-container setup runs `repowise init`).
 /.repowise/

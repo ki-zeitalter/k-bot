@@ -1,0 +1,107 @@
+import { test as base, expect, type Page } from "@playwright/test";
+import { build } from "vite";
+import { serveBuild, TEST_BUILD } from "./serve.ts";
+
+const test = base.extend<{ consoleErrors: void }, { appUrl: string }>({
+  appUrl: [
+    // oxlint-disable-next-line no-empty-pattern -- Playwright requires a destructured first argument
+    async ({}, use) => {
+      const app = await serveBuild(TEST_BUILD);
+      await use(app.url);
+      await app.close();
+    },
+    { scope: "worker" },
+  ],
+  baseURL: ({ appUrl }, use) => use(appUrl),
+  // Applies to every test in this file.
+  consoleErrors: [
+    async ({ page }, use) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text());
+      });
+      await use();
+      expect(errors, "errors in the browser console").toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+const objectPosition = (page: Page) =>
+  page.evaluate(() => window.testHook!.state.object);
+
+test("holding an arrow key moves the object until the key is released", async ({
+  page,
+}) => {
+  await page.goto("/");
+  expect(await objectPosition(page)).toEqual({ x: 0, z: 0 });
+
+  await page.keyboard.down("ArrowRight");
+  await expect
+    .poll(async () => (await objectPosition(page)).x)
+    .toBeGreaterThan(0.5);
+  await page.keyboard.up("ArrowRight");
+
+  const released = await objectPosition(page);
+  expect(released.z).toBe(0);
+  await page.waitForTimeout(200);
+  expect(await objectPosition(page)).toEqual(released);
+});
+
+test("while paused, only the requested Simulation Steps are advanced", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => window.testHook!.pause());
+  await page.keyboard.down("ArrowRight");
+  await page.waitForTimeout(200);
+  expect(await objectPosition(page)).toEqual({ x: 0, z: 0 });
+
+  await page.evaluate(() => window.testHook!.advance(60));
+  expect((await objectPosition(page)).x).toBeCloseTo(4);
+});
+
+test("opened with ?paused, the Simulation waits at its initial state", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+  await page.keyboard.down("ArrowRight");
+  await page.waitForTimeout(200);
+  expect(await objectPosition(page)).toEqual({ x: 0, z: 0 });
+});
+
+test("the canvas is not blank", async ({ page }) => {
+  await page.goto("/");
+  const colors = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        // WebGL pixels can only be read in the same frame, after the app has drawn it.
+        requestAnimationFrame(() => {
+          const canvas = document.querySelector("canvas")!;
+          const copy = new OffscreenCanvas(canvas.width, canvas.height);
+          const context = copy.getContext("2d")!;
+          context.drawImage(canvas, 0, 0);
+          const { data } = context.getImageData(0, 0, copy.width, copy.height);
+          resolve(new Set(new Uint32Array(data.buffer)).size);
+        });
+      }),
+  );
+  // An empty canvas, or one with only the background, has a single color.
+  expect(colors).toBeGreaterThan(1);
+});
+
+test("the normal build does not contain the test hook", async ({
+  page,
+}, testInfo) => {
+  const outDir = testInfo.outputPath("normal-build");
+  await build({ logLevel: "error", build: { outDir } });
+  const app = await serveBuild(outDir);
+  try {
+    await page.goto(app.url);
+    await expect(page.locator("canvas")).toBeVisible();
+    expect(await page.evaluate(() => "testHook" in window)).toBe(false);
+  } finally {
+    await app.close();
+  }
+});
