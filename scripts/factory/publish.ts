@@ -17,6 +17,7 @@ import { connectToGitHub } from "./github.ts";
 import { forLog } from "./log.ts";
 import { outgoingContainsModelKey, send, type Outgoing } from "./outgoing.ts";
 import { describePullRequest } from "./pull-request.ts";
+import { describeRefusal } from "./refusal.ts";
 import { describeBlockedRun, describeUnsuccessfulRun } from "./report.ts";
 import {
   readAgentRun,
@@ -141,6 +142,13 @@ function compose(
 }
 
 async function publish(run: Run): Promise<void> {
+  if (run.refusals.length > 0) {
+    const refusal = { reasons: run.refusals, runUrl: actionsRunUrl() };
+    await github.comment(run.ticket, describeRefusal(refusal));
+    console.log("Explained the refusal on the ticket.");
+    return;
+  }
+
   requireSecrets();
   const branch = `factory/${run.ticket}`;
   const git = cloneMain();

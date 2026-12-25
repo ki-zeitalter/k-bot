@@ -222,6 +222,28 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 - **If the comment says only that the run was blocked**, the model key was in the agent's commits or report. Nothing was pushed or attached. The agent had no reason to copy the key, so replace it and look at the ticket's text before you start another run.
 - **If the label stays on the ticket** although no run is active, publish never ran. Remove the label by hand before you apply it again.
 
+### Whose text the agent reads
+
+The accounts in `scripts/factory/trusted-authors.json` on `main` are the trusted authors. Only they can start or re-run a run; for anyone else, the run ends with a note in its log and leaves the label on the ticket.
+
+The agent gets only text that a trusted author wrote and last edited:
+
+- **The ticket**, as it was when it was labelled. If somebody else wrote it, or last changed its title or body, the run refuses it.
+- **Comments** from before the label. All others are left out, including those edited after the label.
+- **The parent's title and body.** If it was edited after the label or by somebody else, the run refuses the ticket.
+
+HTML comments and invisible characters are removed, even from code blocks. A refused run explains the reason on the ticket and removes the label. If you edited the ticket while applying the label, apply it again.
+
+### Tickets that are not ready
+
+A run also refuses a ticket, before the agent starts, if it
+
+- **has open blockers**: wait until they are closed, or remove the relationship
+- **has sub-issues**, open or closed: label those instead
+- **already has an open PR from the factory**: merge or close it first. PRs from forks do not count.
+
+If GitHub does not fully answer these questions, the run fails and the label stays.
+
 ### When a run opens no PR
 
 The run explains itself in a comment on the ticket and never tries again by itself. The comment names one of these outcomes:

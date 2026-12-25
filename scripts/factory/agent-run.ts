@@ -64,6 +64,7 @@ async function runAgent(run: Run): Promise<void> {
   );
   const values: Record<string, string> = {
     ticket: files.ticket,
+    parent: files.parent,
     repo: files.repo,
     startCommit: run.startCommit,
     result: outputs.result,
@@ -176,11 +177,15 @@ function messageOf(error: unknown): string {
 }
 
 const run = readRun();
-requireSecrets();
-cloneForChecks();
-await runAgent(run);
-await collectTranscript();
-await collectCommits(run);
-const agentRun = await decideOutcome(run);
-writeJson(files.agentRun, agentRun);
-console.log(`Outcome: ${agentRun.outcome}`);
+if (run.refusals.length > 0) {
+  console.log("Prepare refused the ticket, so no agent runs.");
+} else {
+  requireSecrets();
+  cloneForChecks();
+  await runAgent(run);
+  await collectTranscript();
+  await collectCommits(run);
+  const agentRun = await decideOutcome(run);
+  writeJson(files.agentRun, agentRun);
+  console.log(`Outcome: ${agentRun.outcome}`);
+}
