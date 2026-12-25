@@ -233,6 +233,16 @@ The agent gets only text that a trusted author wrote and last edited:
 
 HTML comments and invisible characters are removed, even from code blocks. A refused run explains the reason on the ticket and removes the label. If you edited the ticket while applying the label, apply it again.
 
+### Tickets that are not ready
+
+A run also refuses a ticket, before the agent starts, if it
+
+- **has open blockers**: wait until they are closed, or remove the relationship
+- **has sub-issues**, open or closed: label those instead
+- **already has an open PR from the factory**: merge or close it first. PRs from forks do not count.
+
+If GitHub does not fully answer these questions, the run fails and the label stays.
+
 ### When a run opens no PR
 
 The run explains itself in a comment on the ticket and never tries again by itself. The comment names one of these outcomes:

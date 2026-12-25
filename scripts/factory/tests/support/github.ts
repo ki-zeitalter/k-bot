@@ -38,6 +38,20 @@ export type Ticket = Text & {
   triggers?: { at: string; by: Account }[];
   parent?: Ticket;
   comments?: Comment[];
+  /** `repository` is given if it is not this one. */
+  blockedBy?: { number: number; closed?: boolean; repository?: string }[];
+  subIssues?: { number: number; closed?: boolean }[];
+};
+
+export type PullRequest = {
+  title: string;
+  body: string;
+  head: string;
+  base: string;
+  /** Closed or merged. */
+  closed?: boolean;
+  /** The branch is in a fork. */
+  fork?: boolean;
 };
 
 /** Title and body as they were at a time. */
@@ -122,10 +136,29 @@ const queries: Record<string, (ticket: Ticket) => unknown[] | object> = {
       })),
     ].toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
   Comments: (ticket) => (ticket.comments ?? []).map(describeText),
+  Blockers: (ticket) =>
+    (ticket.blockedBy ?? []).map(({ number, closed, repository }) => ({
+      number,
+      state: closed ? "CLOSED" : "OPEN",
+      repository: { nameWithOwner: repository ?? REPOSITORY },
+    })),
+  SubIssues: (ticket) =>
+    (ticket.subIssues ?? []).map(({ number }) => ({ number })),
 };
 
 /** Small, so that tests notice if only the first page is read. */
 const PAGE_SIZE = 2;
+
+/** The part of a list that starts after a cursor. */
+function asPage(list: unknown[], after?: string | null) {
+  const start = Number(after ?? 0);
+  const end = start + PAGE_SIZE;
+  return {
+    totalCount: list.length,
+    nodes: list.slice(start, end),
+    pageInfo: { hasNextPage: end < list.length, endCursor: String(end) },
+  };
+}
 
 type Handler = (
   match: string[],
@@ -135,7 +168,7 @@ type Handler = (
 /**
  * A recording fake of the GitHub API. Its state is public, so tests arrange and assert on it
  * directly. Like GitHub, it lets only the App's token write, and refuses a PR without a branch or
- * title, or with a text that is too long.
+ * title, with a text that is too long, or from a branch that already has an open one.
  */
 export async function startFakeGitHub(branchExists: (name: string) => boolean) {
   const state = {
@@ -145,15 +178,19 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     runCreatedAt: at("12:00:01"),
     /** What the factory wrote on tickets. */
     comments: [] as { ticket: number; body: string }[],
-    pullRequests: [] as {
-      title: string;
-      body: string;
-      head: string;
-      base: string;
-    }[],
+    /** The factory's and those a test adds. */
+    pullRequests: [] as PullRequest[],
+    /** Faulty answers to queries, by the query's name: the `page` and `errors` to send instead. */
+    faultyAnswers: new Map<string, { page: unknown; errors?: unknown }>(),
     /** Requests that no route below answers. A test helper fails the run if there are any. */
     unknownRequests: [] as string[],
   };
+
+  /** Open PRs from a branch of this name, which includes those from forks. */
+  const openPullRequests = (branch: string) =>
+    state.pullRequests.filter(({ head, closed }) => head === branch && !closed);
+  const urlOf = (pullRequest: PullRequest) =>
+    `https://github.com/${REPOSITORY}/pull/${1001 + state.pullRequests.indexOf(pullRequest)}`;
 
   function answerQuery(request: string): ReturnType<Handler> {
     const {
@@ -161,8 +198,22 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       variables,
     }: {
       operationName: string;
-      variables: { number: number; after?: string | null };
+      variables: { number: number; branch: string; after?: string | null };
     } = JSON.parse(request);
+    const faulty = state.faultyAnswers.get(operationName);
+    if (faulty) {
+      const { page, errors } = faulty;
+      const repository = { page, issue: { page } };
+      return { status: 200, body: { data: { repository }, errors } };
+    }
+    if (operationName === "PullRequests") {
+      const found = openPullRequests(variables.branch).map((pullRequest) => ({
+        url: urlOf(pullRequest),
+        isCrossRepository: pullRequest.fork ?? false,
+      }));
+      const page = asPage(found, variables.after);
+      return { status: 200, body: { data: { repository: { page } } } };
+    }
     const query = queries[operationName];
     const ticket = state.tickets.get(variables.number);
     if (!query || !ticket) {
@@ -170,19 +221,7 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       return { status: 200, body: { errors: [{ message: "fake GitHub" }] } };
     }
     let issue = query(ticket);
-    if (Array.isArray(issue)) {
-      const start = Number(variables.after ?? 0);
-      const end = start + PAGE_SIZE;
-      issue = {
-        page: {
-          nodes: issue.slice(start, end),
-          pageInfo: {
-            hasNextPage: end < issue.length,
-            endCursor: String(end),
-          },
-        },
-      };
-    }
+    if (Array.isArray(issue)) issue = { page: asPage(issue, variables.after) };
     return { status: 200, body: { data: { repository: { issue } } } };
   }
 
@@ -222,10 +261,11 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
         if (!branchExists(head) || !branchExists(base)) return { status: 422 };
         if (title === "" || Array.from(body).length > 65_536)
           return { status: 422 };
-        state.pullRequests.push({ title, body, head, base });
-        const number = 1000 + state.pullRequests.length;
-        const html_url = `https://github.com/${REPOSITORY}/pull/${number}`;
-        return { status: 201, body: { number, html_url } };
+        if (openPullRequests(head).some(({ fork }) => !fork))
+          return { status: 422 };
+        const pullRequest = { title, body, head, base };
+        state.pullRequests.push(pullRequest);
+        return { status: 201, body: { html_url: urlOf(pullRequest) } };
       },
     ],
   ];

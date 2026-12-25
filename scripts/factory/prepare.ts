@@ -6,6 +6,7 @@ import { readLabelEvent, requireEnv, setOutput } from "./actions.ts";
 import { createGit } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
 import { runFiles, writeJson, type Run } from "./run-files.ts";
+import { findStateRefusals } from "./ticket-state.ts";
 import { readTrustedText, type TrustedText } from "./trusted-text.ts";
 import { findUntrustedStarter, readTrustedAuthors } from "./trusted-authors.ts";
 
@@ -44,11 +45,13 @@ const trusted = readTrustedAuthors();
 const obstacle = findUntrustedStarter(trusted);
 if (obstacle) throw new Error(obstacle);
 
-const text = await readTrustedText(connectToGitHub(), trusted);
+const github = connectToGitHub();
+const text = await readTrustedText(github, trusted);
+const stateRefusals = await findStateRefusals(github, issue.number, branch);
 const run: Run = {
   ticket: issue.number,
   startCommit: createGit(checkout)("rev-parse", "HEAD"),
-  refusals: text.refusals,
+  refusals: [...text.refusals, ...stateRefusals],
 };
 const refused = run.refusals.length > 0;
 if (!refused) writeAgentFiles(text, run.startCommit);
