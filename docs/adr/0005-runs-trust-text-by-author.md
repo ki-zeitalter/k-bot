@@ -1,0 +1,19 @@
+# 0005. Factory Runs Trust Text by Its Author, and Only Explore Reads Strangers' Text
+
+Anyone can write tickets and comments in this public repo, and no prompt or filter reliably stops such text from steering an agent. We therefore decide by author which text reaches which run. A **trusted author** is an account on an explicit list in a protected path, currently only the code owner; text last edited by anyone else is not trusted. Only explore reads a stranger's ticket, and explore can do nothing but post a comment. Implement refuses a spec ticket that a trusted author did not write and last edit.
+
+## Considered Options
+
+- **Trusting every collaborator**: adding a collaborator would silently widen what agents obey.
+- **Giving implement the original request and explore's comment as context**: useful, but it would carry a stranger's text into a run that writes code. A human writes what matters into the spec instead.
+- **Reading the ticket when the run starts**: simpler, but a stranger could change it after the label was applied.
+- **Relying on prompt wording or detecting injections**: we mark strangers' text as data, but do not count that as protection.
+
+## Consequences
+
+- A trigger label approves one fixed version: title and body come from the label event, and comments count only if written and last edited before it. Later edits need a new label.
+- A stranger's edit just before the label can still reach explore. This is accepted because explore only comments.
+- Text written by the App is not trusted. The one exception is the automated review's findings, which rework reads.
+- Explore has its own model key in its own workspace, so a leak there neither spends nor stops the other tasks' budget.
+- A spec may be drafted by Claude in the Agent Dev Container, which posts as the code owner and may have read a stranger's text. GitHub cannot tell the difference, so a human reads the whole spec on GitHub before applying the trigger label, and Claude never applies one.
+- A manipulated agent can still leak its model key in encoded form, and automated review can be led to a false pass. A human merge is the brake for the latter, so auto-merge must not rely on the automated review alone.
