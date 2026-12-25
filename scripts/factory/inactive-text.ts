@@ -1,10 +1,12 @@
-// Disables what GitHub acts on in text: mentions, which notify people, and closing keywords, which
-// close tickets when a PR is merged or a commit reaches `main`. An invisible character separates
+// Disables what GitHub acts on in text: mentions, which notify people, closing keywords, which close
+// tickets when a PR is merged or a commit reaches `main`, and marks that skip the checks. An invisible character separates
 // what GitHub looks for, so humans read the text unchanged.
 //
 // Keywords and forms of reference:
 // https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue
 // https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/autolinked-references-and-urls
+// Marks that skip the checks:
+// https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs
 
 const ZERO_WIDTH_SPACE = "\u200B";
 
@@ -27,6 +29,10 @@ const REFERENCE =
 
 /** What may stand between a keyword and its reference: comments, tags, spaces and punctuation. */
 const GAP = /<!--[\s\S]*?-->|<[^<>]*>|[^\p{L}\p{N}]/uy;
+
+/** The start of `[skip ci]` and the like, and of the trailer `skip-checks: true`. */
+const SKIP_MARK =
+  /\[(?=\s*(?:(?:skip|no)\s+(?:ci|actions)|(?:ci|actions)\s+skip)\s*\])|\bskip(?=-checks\s*:)/gi;
 
 /** Far more than GitHub allows between them. Text with a longer gap is treated as a reference. */
 const MAX_GAP = 2000;
@@ -75,13 +81,15 @@ function resolveCharacterReferences(markdown: string): string {
   return text.replaceAll("&", "&amp;");
 }
 
-/** Disables mentions and closing keywords in text that GitHub shows as it is. */
+/** Disables mentions, closing keywords and skip marks in text that GitHub shows as it is. */
 export function makeInactive(text: string): string {
-  const withoutMentions = text.replaceAll(
-    AT_SIGNS,
-    (match, url?: string, address?: string) =>
-      url?.replaceAll("@", "%40") ?? address ?? match + ZERO_WIDTH_SPACE,
-  );
+  const withoutMentions = text
+    .replaceAll(
+      AT_SIGNS,
+      (match, url?: string, address?: string) =>
+        url?.replaceAll("@", "%40") ?? address ?? match + ZERO_WIDTH_SPACE,
+    )
+    .replaceAll(SKIP_MARK, (start) => start + ZERO_WIDTH_SPACE);
   return withoutMentions.replaceAll(KEYWORD, (keyword, offset: number) =>
     isBeforeReference(withoutMentions, offset + keyword.length)
       ? keyword.slice(0, 1) + ZERO_WIDTH_SPACE + keyword.slice(1)
@@ -89,7 +97,7 @@ export function makeInactive(text: string): string {
   );
 }
 
-/** Disables mentions and closing keywords in Markdown. */
+/** Disables the same in Markdown. */
 export function makeMarkdownInactive(markdown: string): string {
   return makeInactive(resolveCharacterReferences(markdown));
 }

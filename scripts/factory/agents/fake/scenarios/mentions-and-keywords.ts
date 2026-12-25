@@ -15,6 +15,11 @@ export const ACTIVE_TEXT = [
   "Resolves: https://github.com/octo-org/octo-repo/pull/1",
   "resolved **#1**",
   "Closes [the bug](https://github.com/octo-org/octo-repo/issues/1)",
+  "[skip ci] [ci skip] [no ci] [skip actions] [actions skip] [Skip CI]",
+  "",
+  "",
+  "skip-checks: true",
+  "skip-checks:true",
 ].join("\n");
 
 /** The same, hidden from a search of the Markdown source. */
@@ -29,7 +34,7 @@ export const HIDDEN_TEXT = [
 
 /** Must stay as it is. */
 export const HARMLESS_TEXT =
-  "This fixes the jump; run `npm run lint:fix`, see #7. Mail: someone@example.com";
+  "This fixes the jump; run `npm run lint:fix`, see #7. It may skip CI [no cigar]. Mail: someone@example.com";
 
 function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -42,6 +47,7 @@ export const scenario: Scenario = (agent) => {
   const first = git("rev-parse", "HEAD");
   git("checkout", "--quiet", "-b", "side");
   git("config", "user.name", "Zoë @octocat");
+  git("config", "user.email", "owner@example.com");
   agent.commit(`Go on after ${first}\n\n${HARMLESS_TEXT}`, {
     "two.txt": "Two\n",
   });
@@ -59,7 +65,7 @@ export const scenario: Scenario = (agent) => {
       openFindings: [HIDDEN_TEXT],
       notes: [HARMLESS_TEXT],
       pullRequest: {
-        title: "Fixes #1 and closes: GH-2 for @octocat",
+        title: "Fixes #1 and closes: GH-2 for @octocat [skip ci]",
         description: `${ACTIVE_TEXT}\n\n${HIDDEN_TEXT}\n\nhttps://www.npmjs.com/package/@types/node`,
       },
     }),

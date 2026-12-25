@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { readLabelEvent, requireEnv, setOutput } from "./actions.ts";
 import { createGit } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
+import { AUTHOR } from "./identity.ts";
 import { runFiles, writeJson, type Run } from "./run-files.ts";
 import { findStateRefusals } from "./ticket-state.ts";
 import { readTrustedText, type TrustedText } from "./trusted-text.ts";
@@ -34,8 +35,8 @@ function writeAgentFiles(text: TrustedText, startCommit: string): void {
   );
   const git = createGit(files.repo);
   git("remote", "remove", "origin");
-  git("config", "user.name", "k-bot factory");
-  git("config", "user.email", "factory@k-bot.invalid");
+  git("config", "user.name", AUTHOR.name);
+  git("config", "user.email", AUTHOR.email);
   git("checkout", "--quiet", "-B", branch, startCommit);
 }
 
