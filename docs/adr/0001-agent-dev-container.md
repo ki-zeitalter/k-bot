@@ -23,7 +23,7 @@ The concept is taken over from the Agent Dev Container of `bit-ki-plattform` (it
 ## Consequences
 
 - The policy is enforced by team rule plus a `SessionStart` warning hook, not technically: anyone can still run `claude` on the host. Real enforcement needs IT-managed settings or MDM.
-- Pushes to `develop` and `main` from the container are blocked only on the client (pre-push hook installed by `setup`). A server-side branch ruleset is recommended.
+- Pushes to `main` from the container are blocked only on the client (pre-push hook installed by `setup`). A server-side branch ruleset is recommended.
 - A leaked repository PAT grants write access to this repository; it is scoped to this repository and expires within 90 days.
 - Allowlisted hosts are resolved to IP addresses and refreshed every ten seconds; addresses stay allowed until restart, and hosts sharing an IP with an allowlisted host (CDNs) may be reachable. Allowlist changes go through a PR.
 - Secrets inside the repository are not masked. Keep them out of the working tree (`.env*` is git-ignored but still visible to the agent); if the game later needs real secrets, add a mask like `bit-ki-plattform`'s `backend/.env` mask.
