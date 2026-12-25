@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+// Stand-in for Repowise in the container, as far as scripts/repowise-gate.ts uses it. A committed
+// file `fake-repowise.json` gives other exit codes than 0, such as `{ "health": 1 }` for a finding, and
+// the files left out, such as `{ "skipped": { "src/a.ts": "generated" } }`.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+const args = process.argv.slice(2);
+if (args[0] === "--version") {
+  const pinned = new URL("../../../../repowise-version", import.meta.url);
+  console.log(`repowise, version ${readFileSync(pinned, "utf8").trim()}`);
+} else {
+  const [name, , change] = args;
+  const cwd = args[args.indexOf("--path") + 1];
+  const git = (...gitArgs) =>
+    execFileSync("git", gitArgs, { cwd, encoding: "utf8" }).trim();
+  const head = change.split("...")[1];
+
+  // An empty change would mean that the agent's commits did not reach the check.
+  let status = git("rev-list", "--count", change) === "0" ? 2 : 0;
+  let skipped = {};
+  if (git("ls-tree", "--name-only", head).includes("fake-repowise.json")) {
+    const fake = JSON.parse(git("show", `${head}:fake-repowise.json`));
+    status = fake[name] ?? 0;
+    skipped = fake.skipped ?? {};
+  }
+  const gate = { passed: status === 0, failing: [] };
+  // Like the real one, only the health check says what it left out.
+  const report = { gate, findings: [], ...(name === "health" && { skipped }) };
+  console.log(JSON.stringify(report));
+  process.exitCode = status;
+}

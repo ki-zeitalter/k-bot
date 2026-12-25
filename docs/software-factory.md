@@ -1,0 +1,341 @@
+# Software Factory
+
+The software factory builds a spec ticket without a human present. The code owner applies the label `factory:implement`; a run on GitHub Actions builds the ticket in a firewalled container and opens a PR, which the code owner reviews and merges. The reasons behind the design are in ADRs [0003](adr/0003-factory-runs-in-three-stages.md), [0004](adr/0004-factory-acts-as-one-github-app.md) and [0005](adr/0005-runs-trust-text-by-author.md).
+
+- [Settings](#settings)
+- [Setup](#setup)
+- [Working with the factory](#working-with-the-factory)
+- [Emergency procedure](#emergency-procedure)
+
+The factory runs in the workflow **Factory implement** (`.github/workflows/factory-implement.yml`).
+
+This repo is public. Never write keys or amounts of money into tickets, commits or documentation.
+
+## Settings
+
+The names are fixed, because the workflow and scripts use them. All values are set on GitHub and can be changed there at any time, without a PR.
+
+| Name                               | Type                | Meaning                                          | Permitted values                                                                                         |
+| ---------------------------------- | ------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `factory`                          | environment         | Holds the secrets below                          | Usable from the branch `main` only                                                                       |
+| `FACTORY_APP_PRIVATE_KEY`          | secret in `factory` | Private key of the GitHub App                    | The whole `.pem` file, including its first and last line                                                 |
+| `FACTORY_MODEL_KEY`                | secret in `factory` | API key for the agent's model                    | An API key from the factory's own Console workspace                                                      |
+| `FACTORY_SPEND_LIMIT_USD`          | secret in `factory` | Spend limit for one run, in US dollars           | Digits, a point and two decimals, the last one not `0`; no currency sign, spaces or thousands separators |
+| `FACTORY_APP_CLIENT_ID`            | repository variable | Identifies the GitHub App; not confidential      | The App's client ID (not its numeric App ID)                                                             |
+| `FACTORY_AGENT`                    | repository variable | Agent that does the work                         | `claude` or `fake`                                                                                       |
+| `FACTORY_MODEL`                    | repository variable | Model the agent uses; the fake agent ignores it  | For `claude`: a full Claude model ID, such as `claude-opus-5-6`                                          |
+| `FACTORY_FAKE_SCENARIO`            | repository variable | What the fake agent does; other agents ignore it | `success`, `failed-checks` or `refused-change`                                                           |
+| `FACTORY_AGENT_TIME_LIMIT_MINUTES` | repository variable | Time after which the agent is stopped            | Whole number from `1` to `60`                                                                            |
+
+The spend limit is a secret because logs are public and GitHub hides only secrets in them. GitHub hides exact matches of the stored text, which explains its format:
+
+- A short value such as a single digit would be hidden everywhere it occurs and make logs unreadable.
+- A tool may print a value ending in `0` without that digit, so it would no longer match and would be visible.
+
+The spend limit is an estimate by Claude Code and can be exceeded a little: it is compared after each answer of the model, and reviews by sub-agents count too. Only the monthly limit in the Console is certain.
+
+The agent can get less time than `FACTORY_AGENT_TIME_LIMIT_MINUTES` says. The agent stage ends 70 minutes after the job began, and the last 19 of them are reserved for saving the commits and running the checks. The agent gets what is left after building the image and installing the dependencies, so a value close to `60` is probably never fully used. The ticket says so if this stopped the agent.
+
+To change the agent, the model or a limit, change its value on GitHub. It applies to runs that start afterwards.
+
+The monthly spend limit is set only in the Console. GitHub does not know it.
+
+A run checks these settings first. If one is missing or invalid, it stops, names the setting in its log and leaves the label on the ticket.
+
+## Setup
+
+You need to be the owner of `ki-zeitalter/k-bot` and an admin of the Claude Console organization that pays for the factory. Do these steps in a browser on the host, in this order. The Agent Dev Container's token cannot do them, and no key should enter that container.
+
+Finish steps 1 to 4 before the workflow is on `main`. GitHub creates an environment that a workflow names but that does not exist, and creates it without protection.
+
+### 1. Create the GitHub App
+
+1. Click your profile picture, then **Settings** > **Developer settings** > **GitHub Apps** > **New GitHub App**.
+2. Fill in:
+   - **GitHub App name**: `k-bot-factory`. Names are unique across GitHub; if it is taken, choose another of at most 34 characters.
+   - **Homepage URL**: `https://github.com/ki-zeitalter/k-bot`
+   - **Callback URL** and **Setup URL**: leave empty.
+   - **Request user authorization (OAuth) during installation** and **Enable Device Flow**: not selected.
+   - **Webhook** > **Active**: not selected.
+3. Under **Permissions**, set these repository permissions:
+
+   | Permission    | Access                         |
+   | ------------- | ------------------------------ |
+   | Contents      | Read & write                   |
+   | Issues        | Read & write                   |
+   | Pull requests | Read & write                   |
+   | Metadata      | Read-only (GitHub requires it) |
+
+   Leave everything else at **No access**, including Workflows, Administration, Secrets and Commit statuses, and all account permissions.
+
+4. Under **Where can this GitHub App be installed?**, select **Only on this account**. This makes the App private.
+5. Click **Create GitHub App**.
+6. On the App's settings page, note the **Client ID** for step 4.
+
+### 2. Create the App's key and install the App
+
+Create the key first: GitHub may refuse to install an App that has none.
+
+1. On the App's settings page (**Settings** > **Developer settings** > **GitHub Apps** > **Edit**), create a private key. Depending on which version of the page GitHub shows you:
+   - open **Credentials** > **Key pairs** and click **New key**, or
+   - scroll to **Private keys** and click **Generate a private key**.
+2. The browser downloads a `.pem` file, which GitHub cannot show again. Do not save it inside the repository folder, because the Agent Dev Container can read everything there.
+3. On the same settings page, click **Install App**, then **Install** next to your account.
+4. Select **Only select repositories**, choose `ki-zeitalter/k-bot` and nothing else, and click **Install**.
+
+### 3. Create the environment and the model key
+
+**Environment**
+
+1. In the repo, open **Settings** > **Environments** > **New environment**.
+2. Enter the name `factory` and click **Configure environment**.
+3. Leave **Required reviewers** and **Wait timer** off, because every run would wait for them.
+4. Deselect **Allow administrators to bypass configured protection rules** and click **Save protection rules**.
+5. In the **Deployment branches** dropdown, choose **Selected branches and tags**. Click **Add deployment branch or tag rule**, choose the ref type **Branch**, enter `main` and click **Add rule**. `main` must be the only rule. Do not choose **Protected branches only**.
+6. Under **Environment secrets**, click **Add environment secret**. Enter the name `FACTORY_APP_PRIVATE_KEY`, paste the whole content of the `.pem` file and click **Add secret**.
+7. Delete the `.pem` file. If the key is ever needed again, create a new one.
+
+**Console workspace and model key**
+
+1. In the Claude Console, open [Workspaces](https://platform.claude.com/settings/workspaces) and click **Create workspace**. Name it `k-bot-factory` and click **Create workspace** again. Use it for nothing else.
+2. Open [Spend limits](https://platform.claude.com/spending/spend-limits). Under **Workspace limits**, select `k-bot-factory`, click **Set limit** next to **Monthly spend limit** and enter the limit. Do this before creating the key.
+3. Open [Service accounts](https://platform.claude.com/keys/service-accounts) and create a service account named `k-bot-factory`. If you are asked for an organization role, choose developer, not admin.
+4. In that account's menu, select **Add to workspace** and add it to the workspace `k-bot-factory` with the role Workspace Limited Developer.
+5. Open [API keys](https://platform.claude.com/keys/api-keys) and click **Create key**. If the dialog first offers other ways to connect, click **Somewhere else**. Then choose:
+   - **Name**: `k-bot-factory`
+   - **Expires**: a custom date at most 90 days ahead. It cannot be changed later, so note a reminder to replace the key.
+   - **Linked account**: the service account `k-bot-factory`
+   - **Scope**: the workspace `k-bot-factory`, not **Organization**
+6. The Console shows the key only once. Copy it straight into a new environment secret of `factory` named `FACTORY_MODEL_KEY`.
+
+### 4. Add the Actions settings
+
+1. In the environment `factory`, add the environment secret `FACTORY_SPEND_LIMIT_USD`. Mind the format described under [Settings](#settings).
+2. In the repo, open **Settings** > **Secrets and variables** > **Actions** > **Variables**. Create each of these with **New repository variable** and **Add variable**:
+
+   | Name                               | Start value                                                                 |
+   | ---------------------------------- | --------------------------------------------------------------------------- |
+   | `FACTORY_APP_CLIENT_ID`            | the client ID from step 1                                                   |
+   | `FACTORY_AGENT`                    | `fake`; change it to `claude` once the fake agent has passed its trial runs |
+   | `FACTORY_MODEL`                    | the ID of the model you want                                                |
+   | `FACTORY_FAKE_SCENARIO`            | `success`                                                                   |
+   | `FACTORY_AGENT_TIME_LIMIT_MINUTES` | `60`                                                                        |
+
+3. Under **Settings** > **Secrets and variables** > **Actions** > **Secrets**, check that none of the three factory secrets is listed as a repository secret. Workflows on any branch could read it there.
+
+### 5. Create the label
+
+1. In the repo, open **Issues** > **Labels** > **New label**.
+2. Enter the name `factory:implement` and the description `Starts a factory run that builds this ticket. Applied by the code owner only.`, then click **Create label**.
+3. Create no other `factory:` label, and never name one in an issue template or form: strangers could then apply it.
+
+### 6. Set up the rulesets
+
+Rulesets protect `main` and limit which branches the App can write. The reasons are in [ADR 0004](adr/0004-factory-acts-as-one-github-app.md).
+
+**Before you start**
+
+- `.github/CODEOWNERS` and `.github/workflows/checks.yml` must be on `main`. GitHub reads the code owners from the PR's base branch.
+- The three checks named below must have run on at least one PR. If a required check never runs, no PR can be merged.
+
+**Create the rulesets**
+
+Create four rulesets under **Settings** > **Rules** (on some pages called **Rulesets**) > **Rulesets** > **New ruleset**: three with **New branch ruleset**, the last with **New tag ruleset**. For each one:
+
+1. Enter the name and set **Enforcement status** to **Active**.
+2. Under **Bypass list**, add what the table says. **Add bypass** finds your account by its login. Never add the App or a role.
+3. Under **Target branches** or **Target tags**, add the targets with **Add target**.
+4. Select exactly the rules listed. **Restrict deletions** and **Block force pushes** may be selected already; deselect them where they are not listed. Leave settings that are not mentioned as they are.
+5. Click **Create**.
+
+| Name             | Bypass list                                           | Targets                                                                          | Rules                                                                                                                         |
+| ---------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `main: checks`   | empty                                                 | Include by pattern `main`                                                        | Restrict deletions; Block force pushes; Require a pull request before merging; Require status checks to pass (settings below) |
+| `main: approval` | `ki-zeitalter`, changed to **For pull requests only** | Include by pattern `main`                                                        | Require a pull request before merging (settings below)                                                                        |
+| `other branches` | `ki-zeitalter`, **Always allow**                      | Include all branches; exclude by pattern `main`; exclude by pattern `factory/**` | Restrict creations; Restrict updates; Restrict deletions                                                                      |
+| `tags`           | `ki-zeitalter`, **Always allow**                      | Include all tags                                                                 | Restrict creations; Restrict updates; Restrict deletions                                                                      |
+
+To change a bypass to **For pull requests only**, open the **...** menu next to **Always allow**.
+
+Settings in `main: checks`:
+
+- **Require a pull request before merging**: **Required approvals** is `0`, and none of the review options is selected. Approval belongs in the other ruleset, because this one has no bypass.
+- **Require status checks to pass**: add these three checks. Type each name exactly and click **+**. If GitHub offers a source for the check, choose **GitHub Actions**.
+  - `check:all`
+  - `Repowise health and security`
+  - `Dependency review`
+- **Require branches to be up to date before merging**: not selected.
+
+Settings in `main: approval`, under **Require a pull request before merging**:
+
+- **Required approvals**: `1`
+- **Dismiss stale pull request approvals when new commits are pushed**: selected
+- **Require review from Code Owners**: selected
+- **Require approval of the most recent reviewable push**: selected. Without it, the App could add commits to a PR you opened, approve them and merge.
+
+`factory/**` covers `factory/24`, but not nested names such as `factory/24/fix`.
+
+**Confirm that they work**
+
+Run the commands on the host, in a clone of the repo and with `gh` logged in as the code owner. GitHub shows the bypass lists only to accounts that can edit rulesets.
+
+1. **The rulesets are as described.** Compare the output with the table and settings above. All four must have `"enforcement": "active"`, and `main: checks` must have an empty `bypass_actors`:
+
+   ```bash
+   for id in $(gh api repos/ki-zeitalter/k-bot/rulesets --jq '.[].id'); do
+     gh api "repos/ki-zeitalter/k-bot/rulesets/$id" --jq '{name, target, enforcement, bypass_actors, conditions, rules}'
+   done
+   ```
+
+2. **The code owners file is valid.** This prints `{"errors":[]}`:
+
+   ```bash
+   gh api repos/ki-zeitalter/k-bot/codeowners/errors
+   ```
+
+3. **A direct push to `main` is refused.** This pushes an empty commit without touching your checkout. The push must fail with `GH013: Repository rule violations found`. If it succeeds, `main` has an extra empty commit and the ruleset is wrong:
+
+   ```bash
+   git fetch origin
+   git push origin "$(git commit-tree -p origin/main -m 'Test the rulesets' 'origin/main^{tree}'):refs/heads/main"
+   ```
+
+4. **You cannot merge while a check fails.** Open a PR from a new branch with a badly formatted `.ts` file, so that `check:all` fails. When the checks have finished, the PR must not offer you any way to merge, not even with the bypass.
+5. **You can merge your own PR with the bypass.** Fix the formatting in the same PR. Once all checks pass, the PR still lacks an approval, but offers to merge by bypassing the rules. Merge it: only the merge itself proves that the bypass works. Choose a harmless change for this PR.
+
+That the App can write only `factory/**` cannot be tried by hand, because it needs the App's token. It was tested with the same rules in [#20](https://github.com/ki-zeitalter/k-bot/issues/20).
+
+**Later changes**
+
+- If you rename a check in the workflow, rename it in `main: checks` too. Otherwise every PR waits for a check that never runs.
+- If a required check itself is broken and even the PR that fixes it cannot pass, remove the check from `main: checks`, merge the fix and add the check again.
+- If you push a fix to the App's PR, your own approval no longer counts. Merge with the bypass.
+
+### 7. Check the result
+
+- The App's installation page (your **Settings** > **Applications** > **Installed GitHub Apps** > **Configure**) lists only `ki-zeitalter/k-bot` and only the permissions from step 1.
+- The environment `factory` has three secrets and `main` as its only deployment branch rule.
+- The Console shows the monthly spend limit for the workspace `k-bot-factory`.
+- There are five `FACTORY_` repository variables.
+- `factory:implement` is the only label starting with `factory:`.
+- Four rulesets are active, and the confirmations in [step 6](#6-set-up-the-rulesets) succeeded.
+
+## Working with the factory
+
+### Rules for humans
+
+- **Applying the label is your approval.** It means that you have read the whole spec on GitHub, not in an editor or a chat, and judged it small enough for one run.
+- **Read the parent spec too**, if the ticket has one. The run reads it as background.
+- **Claude never applies a `factory:` label**, not even when asked to. In the Agent Dev Container it acts with your account, so GitHub cannot tell the two of you apart.
+- **The label approves one version.** Later edits do not reach the run. To use them, wait for the run to end and apply the label again.
+- **Review the PR as you would a stranger's.** Nothing the factory writes is merged without a human.
+- **If the comment says only that the run was blocked**, the model key was in the agent's commits or report. Nothing was pushed or attached. The agent had no reason to copy the key, so replace it and look at the ticket's text before you start another run.
+- **If the label stays on the ticket** although no run is active, publish never ran. Remove the label by hand before you apply it again.
+
+### What happens in a run
+
+1. **Trust check**: decides whether the run starts at all. A second run for the same ticket then waits until the first has ended; runs for different tickets work in parallel. Only one run per ticket can wait: a third replaces it.
+2. **Prepare**: reads the ticket, or refuses it.
+3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers that reach only the model's API and the npm registry.
+
+   The agent follows `scripts/factory/run-prompt.md`, which names the skills it has to read and wins over them. Claude Code gets the model key, but the commands it runs do not get it in their environment; a command that searches for it can still find it. It loads neither the settings in `.claude/` nor any `CLAUDE.md`, because they are for work in the Agent Dev Container, and it has no web search, which would bypass the firewall.
+
+4. **Publish**: starts after the last container has stopped, and only then gets the App's token. It opens the PR or reports to the ticket.
+
+A run ends after 75 minutes at the latest. The agent stage is stopped after 70, so that publish can still report.
+
+The factory image adds to the Agent Dev Container's image what is in `.devcontainer/factory/`: a shorter allowlist, Chromium, and settings that let Claude Code run without permission checks. The version of Claude Code is in `.devcontainer/factory/claude-code-version`; those of Repowise and Playwright are the project's own.
+
+If you cancel a run, nothing is published and the label stays.
+
+### Whose text the agent reads
+
+The accounts in `scripts/factory/trusted-authors.json` on `main` are the trusted authors. Only they can start or re-run a run; for anyone else, the run ends with a note in its log and leaves the label on the ticket.
+
+The agent gets only text that a trusted author wrote and last edited:
+
+- **The ticket**, as it was when it was labelled. If somebody else wrote it, or last changed its title or body, the run refuses it.
+- **Comments** from before the label. All others are left out, including those edited after the label.
+- **The parent's title and body.** If it was edited after the label or by somebody else, the run refuses the ticket.
+
+The agent sees only what you see when you read the ticket on GitHub:
+
+- **Removed**: HTML comments, even from code blocks; invisible characters; link definitions that nothing uses; the alternative text of images.
+- **Refused, with the line**: text that GitHub may hide, such as other HTML with attributes, unknown tags, footnotes, link titles and diagrams, and code blocks whose end is not clear. Tags like `<string>` belong in backticks.
+- **Not checked**: the addresses of links, which you see only when you point at them.
+
+A refused run explains the reason on the ticket and removes the label. If you edited the ticket while applying the label, apply it again.
+
+### Tickets that are not ready
+
+A run also refuses a ticket, before the agent starts, if it
+
+- **has open blockers**: wait until they are closed, or remove the relationship
+- **has sub-issues**, open or closed: label those instead
+- **already has an open PR from the factory**: merge or close it first. PRs from forks do not count.
+
+If GitHub does not fully answer these questions, the run fails and the label stays.
+
+### When a run opens no PR
+
+The run explains itself in a comment on the ticket and never tries again by itself. The comment names one of these outcomes:
+
+| Outcome           | Meaning                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `gave up`         | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
+| `limit reached`   | The agent reached its time or spend limit. The comment says which one                                  |
+| `error`           | The agent or the run broke, the agent left no valid result, or GitHub did not accept the result        |
+| `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
+| `refused changes` | The agent changed files that only humans may change. See below                                         |
+
+The spend limit and errors of the agent are reported from inside the container, where a manipulated agent could fake them. That gains it a wrong reason on the ticket, but never a PR.
+
+If the agent committed anything, the commits are on the branch `factory/<ticket number>`, and you can continue there by hand. Otherwise nothing is pushed, and a branch with that name is from an earlier run. A new run always starts from the current `main` and replaces the branch.
+
+After `refused changes`, nothing is pushed either. The comment lists the files, and the change is attached to the Actions run as `refused-changes.patch`. Read it before you apply it with `git am`, or with `git apply` if it contains no single commits.
+
+### What agents may not change
+
+Changes to these files are refused, even if a later commit reverts them ([ADR 0004](adr/0004-factory-acts-as-one-github-app.md)). If a feature needs one, change it in a PR of your own first.
+
+- **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`
+- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.mcp.json`
+- **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
+- **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
+- **Packages that build or check the project**: everything in `devDependencies` except `@types/*`, and all packages these need, in `package.json` and `package-lock.json`. Update them in a PR of your own.
+- **Packages from elsewhere**: a new or updated package must come from the npm registry under its own name. Files, folders, git, URLs and aliases (`npm:`) are refused, and so is a package that installs a command the checks use, such as `oxlint` or `node`. An `npm-shrinkwrap.json` is refused, too, because npm prefers it to `package-lock.json`.
+
+Other packages can be added, updated and removed, together with the changes that npm makes to the lockfile for it.
+
+New comments that suppress a finding, skipped or focused tests, and code that Repowise leaves out as generated or copied are not refused, but count as failed checks. The log of the Actions run lists them.
+
+Skipped tests are also counted when `check:all` runs, because code can skip a test without looking like it. Only if there are any, the tests of the starting commit run as well, for comparison; that takes part of the time for the checks.
+
+These rules bind only agents in a run. CI does not enforce them, so your own PRs are not affected. `node scripts/factory/agent-check.ts <starting commit>` checks the commits in the current repo.
+
+### The size rule
+
+A ticket is small enough if all three are true:
+
+1. It describes **one behaviour that can be verified by itself**.
+2. Its PR can be **reviewed in one sitting**.
+3. The work **fits one context window** of the agent.
+
+If in doubt, split the ticket and label the parts one after the other. A run refuses a ticket that has sub-issues.
+
+## Emergency procedure
+
+Use it if a key may have leaked, the factory posts or pushes something it should not, or runs start that you did not start. Keep to this order: stop first, clean up last. Assume that anything that was public for a moment has been copied; deleting it does not make a key safe again.
+
+1. **Disable the workflow.** In the repo, open **Actions**, click **Factory implement** in the left sidebar, open the **...** menu and click **Disable workflow**. This does not stop runs that have already started: open each queued or running one and click **Cancel workflow**.
+2. **Revoke the model key.** In the Console, open [API keys](https://platform.claude.com/keys/api-keys) and delete the key `k-bot-factory`. **Disable** also stops it, but can be undone.
+3. **Suspend the App.** Click your profile picture, then **Settings** > **Applications** > **Installed GitHub Apps** > **Configure** next to the App > **Suspend**.
+4. **Delete what was published**: the comment, or the PR's branch after closing the PR. If the text is in a log or an attached file, delete the Actions run: **...** menu next to the run > **Delete workflow run**. Save what you need for the investigation first, outside the repo.
+
+To start again after finding the cause:
+
+1. If the App key may have leaked, create a new one, replace the secret `FACTORY_APP_PRIVATE_KEY`, and delete the old key on the page where you created it ([step 2](#2-create-the-apps-key-and-install-the-app)).
+2. Create a new model key as in [step 3](#3-create-the-environment-and-the-model-key) and replace the secret `FACTORY_MODEL_KEY`.
+3. Unsuspend the App on the page where you suspended it.
+4. Open **Factory implement** under **Actions** and click **Enable workflow**.
+5. Remove `factory:implement` from tickets that still have it.

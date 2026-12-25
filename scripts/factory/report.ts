@@ -1,0 +1,114 @@
+import {
+  agentCode,
+  agentItem,
+  agentMarkdown,
+  limitBody,
+} from "./agent-text.ts";
+import type { Report } from "./decision.ts";
+import { PATCH_NAME } from "./run-files.ts";
+import { describeWork, listSection, writtenBy } from "./work-text.ts";
+
+/**
+ * The comment about a run that would have published the model key. It gives no reason, and names
+ * nothing the agent did.
+ */
+export function describeBlockedRun(runUrl: string): string {
+  return `The factory run was blocked.\n\n${writtenBy(runUrl)}\n`;
+}
+
+/** The comment for a ticket that prepare refused. */
+export function describeRefusal(options: {
+  /** One full sentence each. */
+  reasons: string[];
+  runUrl: string;
+}): string {
+  return `The factory refused this ticket, and the agent did not start:
+
+${options.reasons.map((reason) => `- ${reason}`).join("\n")}
+
+To try again, solve this, read the whole ticket and apply the label again.
+
+${writtenBy(options.runUrl)}
+`;
+}
+
+const RETRY =
+  "The factory does not try again by itself. To start a new run from the current `main`, apply the label again.";
+
+/** What is on the ticket's branch. */
+function describeBranch(branch: string, pushed: boolean): string {
+  return pushed
+    ? `The commits of this run are on the branch \`${branch}\`.`
+    : `This run pushed nothing. If the branch \`${branch}\` exists, it is from an earlier run.`;
+}
+
+/**
+ * The comment about a run whose result GitHub did not accept, or that broke while publishing. It has
+ * nothing from the agent, because that may be the reason and may not have been searched for the key.
+ */
+export function describeFailedPublishing(options: {
+  branch: string;
+  pushed: boolean;
+  runUrl: string;
+}): string {
+  const { branch, pushed, runUrl } = options;
+  const sections = [
+    "The factory run ended, but could not publish its result. Outcome: **error**",
+    `${writtenBy(runUrl)} Its log says what went wrong.`,
+    describeBranch(branch, pushed),
+    RETRY,
+  ];
+  return `${sections.join("\n\n")}\n`;
+}
+
+/**
+ * The comment that explains on the ticket why a run opened no PR. The factory's own statements come
+ * first, so that nothing in the agent's text can hide them.
+ */
+export function describeUnsuccessfulRun(options: {
+  report: Report;
+  branch: string;
+  pushed: boolean;
+  runUrl: string;
+  /** Says whether the transcript is attached. */
+  transcriptNote: string;
+}): string {
+  const { report, branch, pushed, runUrl, transcriptNote } = options;
+  const sections = [
+    `The factory run ended without a PR. Outcome: **${report.outcome}**`,
+    `${writtenBy(runUrl)} ${transcriptNote}`,
+    describeBranch(branch, pushed),
+    RETRY,
+    describeDetails(report),
+  ];
+  return limitBody(`${sections.join("\n\n")}\n`);
+}
+
+const items = (texts: string[]) => texts.map(agentItem);
+
+function describeDetails(report: Report): string {
+  if (report.outcome === "refused changes") {
+    const lines = report.refusedChanges.map(
+      ({ path, reason, subject }) =>
+        `- ${agentCode(path)}: ${reason}${subject ? ` (${agentCode(subject)})` : ""}`,
+    );
+    return `Only humans may change the files below, but at least one commit does, even if a later one reverts it. The change is attached to the Actions run as \`${PATCH_NAME}\`; read it before you apply anything from it.\n\n${lines.join("\n")}`;
+  }
+  if (report.outcome === "failed checks") {
+    const lines = report.failedChecks.map(
+      ({ name, problem }) => `- ${name}: ${problem}`,
+    );
+    return `The agent said that the work is done, but these checks did not pass:\n\n${lines.join("\n")}`;
+  }
+  if (report.outcome !== "gave up") return report.reason;
+
+  const { result } = report;
+  return [
+    `### Reason\n\n${agentMarkdown(result.reason)}`,
+    `### Summary\n\n${agentMarkdown(result.summary)}`,
+    `### Done\n\n${items(result.completed).join("\n") || "Nothing."}`,
+    `### Missing\n\n${items(result.missing).join("\n") || "Nothing was named."}`,
+    ...listSection("### Suggested split", items(result.suggestedSplit)),
+    ...describeWork(result, "###"),
+  ].join("\n\n");
+}

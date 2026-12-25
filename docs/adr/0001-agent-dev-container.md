@@ -1,12 +1,14 @@
 # 0001. Claude Code Runs Only in the Agent Dev Container
 
 ## Context
+
 Company policy requires coding agents to run in a sandbox, so that they can never read sensitive data outside the project. Run directly on a developer machine, Claude Code can read everything the developer can, including other repositories, SSH keys, cloud credentials and the transcripts of other Claude Code projects. The team works on macOS and Windows with Podman or Docker. This repository is a three.js game built with Node.js tooling (npm, Vite), tested in the browser with Playwright, and navigated by agents through Repowise.
 
 The concept is taken over from the Agent Dev Container of `bit-ki-plattform` (its ADR 0050) and reduced to this stack: no infra services, no backend secrets, Claude Code only.
 
 ## Decision
-- Claude Code on this repository runs only inside the **Agent Dev Container** (`.devcontainer/`, started via `scripts/agent-container`). The container mounts the repository and named dependency and login volumes, not other host repositories or host agent credentials.
+
+- Claude Code on this repository runs only inside the **Agent Dev Container** (`.devcontainer/`, started via `scripts/agent-container`), except in factory runs on GitHub ([ADR 0003](0003-factory-runs-in-three-stages.md)). The container mounts the repository and named dependency and login volumes, not other host repositories or host agent credentials.
 - **Container, not Claude Code's built-in sandbox.** The built-in sandbox isolates only Bash commands (Claude's own file tools are governed by permission rules that settings can loosen) and does not run on native Windows.
 - **Agent in the container, IDE and browser on the host.** The repository is mounted at the same absolute path as on the host, so git worktrees, hook paths and printed file paths work on both sides.
 - **Linux `node_modules` in a named volume.** esbuild, rollup and other native dependencies are platform-specific; host and container keep separate installs.
@@ -19,8 +21,9 @@ The concept is taken over from the Agent Dev Container of `bit-ki-plattform` (it
 - **Bypass permissions mode is disabled** in the container via managed settings; the container is an additional layer, not a reason to drop permission prompts.
 
 ## Consequences
+
 - The policy is enforced by team rule plus a `SessionStart` warning hook, not technically: anyone can still run `claude` on the host. Real enforcement needs IT-managed settings or MDM.
-- Pushes to `develop` and `main` from the container are blocked only on the client (pre-push hook installed by `setup`). A server-side branch ruleset is recommended.
+- Pushes to `main` from the container are blocked only on the client (pre-push hook installed by `setup`). On the server, rulesets protect it once they are set up ([ADR 0004](0004-factory-acts-as-one-github-app.md), [setup](../software-factory.md)).
 - A leaked repository PAT grants write access to this repository; it is scoped to this repository and expires within 90 days.
 - Allowlisted hosts are resolved to IP addresses and refreshed every ten seconds; addresses stay allowed until restart, and hosts sharing an IP with an allowlisted host (CDNs) may be reachable. Allowlist changes go through a PR.
 - Secrets inside the repository are not masked. Keep them out of the working tree (`.env*` is git-ignored but still visible to the agent); if the game later needs real secrets, add a mask like `bit-ki-plattform`'s `backend/.env` mask.

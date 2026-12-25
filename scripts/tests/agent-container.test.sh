@@ -31,8 +31,8 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 echo "Protected branch push guard"
-for pushed in "$(ref_line refs/heads/develop)" "$(ref_line refs/heads/main)" \
-    "$(ref_line refs/heads/feature/x)"$'\n'"$(ref_line refs/heads/develop)" \
+for pushed in "$(ref_line refs/heads/main)" \
+    "$(ref_line refs/heads/feature/x)"$'\n'"$(ref_line refs/heads/main)" \
     "$(ref_line refs/heads/main "$ZERO")"; do
     run_hook "$PUSH_GUARD" 1 "$pushed"$'\n'
     expect "blocks in the container: $(awk '{print $3}' <<< "$pushed" | paste -sd, -)" \
@@ -42,7 +42,7 @@ run_hook "$PUSH_GUARD" 1 "$(ref_line refs/heads/feature/x)"$'\n'
 expect "allows feature branches in the container" test "$STATUS" -eq 0
 run_hook "$PUSH_GUARD" 1 "$(ref_line refs/heads/maintenance)"$'\n'
 expect "allows branches that only start with a protected name" test "$STATUS" -eq 0
-run_hook "$PUSH_GUARD" 0 "$(ref_line refs/heads/develop)"$'\n'
+run_hook "$PUSH_GUARD" 0 "$(ref_line refs/heads/main)"$'\n'
 expect "allows everything on the host" test "$STATUS" -eq 0
 
 echo "SessionStart warning hook"
@@ -138,6 +138,37 @@ for bad in '1.66.1 --force' 'latest' '1.66.1; touch /tmp/x' 'evil-pkg@1.0.0'; do
 done
 run_browsers
 expect "skips when Playwright is not installed" test "$STATUS" -eq 0 -a -z "$(grep '^run ' "$TMP/engine.log")"
+
+echo "Push guard install (scripts/agent-container setup)"
+# A throwaway repository without package.json; the fake engine runs `exec ... bash` right here.
+SETUP_REPO=$TMP/setup-repo HOOK=$TMP/setup-repo/.git/hooks/pre-push
+git init -q "$SETUP_REPO"
+mkdir -p "$SETUP_REPO/scripts" "$SETUP_REPO/.git/hooks"
+cp "$ROOT/scripts/agent-container" "$SETUP_REPO/scripts/"
+mock fake-setup-engine 'case "$1" in
+    inspect) echo true ;;
+    exec)
+        while [[ $# -gt 0 && "$1" != bash && "$1" != node ]]; do shift; done
+        case "${1:-}" in bash) exec "$@" ;; node) exit 1 ;; esac ;;
+esac'
+mock repowise ':'
+mock claude ':'
+run_setup() {
+    OUT=$(cd "$SETUP_REPO" && env PATH="$BIN:$PATH" AGENT_ENGINE=fake-setup-engine \
+        bash scripts/agent-container setup 2>"$TMP/stderr" </dev/null)
+    STATUS=$?
+    ERR=$(cat "$TMP/stderr")
+}
+run_setup
+expect "installs the hook" test "$STATUS" -eq 0 -a -x "$HOOK" -a -n "$(grep -F protected-branch-push-guard.sh "$HOOK")"
+cp "$HOOK" "$TMP/current-hook"
+sed 's/^# Agent Dev Container:.*/# Agent Dev Container: older wording./' "$TMP/current-hook" > "$HOOK"
+run_setup
+expect "updates its own hook from an earlier version" test "$STATUS" -eq 0 -a -z "$ERR" -a "$(cat "$HOOK")" = "$(cat "$TMP/current-hook")"
+printf '#!/bin/sh\nexit 0\n' > "$HOOK"
+run_setup
+expect "keeps a hook that is not ours and warns" \
+    test "$STATUS" -eq 0 -a "$(cat "$HOOK")" = $'#!/bin/sh\nexit 0' -a -n "$(grep -F 'is not ours' <<< "$ERR")"
 
 echo
 if [[ $failures -eq 0 ]]; then echo "All tests passed."; else echo "$failures test(s) failed."; fi

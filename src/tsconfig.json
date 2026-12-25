@@ -1,0 +1,9 @@
+{
+  // The app, which runs in the browser.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"]
+  },
+  "include": ["."]
+}

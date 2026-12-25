@@ -1,0 +1,9 @@
+{
+  // The browser tests: run by Node, with functions that Playwright runs in the page.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"]
+  },
+  // The test hook declares what the tests see on `window`.
+  "include": [".", "../src/test-hook.ts"]
+}

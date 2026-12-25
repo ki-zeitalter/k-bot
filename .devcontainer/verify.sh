@@ -3,32 +3,8 @@
 # via `scripts/agent-container verify`. Exit code 0 only if every check passes.
 set -uo pipefail
 
-failures=0
-skips=0
-pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
-fail() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; failures=$((failures + 1)); }
-skip() { printf '  \033[33mSKIP\033[0m %s\n' "$1"; skips=$((skips + 1)); }
-check() { local name=$1; shift; if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name"; fi; }
-refuse() { local name=$1; shift; if "$@" >/dev/null 2>&1; then fail "$name"; else pass "$name"; fi; }
-tcp_open() { timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$1" "$2"; }
-refuse_https_ipv4() {
-    local name=$1 host=$2 addresses addr
-    if ! addresses=$(getent ahostsv4 "$host" | awk '{print $1}' | sort -u) || [[ -z "$addresses" ]]; then
-        fail "$name (IPv4 DNS lookup failed; connectivity unknown)"
-        return
-    fi
-    while IFS= read -r addr; do
-        if [[ ! "$addr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
-            fail "$name (invalid IPv4 DNS result)"
-            return
-        fi
-        if tcp_open "$addr" 443 >/dev/null 2>&1; then
-            fail "$name (IPv4 TCP connection succeeded)"
-            return
-        fi
-    done <<< "$addresses"
-    pass "$name"
-}
+# shellcheck source=verify-lib.sh
+source "$(dirname -- "$0")/verify-lib.sh"
 
 WS=${AGENT_WORKSPACE:?}
 
@@ -69,12 +45,7 @@ check "npm registry is reachable" curl -s --max-time 10 -o /dev/null https://reg
 refuse_https_ipv4 "storage.googleapis.com is blocked (Playwright browsers come via scripts/agent-container browsers)" storage.googleapis.com
 refuse "IPv6 HTTPS probe did not connect (not proof of egress filtering)" \
     curl -6 -s --max-time 5 -o /dev/null https://api.anthropic.com
-gateway=$(ip -4 route show default | awk '{print $3; exit}')
-if [[ -n "$gateway" ]]; then
-    refuse "gateway (host side, $gateway) port 22 is blocked" tcp_open "$gateway" 22
-else
-    fail "gateway port 22 (no IPv4 default gateway; connectivity unknown)"
-fi
+refuse_gateway "gateway (host side)"
 host_alias_found=0
 for name in host.containers.internal host.docker.internal; do
     addr=$(getent ahostsv4 "$name" | awk '{print $1; exit}')
@@ -96,20 +67,9 @@ check "node_modules is writable (Linux dependency volume)" test -w "$WS/node_mod
 check "repowise runs" repowise --version
 
 echo "Playwright"
-webgl_renders() {
-    NODE_PATH="$WS/node_modules" timeout 60 node -e '
-        const { chromium } = require("playwright-core");
-        (async () => {
-            const browser = await chromium.launch();
-            const page = await browser.newPage();
-            const ok = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl2"));
-            await browser.close();
-            process.exit(ok ? 0 : 1);
-        })().catch(() => process.exit(1));
-    '
-}
 if [[ -d "$WS/node_modules/playwright-core" ]]; then
-    check "headless Chromium starts and renders WebGL2 (missing browsers: scripts/agent-container browsers)" webgl_renders
+    check "headless Chromium starts and renders WebGL2 (missing browsers: scripts/agent-container browsers)" \
+        webgl_renders "$WS/node_modules"
 else
     skip "Playwright is not installed in the project"
 fi
@@ -122,14 +82,4 @@ else
     skip "gh is not logged in (scripts/agent-container gh-login)"
 fi
 
-echo
-if [[ $failures -eq 0 ]]; then
-    if [[ $skips -eq 0 ]]; then
-        echo "All checks passed."
-    else
-        echo "All performed checks passed ($skips skipped)."
-    fi
-else
-    echo "$failures check(s) failed."
-fi
-exit $((failures > 0))
+finish

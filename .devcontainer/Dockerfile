@@ -1,4 +1,5 @@
-# Agent Dev Container: the only place Claude Code runs on this repository (ADR 0001).
+# Agent Dev Container: the only place Claude Code runs on this repository (ADR 0001), except in
+# factory runs, whose image is built from this one (ADR 0003).
 # Toolchain for a three.js/Vite project: Node.js, npm, git, gh, Claude Code, Repowise and the
 # system libraries Playwright's Chromium needs (the browsers themselves are installed by
 # `scripts/agent-container setup` into a volume, matching the project's Playwright version).
@@ -7,7 +8,10 @@ FROM node:26-bookworm
 ARG USER_UID=1000
 ARG USER_GID=1000
 ARG CLAUDE_CODE_VERSION=latest
-ARG REPOWISE_SPEC="repowise>=0.61"
+# The version in scripts/repowise-version, which the Repowise gate insists on.
+ARG REPOWISE_SPEC="repowise==0.65.0"
+# Repowise does not pin its own dependencies. The date does, as in .github/actions/install-repowise.
+ARG REPOWISE_EXCLUDE_NEWER=2026-12-25T00:00:00Z
 ARG PLAYWRIGHT_VERSION=latest
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -36,7 +40,7 @@ RUN install -d /usr/local/include/tree_sitter \
 # uv brings its own Python for Repowise, so the Node base image stays unchanged.
 RUN npm install -g --allow-scripts=@anthropic-ai/claude-code "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin \
-        uv tool install --python 3.13 "${REPOWISE_SPEC}" \
+        uv tool install --python 3.13 --exclude-newer "${REPOWISE_EXCLUDE_NEWER}" "${REPOWISE_SPEC}" \
     && npm cache clean --force
 
 # Chromium's system libraries and fonts (installed at build time, which has open network). They change rarely across Playwright releases;
@@ -56,7 +60,7 @@ RUN userdel --remove node 2>/dev/null || true \
 
 COPY gitconfig /etc/gitconfig
 COPY managed-settings.json /etc/claude-code/managed-settings.json
-COPY firewall.sh entrypoint.sh verify.sh firewall-allowlist.txt /usr/local/lib/agent-container/
+COPY firewall.sh entrypoint.sh verify.sh verify-lib.sh firewall-allowlist.txt /usr/local/lib/agent-container/
 RUN chmod 0755 /usr/local/lib/agent-container/*.sh
 
 ENV AGENT_DEV_CONTAINER=1 \

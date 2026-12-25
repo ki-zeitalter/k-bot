@@ -1,0 +1,76 @@
+// The entrypoint of the factory image, run as a process. The firewall script and `setpriv`, which
+// gives up root, are replaced by fakes that write to a log.
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, onTestFinished, test } from "vitest";
+
+const ENTRYPOINT = fileURLToPath(
+  new URL("../../../.devcontainer/factory/entrypoint.sh", import.meta.url),
+);
+
+function script(file: string, body: string): void {
+  writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+}
+
+function runEntrypoint(firewallStatus: number, command: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "factory-entrypoint-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const logFile = join(dir, "log");
+
+  copyFileSync(ENTRYPOINT, join(dir, "entrypoint.sh"));
+  script(
+    join(dir, "firewall.sh"),
+    `echo "firewall $1" >> ${logFile}; exit ${firewallStatus}`,
+  );
+  script(
+    join(bin, "setpriv"),
+    `echo "setpriv $*" >> ${logFile}
+while [[ "$1" == --* ]]; do shift; done
+exec "$@"`,
+  );
+  script(join(bin, "id"), "echo 1001");
+
+  const { status, stdout, stderr } = spawnSync(
+    join(dir, "entrypoint.sh"),
+    command,
+    { encoding: "utf8", env: { PATH: `${bin}:${process.env["PATH"]}` } },
+  );
+  const log = readFileSync(logFile, "utf8").trim().split("\n");
+  return { status, stdout, stderr, log };
+}
+
+test("the command runs without privileges once the firewall is up, and its exit code counts", () => {
+  const { status, stdout, log } = runEntrypoint(0, [
+    "bash",
+    "-c",
+    'echo "in $HOME"; exit 7',
+  ]);
+
+  expect(status).toBe(7);
+  expect(stdout).toContain("in /home/dev");
+  expect(log[0]).toBe("firewall init");
+  expect(log[1]).toMatch(
+    /^setpriv --reuid=1001 --regid=1001 --clear-groups --inh-caps=-all /,
+  );
+});
+
+test("without the firewall the command does not run", () => {
+  const { status, stdout, stderr, log } = runEntrypoint(1, ["echo", "ran"]);
+
+  expect(status).toBe(125);
+  expect(stdout).not.toContain("ran");
+  expect(stderr).toContain("the firewall did not start");
+  expect(log).toEqual(["firewall init"]);
+});

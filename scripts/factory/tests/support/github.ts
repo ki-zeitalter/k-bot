@@ -1,0 +1,331 @@
+import { createServer } from "node:http";
+
+export const REPOSITORY = "ki-zeitalter/k-bot";
+export const READ_TOKEN = "read-only-token";
+export const APP_TOKEN = "app-token";
+
+export const TRUSTED_AUTHOR = "code-owner";
+export const TRIGGER_LABEL = "factory:implement";
+
+/** A time on the day of the run, such as `11:30` or `11:30:05`. */
+export function at(time: string): string {
+  return `2026-01-15T${time.padEnd(8, ":00")}Z`;
+}
+/** When the trigger label is applied, unless a test says otherwise. */
+export const LABELLED_AT = at("12:00");
+
+/** Who did something; `null` if GitHub does not know. Names of Apps end with `[bot]`. */
+type Account = string | null;
+
+/** Written by the trusted author at 10:00 and never edited, unless given otherwise. */
+type Text = { author?: Account; createdAt?: string };
+
+export type Comment = Text & {
+  body: string;
+  edits?: { at: string; by: Account; body: string }[];
+};
+
+/** A ticket as it was created, and what happened to it since. Each list is in order of time. */
+export type Ticket = Text & {
+  number: number;
+  title: string;
+  body: string | null;
+  edits?: { at: string; by: Account; body: string }[];
+  /** GitHub says when and by whom the body was last edited, but lists no edits. */
+  editsUnknown?: boolean;
+  renames?: { at: string; by: Account; title: string }[];
+  /** Every time the trigger label was applied. */
+  triggers?: { at: string; by: Account }[];
+  parent?: Ticket;
+  comments?: Comment[];
+  /** `repository` is given if it is not this one. */
+  blockedBy?: { number: number; closed?: boolean; repository?: string }[];
+  subIssues?: { number: number; closed?: boolean }[];
+};
+
+export type PullRequest = {
+  title: string;
+  body: string;
+  head: string;
+  base: string;
+  /** Closed or merged. */
+  closed?: boolean;
+  /** The branch is in a fork. */
+  fork?: boolean;
+};
+
+/** Title and body as they were at a time. */
+export function ticketAt(ticket: Ticket, time: string) {
+  return {
+    number: ticket.number,
+    title:
+      ticket.renames?.findLast((rename) => rename.at <= time)?.title ??
+      ticket.title,
+    body:
+      ticket.edits?.findLast((edit) => edit.at <= time)?.body ?? ticket.body,
+  };
+}
+const END = at("23:59:59");
+
+/** Like GitHub's GraphQL API, which names Apps without `[bot]`. */
+function actor(account: Account) {
+  if (account === null) return null;
+  return account.endsWith("[bot]")
+    ? { type: "Bot", login: account.replace("[bot]", "") }
+    : { type: "User", login: account };
+}
+
+/** The fields that tickets and comments have in common in the GraphQL API. */
+function describeText({ author = TRUSTED_AUTHOR, ...text }: Ticket | Comment) {
+  const lastEdit = text.edits?.at(-1);
+  return {
+    author: actor(author),
+    createdAt: text.createdAt ?? at("10:00"),
+    editor: lastEdit ? actor(lastEdit.by) : null,
+    lastEditedAt: lastEdit?.at ?? null,
+    body: lastEdit?.body ?? text.body ?? "",
+  };
+}
+
+/** Title changes in order of time. */
+function renameEvents(ticket: Ticket) {
+  return (ticket.renames ?? []).map((rename, index, all) => ({
+    type: "RenamedTitleEvent",
+    createdAt: rename.at,
+    actor: actor(rename.by),
+    previousTitle: all[index - 1]?.title ?? ticket.title,
+    currentTitle: rename.title,
+  }));
+}
+
+/** Answers the factory's queries by their name, with the answers' form taken from the real API. */
+const queries: Record<string, (ticket: Ticket) => unknown[] | object> = {
+  Ticket: (ticket) => ({
+    ...describeText(ticket),
+    title: ticketAt(ticket, END).title,
+    parent: ticket.parent
+      ? {
+          number: ticket.parent.number,
+          ...describeText(ticket.parent),
+          title: ticketAt(ticket.parent, END).title,
+          timelineItems: { nodes: renameEvents(ticket.parent).slice(-1) },
+        }
+      : null,
+  }),
+  // Newest first. Once a text was edited, its first version is listed as well.
+  Edits: (ticket) => {
+    if (!ticket.edits?.length || ticket.editsUnknown) return [];
+    const { author, createdAt } = describeText(ticket);
+    return [
+      { editedAt: createdAt, editor: author, diff: ticket.body ?? "" },
+      ...ticket.edits.map((edit) => ({
+        editedAt: edit.at,
+        editor: actor(edit.by),
+        diff: edit.body,
+      })),
+    ].toReversed();
+  },
+  Events: (ticket) =>
+    [
+      ...renameEvents(ticket),
+      ...(ticket.triggers ?? []).map((trigger) => ({
+        type: "LabeledEvent",
+        createdAt: trigger.at,
+        actor: actor(trigger.by),
+        label: { name: TRIGGER_LABEL },
+      })),
+    ].toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  Comments: (ticket) => (ticket.comments ?? []).map(describeText),
+  Blockers: (ticket) =>
+    (ticket.blockedBy ?? []).map(({ number, closed, repository }) => ({
+      number,
+      state: closed ? "CLOSED" : "OPEN",
+      repository: { nameWithOwner: repository ?? REPOSITORY },
+    })),
+  SubIssues: (ticket) =>
+    (ticket.subIssues ?? []).map(({ number }) => ({ number })),
+};
+
+/** Small, so that tests notice if only the first page is read. */
+const PAGE_SIZE = 2;
+
+/** The part of a list that starts after a cursor. */
+function asPage(list: unknown[], after?: string | null) {
+  const start = Number(after ?? 0);
+  const end = start + PAGE_SIZE;
+  return {
+    totalCount: list.length,
+    nodes: list.slice(start, end),
+    pageInfo: { hasNextPage: end < list.length, endCursor: String(end) },
+  };
+}
+
+type Handler = (
+  match: string[],
+  body: Record<string, string>,
+) => { status: number; body?: unknown };
+
+/**
+ * A recording fake of the GitHub API. Its state is public, so tests arrange and assert on it
+ * directly. Like GitHub, it lets only the App's token write, and refuses a PR without a branch or
+ * title, with a text that is too long, or from a branch that already has an open one.
+ */
+export async function startFakeGitHub(branchExists: (name: string) => boolean) {
+  const state = {
+    tickets: new Map<number, Ticket>(),
+    labels: new Map<number, string[]>(),
+    /** When the Actions run was created; a re-run does not change it. */
+    runCreatedAt: at("12:00:01"),
+    /** What the factory wrote on tickets. */
+    comments: [] as { ticket: number; body: string }[],
+    /** The factory's and those a test adds. */
+    pullRequests: [] as PullRequest[],
+    /** Faulty answers to queries, by the query's name: the `page` and `errors` to send instead. */
+    faultyAnswers: new Map<string, { page: unknown; errors?: unknown }>(),
+    /** Whether GitHub refuses to open PRs. */
+    refusesPullRequests: false,
+    /** Requests that no route below answers. A test helper fails the run if there are any. */
+    unknownRequests: [] as string[],
+  };
+
+  /** Open PRs from a branch of this name, which includes those from forks. */
+  const openPullRequests = (branch: string) =>
+    state.pullRequests.filter(({ head, closed }) => head === branch && !closed);
+  const urlOf = (pullRequest: PullRequest) =>
+    `https://github.com/${REPOSITORY}/pull/${1001 + state.pullRequests.indexOf(pullRequest)}`;
+
+  function answerQuery(request: string): ReturnType<Handler> {
+    const {
+      operationName,
+      variables,
+    }: {
+      operationName: string;
+      variables: { number: number; branch: string; after?: string | null };
+    } = JSON.parse(request);
+    const faulty = state.faultyAnswers.get(operationName);
+    if (faulty) {
+      const { page, errors } = faulty;
+      const repository = { page, issue: { page } };
+      return { status: 200, body: { data: { repository }, errors } };
+    }
+    if (operationName === "PullRequests") {
+      const found = openPullRequests(variables.branch).map((pullRequest) => ({
+        url: urlOf(pullRequest),
+        isCrossRepository: pullRequest.fork ?? false,
+      }));
+      const page = asPage(found, variables.after);
+      return { status: 200, body: { data: { repository: { page } } } };
+    }
+    const query = queries[operationName];
+    const ticket = state.tickets.get(variables.number);
+    if (!query || !ticket) {
+      state.unknownRequests.push(`query ${operationName}`);
+      return { status: 200, body: { errors: [{ message: "fake GitHub" }] } };
+    }
+    let issue = query(ticket);
+    if (Array.isArray(issue)) issue = { page: asPage(issue, variables.after) };
+    return { status: 200, body: { data: { repository: { issue } } } };
+  }
+
+  const routes: [method: string, path: RegExp, handler: Handler][] = [
+    [
+      "GET",
+      /^\/actions\/runs\/4711$/,
+      () => ({ status: 200, body: { created_at: state.runCreatedAt } }),
+    ],
+    [
+      "DELETE",
+      /^\/issues\/(\d+)\/labels\/([^/]+)$/,
+      ([number, encodedLabel]) => {
+        const label = decodeURIComponent(encodedLabel ?? "");
+        const labels = state.labels.get(Number(number)) ?? [];
+        if (!labels.includes(label)) return { status: 404 };
+        const remaining = labels.filter((name) => name !== label);
+        state.labels.set(Number(number), remaining);
+        return { status: 200, body: remaining.map((name) => ({ name })) };
+      },
+    ],
+    [
+      "POST",
+      /^\/issues\/(\d+)\/comments$/,
+      ([number], { body = "" }) => {
+        if (!state.tickets.has(Number(number))) return { status: 404 };
+        // GitHub's limit for the text of a comment.
+        if (body === "" || body.length > 65_536) return { status: 422 };
+        state.comments.push({ ticket: Number(number), body });
+        return { status: 201, body: { id: state.comments.length } };
+      },
+    ],
+    [
+      "POST",
+      /^\/pulls$/,
+      (_, { title = "", body = "", head = "", base = "" }) => {
+        if (state.refusesPullRequests) return { status: 422 };
+        if (!branchExists(head) || !branchExists(base)) return { status: 422 };
+        if (title === "" || Array.from(title).length > 256)
+          return { status: 422 };
+        if (Array.from(body).length > 65_536) return { status: 422 };
+        if (openPullRequests(head).some(({ fork }) => !fork))
+          return { status: 422 };
+        const pullRequest = { title, body, head, base };
+        state.pullRequests.push(pullRequest);
+        return { status: 201, body: { html_url: urlOf(pullRequest) } };
+      },
+    ],
+  ];
+
+  function respond(
+    method: string,
+    url: string,
+    token: string,
+    body: string,
+  ): ReturnType<Handler> {
+    if (method === "POST" && url === "/graphql") return answerQuery(body);
+    const prefix = `/repos/${REPOSITORY}`;
+    const path = url.startsWith(prefix) ? url.slice(prefix.length) : "";
+    for (const [routeMethod, pattern, handler] of routes) {
+      const match = pattern.exec(path);
+      if (routeMethod !== method || !match) continue;
+      if (method !== "GET" && token !== APP_TOKEN) return { status: 403 };
+      const fields: Record<string, string> = JSON.parse(body || "{}");
+      return handler(match.slice(1), fields);
+    }
+    state.unknownRequests.push(`${method} ${url}`);
+    return { status: 404 };
+  }
+
+  const server = createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk: string) => (body += chunk));
+    request.on("end", () => {
+      const token = (request.headers.authorization ?? "").replace(
+        "Bearer ",
+        "",
+      );
+      const answer = respond(
+        request.method ?? "",
+        request.url ?? "",
+        token,
+        body,
+      );
+      response.writeHead(answer.status, { "content-type": "application/json" });
+      response.end(JSON.stringify(answer.body ?? { message: "fake GitHub" }));
+    });
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  const address = server.address();
+  if (typeof address !== "object" || !address)
+    throw new Error("The fake GitHub has no port.");
+
+  return Object.assign(state, {
+    url: `http://127.0.0.1:${address.port}`,
+    stop() {
+      server.close();
+      server.closeAllConnections();
+    },
+  });
+}
