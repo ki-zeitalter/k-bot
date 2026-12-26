@@ -7,7 +7,7 @@ import {
 } from "../agents/fake/fake-agent.ts";
 import { SCRIPT_FILE, type Script } from "../agents/fake/scenarios/scripted.ts";
 import { createFactory, type RunOptions } from "./support/factory.ts";
-import { isRelay } from "./support/relay-command.ts";
+import { isAgent, isRelay } from "./support/relay-command.ts";
 import {
   answerJson,
   modelAnswer,
@@ -17,9 +17,6 @@ import {
 
 const SECRETS = ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"];
 const NPM = "registry.npmjs.org";
-
-const isAgent = (command: string[]) =>
-  command.some((arg) => arg.endsWith("/adapter.ts"));
 
 async function runWithRelay(
   options: RunOptions & { usage?: Usage; script?: Script } = {},

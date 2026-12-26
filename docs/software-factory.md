@@ -32,9 +32,9 @@ The spend limit is a secret because logs are public and GitHub hides only secret
 - A short value such as a single digit would be hidden everywhere it occurs and make logs unreadable.
 - A tool may print a value ending in `0` without that digit, so it would no longer match and would be visible.
 
-The spend limit is an estimate and can be exceeded a little:
+The spend limit is an estimate and can be exceeded:
 
-- **Gemini**: the relay adds up what each answer used, sub-agents included, with the prices in `scripts/factory/relay/prices.ts`. It compares the sum before each call, so a run can exceed the limit by the calls that are already running. A model without a price there is refused as a setting. When Google changes a price, change that file.
+- **Gemini**: the relay adds up what each answer used, sub-agents included, with the prices in `scripts/factory/relay/prices.ts`. It compares the sum before each call and lets at most 8 paid calls run at once, so a run can exceed the limit by what 8 calls cost. Each of them can be as large as the model allows, so with a small limit the excess can be larger than the limit itself. A model without a price there is refused as a setting. When Google changes a price, change that file.
 - **Claude**: Claude Code compares its own estimate after each answer of the model. Reviews by sub-agents count, too.
 
 The agent can get less time than `FACTORY_AGENT_TIME_LIMIT_MINUTES` says. The agent stage ends 70 minutes after the job began, and the last 19 of them are reserved for saving the commits and running the checks. The agent gets what is left after building the image and installing the dependencies, so a value close to `60` is probably never fully used. The ticket says so if this stopped the agent.

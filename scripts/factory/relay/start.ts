@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { KILLED, startInSandbox } from "../sandbox.ts";
+import { API_HOST } from "./calls.ts";
 import { readReport, type RelayReport } from "./report.ts";
-
-const HOST = "generativelanguage.googleapis.com";
 
 /** The container has only this one service, so any port would do. */
 const PORT = 8080;
@@ -20,6 +19,8 @@ export type RelayEnd = RelayReport["state"] | "broken";
 export type Relay = {
   /** `<IPv4 address>:<port>`, for the firewall of the agent's container. */
   address: string;
+  /** The address as a URL, for the agent. */
+  url: string;
   /** Resolves once the relay has ended, for whatever reason. */
   ended: Promise<true>;
   /** Removes the relay and returns its last state. */
@@ -40,7 +41,7 @@ export async function startRelay(folder: string): Promise<Relay> {
     mount: folder,
     cwd: folder,
     env: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
-    hosts: [HOST],
+    hosts: [API_HOST],
     inboundPort: PORT,
     command: [
       "node",
@@ -62,9 +63,11 @@ export async function startRelay(folder: string): Promise<Relay> {
   const deadline = Date.now() + START_LIMIT_MS;
   while (Date.now() < deadline) {
     const started = readReport(report);
-    if (started)
+    if (started) {
+      const address = `${started.address}:${started.port}`;
       return {
-        address: `${started.address}:${started.port}`,
+        address,
+        url: `http://${address}`,
         ended,
         async stop() {
           container.stop();
@@ -75,6 +78,7 @@ export async function startRelay(folder: string): Promise<Relay> {
           return readReport(report)?.state ?? "broken";
         },
       };
+    }
     if (await Promise.race([ended, sleep(100, false)])) break;
   }
   container.stop();

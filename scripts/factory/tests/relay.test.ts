@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import { expect, test } from "vitest";
 import {
   answerJson,
@@ -177,6 +178,115 @@ test.each([
   expect(api.requests).toEqual([]);
 });
 
+test("the fields that Google documents for a call are passed on, in both spellings", async () => {
+  const api = await startApi(answerJson(modelAnswer("Hi", SMALL_USAGE)));
+  const relay = await startRelay(api.url);
+  const instruction = { parts: [{ text: "Be brief." }] };
+  const bodies = [
+    {
+      model: `models/${MODEL}`,
+      ...PROMPT,
+      systemInstruction: instruction,
+      tools: [OWN_TOOL],
+      toolConfig: { functionCallingConfig: { mode: "AUTO" } },
+      safetySettings: [],
+      generationConfig: { thinkingConfig: { thinkingLevel: "high" } },
+      serviceTier: "standard",
+      labels: { source: "agent" },
+      continuationToken: "AAAA",
+      store: false,
+      cacheControl: { mode: "OFF" },
+    },
+    {
+      model: MODEL,
+      ...PROMPT,
+      system_instruction: instruction,
+      tool_config: {},
+      safety_settings: [],
+      generation_config: {},
+      service_tier: "standard",
+      continuation_token: "AAAA",
+      cache_control: { mode: "OFF" },
+    },
+  ];
+
+  for (const body of bodies)
+    expect((await relay.send(PLAIN, body)).status).toBe(200);
+
+  expect(api.requests.map(({ body }): unknown => JSON.parse(body))).toEqual(
+    bodies,
+  );
+});
+
+test.each<[string, string, object, string]>([
+  [
+    "a whole call inside a count of tokens",
+    `/v1beta/models/${MODEL}:countTokens`,
+    { generateContentRequest: { ...PROMPT, tools: [{ googleSearch: {} }] } },
+    "generateContentRequest",
+  ],
+  [
+    "content that is stored at Google",
+    PLAIN,
+    { ...PROMPT, cachedContent: "cachedContents/1" },
+    "cachedContent",
+  ],
+  [
+    "a field nobody knows yet",
+    PLAIN,
+    { ...PROMPT, something_new: 1 },
+    "something_new",
+  ],
+  [
+    "both spellings of a field",
+    PLAIN,
+    { ...PROMPT, serviceTier: "standard", service_tier: "priority" },
+    "service_tier",
+  ],
+  [
+    "another model than in the address",
+    PLAIN,
+    { ...PROMPT, model: "models/gemini-4-carbon" },
+    "model",
+  ],
+])(
+  "other fields are refused, and the log names them: %s",
+  async (_name, path, body, field) => {
+    const api = await startApi(answerJson({ totalTokens: 7 }));
+    const relay = await startRelay(api.url);
+
+    const response = await relay.send(path, body);
+
+    expect(response.status).toBe(403);
+    expect(api.requests).toEqual([]);
+    await expect
+      .poll(relay.output)
+      .toMatch(new RegExp(`^Refused: .*\\b${field}\\b`, "m"));
+  },
+);
+
+test.each([
+  "::error::Hello",
+  "line\nend",
+  "costs 12345",
+  "tokens12345",
+  "a".repeat(100),
+  "",
+])(
+  "a field whose name is not a plain word is not named: '%s'",
+  async (name) => {
+    const api = await startApi(answerJson({}));
+    const relay = await startRelay(api.url);
+
+    const response = await relay.send(PLAIN, { ...PROMPT, [name]: 1 });
+
+    expect(response.status).toBe(403);
+    await expect.poll(relay.output).toContain("a field with an unusual name");
+    if (name) expect(relay.output()).not.toContain(name);
+    expect(api.requests).toEqual([]);
+  },
+);
+
 test("Google gets exactly what the relay checked", async () => {
   const api = await startApi(answerJson(modelAnswer("Hi", SMALL_USAGE)));
   const relay = await startRelay(api.url);
@@ -318,6 +428,152 @@ test("parallel calls of sub-agents exceed the limit only by those already runnin
   const refused = await Promise.all(later);
   expect(refused.map(({ status }) => status)).toEqual([403, 403]);
   expect(api.requests).toHaveLength(3);
+});
+
+/** Starts a relay whose first 8 calls, as many as may run at once, wait for `answer`. */
+async function fillRelay({
+  limit = "9.99",
+  usage = SMALL_USAGE,
+}: { limit?: string; usage?: Usage } = {}) {
+  const waiting: ServerResponse[] = [];
+  const api = await startApi((response) => waiting.push(response));
+  const relay = await startRelay(api.url, { limit });
+  const running = Array.from({ length: 8 }, () => relay.send(PLAIN, PROMPT));
+  await expect.poll(() => waiting.length).toBe(8);
+  return {
+    api,
+    relay,
+    running,
+    waiting,
+    answer: (response: ServerResponse | undefined) => {
+      if (response) answerJson(modelAnswer("Hi", usage))(response);
+    },
+  };
+}
+
+/** Time for the relay to get what was sent to it, or to pass on what it should not. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+test("at most 8 paid calls run at once, and the others follow one by one", async () => {
+  const { api, relay, running, waiting, answer } = await fillRelay();
+
+  const queued = [1, 2].map(() => relay.send(PLAIN, PROMPT));
+  await settle();
+  expect(api.requests).toHaveLength(8);
+  // What costs nothing does not wait.
+  api.answer = answerJson({ models: [] });
+  expect((await relay.send("/v1beta/models")).status).toBe(200);
+  api.answer = (response) => waiting.push(response);
+
+  answer(waiting[0]);
+  await expect.poll(() => waiting.length).toBe(9);
+  await settle();
+  expect(waiting).toHaveLength(9);
+
+  for (const response of waiting.slice(1)) answer(response);
+  await expect.poll(() => waiting.length).toBe(10);
+  answer(waiting[9]);
+  const answers = await Promise.all([...running, ...queued]);
+  expect(answers.map(({ status }) => status)).toEqual(Array(10).fill(200));
+});
+
+test("a call that waited is refused if the limit was reached in the meantime", async () => {
+  const { api, relay, running, waiting, answer } = await fillRelay({
+    limit: "0.14",
+    // 0.15 each
+    usage: { promptTokenCount: 100_000 },
+  });
+  const queued = Array.from({ length: 20 }, () => relay.send(PLAIN, PROMPT));
+  await settle();
+
+  answer(waiting[0]);
+
+  const refused = await Promise.all(queued);
+  expect(refused.map(({ status }) => status)).toEqual(Array(20).fill(403));
+  expect(await refused[0]?.text()).toContain("spend limit");
+  expect(relay.state()).toBe("limit reached");
+  expect(api.requests).toHaveLength(8);
+  for (const response of waiting.slice(1)) answer(response);
+  await Promise.all(running);
+});
+
+test("a caller that hangs up while it waits never reaches Google and makes room for the next", async () => {
+  const { api, relay, running, waiting, answer } = await fillRelay();
+  const agent = new AbortController();
+  const gone = relay
+    .send(
+      PLAIN,
+      { contents: [{ parts: [{ text: "Gone" }] }] },
+      { signal: agent.signal },
+    )
+    .catch(() => "hung up");
+  await settle();
+  const next = relay.send(PLAIN, PROMPT);
+  await settle();
+  agent.abort();
+  expect(await gone).toBe("hung up");
+  await settle();
+
+  // A single free place is enough for the next caller.
+  answer(waiting[0]);
+  await expect.poll(() => waiting.length).toBe(9);
+  for (const response of waiting.slice(1)) answer(response);
+
+  expect((await next).status).toBe(200);
+  await Promise.all(running);
+  expect(JSON.stringify(api.requests)).not.toContain("Gone");
+  expect(relay.state()).toBe("working");
+});
+
+test("a caller that hangs up while its call runs keeps its place until the answer ends", async () => {
+  const { api, relay, running, waiting, answer } = await fillRelay();
+  // One of the 8 ends, and a caller that will hang up takes its place.
+  answer(waiting[0]);
+  await running[0];
+  const agent = new AbortController();
+  const gone = relay
+    .send(PLAIN, PROMPT, { signal: agent.signal })
+    .catch(() => "hung up");
+  await expect.poll(() => waiting.length).toBe(9);
+  const next = relay.send(PLAIN, PROMPT);
+  agent.abort();
+  expect(await gone).toBe("hung up");
+  await settle();
+  expect(api.requests).toHaveLength(9);
+
+  answer(waiting[8]);
+  await expect.poll(() => waiting.length).toBe(10);
+  for (const response of [...waiting.slice(1, 8), waiting[9]]) answer(response);
+  expect((await next).status).toBe(200);
+  await Promise.all(running);
+});
+
+test("calls that Google refuses make room for those that wait", async () => {
+  const { relay, running, waiting } = await fillRelay();
+  const queued = [1, 2, 3].map(() => relay.send(PLAIN, PROMPT));
+  await settle();
+
+  for (const response of waiting.splice(0))
+    answerJson({ error: {} }, 503)(response);
+  await expect.poll(() => waiting.length).toBe(3);
+  for (const response of waiting) answerJson({ error: {} }, 503)(response);
+
+  const answers = await Promise.all([...running, ...queued]);
+  expect(answers.map(({ status }) => status)).toEqual(Array(11).fill(503));
+});
+
+test("if a running call breaks off, those that wait are refused", async () => {
+  const { api, relay, running, waiting } = await fillRelay();
+  const queued = [1, 2, 3].map(() => relay.send(PLAIN, PROMPT));
+  await settle();
+
+  for (const response of waiting) response.destroy();
+
+  const refused = await Promise.all(queued);
+  expect(refused.map(({ status }) => status)).toEqual([403, 403, 403]);
+  await Promise.all(running);
+  expect(relay.state()).toBe("usage missing");
+  expect(api.requests).toHaveLength(8);
 });
 
 test("an answer counts even if the agent hangs up", async () => {

@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
-import { hostsOf, selectedAgent } from "./agents.ts";
+import { hostsOf, secretsOf, selectedAgent, usesRelay } from "./agents.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
 import { isRegularFileIn } from "./container-files.ts";
 import { NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
@@ -70,7 +70,7 @@ async function runAgent(
   relay: Relay | undefined,
 ): Promise<SandboxResult> {
   const agent = selectedAgent();
-  const { name, settings, access } = agent;
+  const { name, settings } = agent;
 
   const template = readFileSync(
     new URL("run-prompt.md", import.meta.url),
@@ -99,10 +99,7 @@ async function runAgent(
   const container = startInSandbox({
     mount: files.agentDir,
     cwd: files.repo,
-    env: [
-      ...Object.keys(settings),
-      ...(access === "relay" ? [] : access.shared),
-    ],
+    env: [...Object.keys(settings), ...secretsOf(agent)],
     hosts: [...hostsOf(agent), NPM_REGISTRY],
     ...(relay && { relay: relay.address }),
     timeLimitMs: time.limitMs,
@@ -117,7 +114,7 @@ async function runAgent(
       outputs.transcript,
       "--outcome",
       outputs.outcome,
-      ...(relay ? ["--relay", `http://${relay.address}`] : []),
+      ...(relay ? ["--relay", relay.url] : []),
     ],
   });
   void relay?.ended.then(container.stop);
@@ -147,7 +144,7 @@ const RELAY_OUTCOMES: Record<Exclude<RelayEnd, "working">, AgentRun> = {
 /** Lets the agent work, with the relay beside it if it uses one. Returns the outcome so far. */
 async function letAgentWork(run: Run): Promise<AgentRun> {
   let relay: Relay | undefined;
-  if (selectedAgent().access === "relay") {
+  if (usesRelay(selectedAgent())) {
     try {
       relay = await startRelay(files.relay);
     } catch (error) {

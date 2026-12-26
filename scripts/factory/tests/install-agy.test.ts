@@ -14,16 +14,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
+import { writeBashScript } from "./support/bash-script.ts";
 
 const FACTORY = fileURLToPath(
   new URL("../../../.devcontainer/factory/", import.meta.url),
 );
 const X64 = "agy_cli_linux_x64.tar.gz";
 const ARM64 = "agy_cli_linux_arm64.tar.gz";
-
-function script(file: string, body: string): void {
-  writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
-}
 
 /** Installs an archive with a fake `agy`. `checksums` gets the archive's real checksum. */
 function install(architecture: string, checksums: (sha256: string) => string) {
@@ -32,7 +29,7 @@ function install(architecture: string, checksums: (sha256: string) => string) {
   const bin = join(dir, "bin");
   mkdirSync(bin);
 
-  script(join(dir, "antigravity"), "echo fake agy");
+  writeBashScript(join(dir, "antigravity"), "echo fake agy");
   const archive = join(dir, "archive.tar.gz");
   spawnSync("tar", ["-czf", archive, "-C", dir, "antigravity"]);
   const sha256 = createHash("sha256")
@@ -41,9 +38,9 @@ function install(architecture: string, checksums: (sha256: string) => string) {
 
   copyFileSync(join(FACTORY, "install-agy.sh"), join(dir, "install-agy.sh"));
   writeFileSync(join(dir, "agy-checksums"), checksums(sha256));
-  script(join(bin, "dpkg"), `echo ${architecture}`);
+  writeBashScript(join(bin, "dpkg"), `echo ${architecture}`);
   // Copies the archive to the file after `-o`.
-  script(
+  writeBashScript(
     join(bin, "curl"),
     `echo "$@" > ${dir}/curl.log
 while [[ "$1" != -o ]]; do shift; done
