@@ -87,19 +87,27 @@ function parseBody(text: string): JsonObject {
   throw new Refusal("The body is not a JSON object.", 400, "INVALID_ARGUMENT");
 }
 
+/** Without a path if the address is not valid. */
+function readAddress(address: string): { path: string; query: string } {
+  const base = "http://relay";
+  if (!URL.canParse(address, base)) return { path: "", query: "" };
+  const { pathname, searchParams } = new URL(address, base);
+  const query = new URLSearchParams(
+    [...searchParams].filter(([name]) => QUERY.includes(name)),
+  );
+  return {
+    path: pathname,
+    query: query.size > 0 ? `?${query.toString()}` : "",
+  };
+}
+
 /** Throws a `Refusal` if the request is not a plain model call. */
 export function readCall(method: string, address: string, text: string): Call {
-  const base = "http://relay";
-  const url = URL.canParse(address, base) ? new URL(address, base) : undefined;
-  const query = new URLSearchParams(
-    [...(url?.searchParams ?? [])].filter(([name]) => QUERY.includes(name)),
-  );
-  const path = `${url?.pathname ?? ""}${query.size > 0 ? `?${query.toString()}` : ""}`;
+  const { path, query } = readAddress(address);
+  if (method === "GET" && LIST.test(path))
+    return { method, path: path + query, name: "list of models" };
 
-  if (url && method === "GET" && LIST.test(url.pathname))
-    return { method, path, name: "list of models" };
-
-  const [, model, action] = MODEL_CALL.exec(url?.pathname ?? "") ?? [];
+  const [, model, action] = MODEL_CALL.exec(path) ?? [];
   if (!model || !action || method !== "POST")
     throw new Refusal("The relay allows only model calls.");
   if (!priceOf(model))
@@ -108,7 +116,7 @@ export function readCall(method: string, address: string, text: string): Call {
   checkBody(body);
   return {
     method,
-    path,
+    path: path + query,
     // Not the agent's text: readers of JSON disagree on names that occur twice, for example.
     body: JSON.stringify(body),
     name: `${action} with ${model}`,
