@@ -13,7 +13,8 @@
 //   Any answer, even 403, shows that the relay is reachable.
 // - It runs until SIGTERM, and one relay serves one run: a restart would forget what was spent. If it
 //   ends by itself, it is broken. The agent then gets no more answers.
-// - Its log never contains prompts, answers, the key, amounts or numbers of tokens.
+// - Its log never contains prompts, answers, the key, amounts or numbers of tokens. The only text of
+//   the agent in it is the name of a refused field, if that is a plain word.
 import { once } from "node:events";
 import {
   createServer,
@@ -27,8 +28,9 @@ import { parseArgs } from "node:util";
 import { requireEnv } from "../actions.ts";
 import { writeJson } from "../run-files.ts";
 import { hideModelKey } from "../secrets.ts";
-import { readCall, Refusal, type Call } from "./calls.ts";
+import { API_HOST, readCall, Refusal, type Call } from "./calls.ts";
 import { costsOf } from "./costs.ts";
+import { createPlaces } from "./places.ts";
 import type { RelayReport } from "./report.ts";
 
 const { values: options } = parseArgs({
@@ -36,21 +38,25 @@ const { values: options } = parseArgs({
     host: { type: "string", default: "127.0.0.1" },
     port: { type: "string" },
     report: { type: "string" },
-    api: {
-      type: "string",
-      default: "https://generativelanguage.googleapis.com",
-    },
+    api: { type: "string", default: `https://${API_HOST}` },
   },
 });
-const { report } = options;
-if (!report || !options.port)
+if (!options.report || !options.port)
   throw new Error("The relay needs --port and --report.");
+const reportFile = options.report;
 
 // A pasted key may end with a line end.
 const key = requireEnv("FACTORY_MODEL_KEY").trim();
 const limit = Number(requireEnv("FACTORY_SPEND_LIMIT_USD"));
 if (!(limit > 0 && Number.isFinite(limit)))
   throw new Error("FACTORY_SPEND_LIMIT_USD is not a valid amount.");
+
+/**
+ * How many paid calls may run at once; the others wait. What they cost is known only at their end, so
+ * this is also the number of calls by which a run can exceed the limit.
+ */
+const MAX_PAID_CALLS = 8;
+const paidCalls = createPlaces(MAX_PAID_CALLS);
 
 let state: RelayReport["state"] = "working";
 let spent = 0;
@@ -158,6 +164,25 @@ async function answerCall(call: Call, response: ServerResponse): Promise<void> {
   response.end();
 }
 
+/** For a call that has a place. It may have waited for it. */
+async function answerPaidCall(
+  call: Call,
+  response: ServerResponse,
+): Promise<void> {
+  if (response.destroyed) {
+    console.log("The agent hung up before its call began.");
+    return;
+  }
+  checkSpend();
+  try {
+    await answerCall(call, response);
+  } catch (error) {
+    // Google may have done the work, but its costs are not known.
+    if (!(error instanceof Refusal)) endRun("usage missing");
+    throw error;
+  }
+}
+
 async function handle(
   request: IncomingMessage,
   response: ServerResponse,
@@ -166,13 +191,8 @@ async function handle(
   const body = await readAll(request);
   const call = readCall(method, url, body.toString("utf8"));
   if (call.method === "POST") checkSpend();
-  try {
-    await answerCall(call, response);
-  } catch (error) {
-    // Google may have done the work, but its costs are not known.
-    if (call.paidModel && !(error instanceof Refusal)) endRun("usage missing");
-    throw error;
-  }
+  if (call.paidModel) await paidCalls.use(() => answerPaidCall(call, response));
+  else await answerCall(call, response);
 }
 
 /** The address at which others reach this relay. */
@@ -211,7 +231,7 @@ const port = typeof address === "object" && address ? address.port : 0;
 
 function writeReport(): void {
   const content: RelayReport = { state, address: reachableAddress(), port };
-  writeJson(report ?? "", content);
+  writeJson(reportFile, content);
 }
 // As the first process of a container, Node would ignore the signal.
 process.on("SIGTERM", () => process.exit());
