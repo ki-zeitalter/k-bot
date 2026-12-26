@@ -1,0 +1,83 @@
+// Runs the relay in a container of its own, next to that of an agent that uses it (ADR 0006).
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { KILLED, startInSandbox } from "../sandbox.ts";
+import { readReport, type RelayReport } from "./report.ts";
+
+const HOST = "generativelanguage.googleapis.com";
+
+/** The container has only this one service, so any port would do. */
+const PORT = 8080;
+
+/** The container's firewall tests itself before the relay starts. */
+const START_LIMIT_MS = 60_000;
+
+/** `broken` if the relay had ended by itself or left no report. */
+export type RelayEnd = RelayReport["state"] | "broken";
+
+export type Relay = {
+  /** `<IPv4 address>:<port>`, for the firewall of the agent's container. */
+  address: string;
+  /** Resolves once the relay has ended, for whatever reason. */
+  ended: Promise<true>;
+  /** Removes the relay and returns its last state. */
+  stop: () => Promise<RelayEnd>;
+};
+
+/**
+ * Starts the relay and returns once it accepts calls. It takes the model key and the spend limit
+ * from this process's environment. Its report goes to `folder`, which the agent must not see.
+ *
+ * Call it once per run: a second relay would not know what the first one has spent.
+ */
+export async function startRelay(folder: string): Promise<Relay> {
+  const report = join(folder, "report.json");
+  mkdirSync(folder, { recursive: true });
+  rmSync(report, { force: true });
+  const container = startInSandbox({
+    mount: folder,
+    cwd: folder,
+    env: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
+    hosts: [HOST],
+    inboundPort: PORT,
+    command: [
+      "node",
+      fileURLToPath(new URL("relay.ts", import.meta.url)),
+      "--host",
+      "0.0.0.0",
+      "--port",
+      String(PORT),
+      "--report",
+      report,
+    ],
+  });
+  // An error is reported by whoever waits for the result.
+  const ended = container.result.then(
+    () => true as const,
+    () => true as const,
+  );
+
+  const deadline = Date.now() + START_LIMIT_MS;
+  while (Date.now() < deadline) {
+    const started = readReport(report);
+    if (started)
+      return {
+        address: `${started.address}:${started.port}`,
+        ended,
+        async stop() {
+          container.stop();
+          const result = await container.result;
+          const worked =
+            result.ended === "when stopped" && result.exitCode === KILLED;
+          if (!worked) return "broken";
+          return readReport(report)?.state ?? "broken";
+        },
+      };
+    if (await Promise.race([ended, sleep(100, false)])) break;
+  }
+  container.stop();
+  await container.result;
+  throw new Error("The relay did not start.");
+}

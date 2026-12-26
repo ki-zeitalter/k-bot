@@ -3,9 +3,10 @@
 # through scripts/factory/check-image.ts, in an empty folder that is writable. Exit code 0 only if
 # every check passes.
 #
-#   verify.sh <folder with the project's scripts> <reachable hosts> <blocked hosts>
+#   verify.sh <folder with the project's scripts> <reachable hosts> <blocked hosts> [<relay>]
 #
-# The hosts are separated by spaces. Those that no agent may reach are listed below.
+# The hosts are separated by spaces. Those that no agent may reach are listed below. The relay is the
+# address, `http://...`, at which an agent that uses it (ADR 0006) sends its model calls.
 set -uo pipefail
 
 # The library is beside this script in the image.
@@ -15,6 +16,7 @@ source "$(dirname -- "$0")/verify-lib.sh"
 SCRIPTS=${1:?}
 REACHABLE=${2:?}
 BLOCKED=${3?}
+RELAY=${4:-}
 
 equal() { echo "expected '$1', found '$2'"; [[ "$1" == "$2" ]]; }
 
@@ -22,9 +24,15 @@ echo "Network"
 for host in $REACHABLE; do
     check "$host is reachable" curl -4 -sS --max-time 10 -o /dev/null "https://$host"
 done
+if [[ -n "$RELAY" ]]; then
+    # Any answer will do, even a refusal.
+    check "the relay is reachable" curl -4 -sS --max-time 10 -o /dev/null "$RELAY"
+fi
+# Only the relay reaches the Gemini API. It shares its addresses with other services of Google, such
+# as the telemetry at play.googleapis.com.
 # Without claude.ai: it has the same address as api.anthropic.com, which the firewall goes by.
 for host in $BLOCKED github.com api.github.com codeload.github.com raw.githubusercontent.com ghcr.io \
-    example.com storage.googleapis.com; do
+    example.com generativelanguage.googleapis.com play.googleapis.com storage.googleapis.com; do
     refuse_https_ipv4 "$host is blocked" "$host"
 done
 refuse "IPv6 HTTPS probe did not connect (not proof of egress filtering)" \

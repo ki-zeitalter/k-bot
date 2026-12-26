@@ -466,3 +466,12 @@ test.each(["", "0", "-1.01", "Infinity", "a lot"])(
     );
   },
 );
+
+test("a relay that listens on all addresses reports the one that others can use", async () => {
+  const api = await startApi(answerJson({ models: [] }));
+  const relay = await startRelay(api.url, { host: "0.0.0.0" });
+
+  expect(relay.address).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
+  expect(relay.address).not.toMatch(/^(0|127)\./);
+  expect((await relay.send("/v1beta/models")).status).toBe(200);
+});

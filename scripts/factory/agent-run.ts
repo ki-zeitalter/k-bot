@@ -5,11 +5,12 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
-import { selectedAgent } from "./agents.ts";
+import { hostsOf, selectedAgent } from "./agents.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
 import { isRegularFileIn } from "./container-files.ts";
-import { SCRIPTS_DIR } from "./image.ts";
+import { NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
 import { forLog } from "./log.ts";
+import { startRelay, type Relay, type RelayEnd } from "./relay/start.ts";
 import { parseResult, resultSchema } from "./result.ts";
 import {
   readRun,
@@ -18,7 +19,7 @@ import {
   type AgentRun,
   type Run,
 } from "./run-files.ts";
-import { runInSandbox, type SandboxResult } from "./sandbox.ts";
+import { runInSandbox, startInSandbox, type SandboxResult } from "./sandbox.ts";
 import { requireSecrets } from "./secrets.ts";
 import {
   agentTime,
@@ -53,16 +54,23 @@ async function installDependencies(): Promise<boolean> {
  * Starts the agent's adapter, `agents/<name>/adapter.ts`, in the agent's repo in the container.
  *
  * - In: the prompt, which also names the schema of the result file, and the settings that
- *   `agents.ts` lists for the agent, as variables.
+ *   `agents.ts` lists for the agent, as variables. An agent that uses the relay gets its address as
+ *   `--relay http://<address>:<port>`, but neither the model key nor the spend limit.
  * - Out: local commits on `HEAD`; the result file, which the agent writes; the transcript, written
  *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit) or
  *   `error`. Between `done` and `gave up`, the result file decides. All of this is written where the
  *   agent could change it, so the texts for GitHub say that the adapter reported it.
  * - It prints neither the transcript nor costs, because its output goes to the public log.
- * - The time limit is enforced here: it ends the adapter without a warning.
+ * - The time limit is enforced here: it ends the adapter without a warning. So does the end of the
+ *   relay, without which the agent cannot go on.
  */
-async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
-  const { name, ...agent } = selectedAgent();
+async function runAgent(
+  run: Run,
+  time: AgentTime,
+  relay: Relay | undefined,
+): Promise<SandboxResult> {
+  const agent = selectedAgent();
+  const { name, settings, access } = agent;
 
   const template = readFileSync(
     new URL("run-prompt.md", import.meta.url),
@@ -88,11 +96,15 @@ async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
   );
   writeJson(files.resultSchema, resultSchema);
 
-  return runInSandbox({
+  const container = startInSandbox({
     mount: files.agentDir,
     cwd: files.repo,
-    env: [...Object.keys(agent.settings), ...agent.shared],
-    hosts: agent.hosts,
+    env: [
+      ...Object.keys(settings),
+      ...(access === "relay" ? [] : access.shared),
+    ],
+    hosts: [...hostsOf(agent), NPM_REGISTRY],
+    ...(relay && { relay: relay.address }),
     timeLimitMs: time.limitMs,
     command: [
       "node",
@@ -105,8 +117,65 @@ async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
       outputs.transcript,
       "--outcome",
       outputs.outcome,
+      ...(relay ? ["--relay", `http://${relay.address}`] : []),
     ],
   });
+  void relay?.ended.then(container.stop);
+  return container.result;
+}
+
+/**
+ * What it means if the relay did not work to the end. This counts more than anything from the agent's
+ * container.
+ */
+const RELAY_OUTCOMES: Record<Exclude<RelayEnd, "working">, AgentRun> = {
+  "limit reached": {
+    outcome: "limit reached",
+    reason: "The spend limit was reached: the relay refused a model call.",
+  },
+  "usage missing": {
+    outcome: "error",
+    reason:
+      "The relay ended the run, because the costs of an answer of the model are not known.",
+  },
+  broken: {
+    outcome: "error",
+    reason: "The relay broke, through which the agent reaches its model.",
+  },
+};
+
+/** Lets the agent work, with the relay beside it if it uses one. Returns the outcome so far. */
+async function letAgentWork(run: Run): Promise<AgentRun> {
+  let relay: Relay | undefined;
+  if (selectedAgent().access === "relay") {
+    try {
+      relay = await startRelay(files.relay);
+    } catch (error) {
+      console.error(forLog(messageOf(error)));
+      return { outcome: "error", reason: "The relay did not start." };
+    }
+  }
+  let ended: SandboxResult["ended"];
+  let relayEnd: RelayEnd = "working";
+  let time: AgentTime | undefined;
+  try {
+    // Only now, because the start of the relay took time, too.
+    time = agentTime();
+    if (!time)
+      return {
+        outcome: "error",
+        reason:
+          "The job had no time left for the agent, because the steps before it took too long.",
+      };
+    ({ ended } = await runAgent(run, time, relay));
+  } finally {
+    if (relay) relayEnd = await relay.stop();
+  }
+  await collectTranscript();
+  await collectCommits(run);
+  return relayEnd === "working"
+    ? readOutcome(ended, time)
+    : RELAY_OUTCOMES[relayEnd];
 }
 
 /** Copies the agent's commits out of the container, without running git in its repo outside. */
@@ -199,17 +268,7 @@ async function work(run: Run): Promise<AgentRun> {
       outcome: "error",
       reason: "The dependencies could not be installed.",
     };
-  const time = agentTime();
-  if (!time)
-    return {
-      outcome: "error",
-      reason:
-        "The job had no time left for the agent, because the steps before it took too long.",
-    };
-  const { ended } = await runAgent(run, time);
-  await collectTranscript();
-  await collectCommits(run);
-  return checkWork(run, readOutcome(ended, time));
+  return checkWork(run, await letAgentWork(run));
 }
 
 function messageOf(error: unknown): string {

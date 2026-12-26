@@ -22,6 +22,8 @@ The three stages and the unrestricted agent inside the sandbox stay as ADR 0003 
 - When in doubt, the relay stops the run. A model without a price is refused. If the costs of an answer are not known, because it has no usage or broke off, all further calls are refused.
 - A run can exceed the limit by the calls that are already running.
 - The relay reports the limit to the run script in a file that the agent cannot reach. It reports it only once it has refused a call, because an agent that finished with its last allowed call was not stopped.
+- The relay's container has an address of its own. The firewall of the agent's container opens exactly that address and port. The relay's own firewall opens only the Gemini API, not npm.
+- The fake agent uses the relay, too, so that runs without a model key show that it works.
 - Tools that run at Google, such as web search, are refused, because our firewall does not count there. For the same reason, so are files that a call names by their address.
 - Only Google's Standard tier is allowed, because the others have other prices.
 - The price table is in this repo and has to be kept up to date by hand. Google's list prices are public; our limit is not, and neither it nor amounts or token counts appear in the relay's log.

@@ -10,7 +10,7 @@ export const CONTAINER_LABEL = "k-bot-factory-container";
 /** Exit code if the container did not run its command; also used by docker and the entrypoint. */
 export const NOT_STARTED = 125;
 
-/** The only host that every container of a run may reach: for `npm ci` and new packages. */
+/** The host that every container of a run but the relay's may reach: for `npm ci` and new packages. */
 export const NPM_REGISTRY = "registry.npmjs.org";
 
 /** The variable from which the image's entrypoint takes the hosts the container may reach. */

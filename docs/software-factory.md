@@ -1,6 +1,6 @@
 # Software Factory
 
-The software factory builds a spec ticket without a human present. The code owner applies the label `factory:implement`; a run on GitHub Actions builds the ticket in a firewalled container and opens a PR, which the code owner reviews and merges. The reasons behind the design are in ADRs [0003](adr/0003-factory-runs-in-three-stages.md), [0004](adr/0004-factory-acts-as-one-github-app.md) and [0005](adr/0005-runs-trust-text-by-author.md).
+The software factory builds a spec ticket without a human present. The code owner applies the label `factory:implement`; a run on GitHub Actions builds the ticket in a firewalled container and opens a PR, which the code owner reviews and merges. The reasons behind the design are in ADRs [0003](adr/0003-factory-runs-in-three-stages.md), [0004](adr/0004-factory-acts-as-one-github-app.md), [0005](adr/0005-runs-trust-text-by-author.md) and [0006](adr/0006-relay-between-gemini-and-google.md).
 
 - [Settings](#settings)
 - [Setup](#setup)
@@ -24,7 +24,7 @@ The names are fixed, because the workflow and scripts use them. All values are s
 | `FACTORY_APP_CLIENT_ID`            | repository variable | Identifies the GitHub App; not confidential      | The App's client ID (not its numeric App ID)                                                             |
 | `FACTORY_AGENT`                    | repository variable | Agent that does the work                         | `claude` or `fake`                                                                                       |
 | `FACTORY_MODEL`                    | repository variable | Model the agent uses; the fake agent ignores it  | For `claude`: a full Claude model ID, such as `claude-opus-5-6`                                          |
-| `FACTORY_FAKE_SCENARIO`            | repository variable | What the fake agent does; other agents ignore it | `success`, `failed-checks` or `refused-change`                                                           |
+| `FACTORY_FAKE_SCENARIO`            | repository variable | What the fake agent does; other agents ignore it | `success`, `failed-checks`, `refused-change` or `calls-relay`                                            |
 | `FACTORY_AGENT_TIME_LIMIT_MINUTES` | repository variable | Time after which the agent is stopped            | Whole number from `1` to `60`                                                                            |
 
 The spend limit is a secret because logs are public and GitHub hides only secrets in them. GitHub hides exact matches of the stored text, which explains its format:
@@ -108,7 +108,7 @@ Create the key first: GitHub may refuse to install an App that has none.
    - **Scope**: the workspace `k-bot-factory`, not **Organization**
 6. The Console shows the key only once. Copy it straight into a new environment secret of `factory` named `FACTORY_MODEL_KEY`.
 
-While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` instead, for example from `openssl rand -hex 24`. It is enough for runs with the fake agent.
+While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` instead, for example from `openssl rand -hex 24`. It is enough for runs with the fake agent, also for the scenario `calls-relay`: Google then refuses its two model calls, and the transcript shows the status of its answers. With a real Gemini key, they would cost a little.
 
 ### 4. Add the Actions settings
 
@@ -238,7 +238,10 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 
 1. **Trust check**: decides whether the run starts at all. A second run for the same ticket then waits until the first has ended; runs for different tickets work in parallel. Only one run per ticket can wait: a third replaces it.
 2. **Prepare**: reads the ticket, or refuses it.
-3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers. Only the agent's own container reaches the hosts that `scripts/factory/agents.ts` lists for the agent, such as its model's API; all containers reach the npm registry, and nothing else.
+3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers. They reach the npm registry, and nothing else, with these exceptions:
+
+   - **An agent with access of its own**, such as Claude: its container also reaches the hosts that `scripts/factory/agents.ts` lists for it.
+   - **An agent that uses the relay**, such as the fake agent: while it works, the relay runs in a second container, which reaches only the Gemini API and alone has the model key and the spend limit. The agent's container also reaches the relay. If the relay does not start, breaks or cannot tell what an answer cost, the run ends as `error`.
 
    The agent follows `scripts/factory/run-prompt.md`, which names the skills it has to read and wins over them. Claude Code gets the model key, but the commands it runs do not get it in their environment; a command that searches for it can still find it. It loads neither the settings in `.claude/` nor any `CLAUDE.md`, because they are for work in the Agent Dev Container, and it has no web search, which would bypass the firewall.
 
@@ -290,7 +293,7 @@ The run explains itself in a comment on the ticket and never tries again by itse
 | `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
 | `refused changes` | The agent changed files that only humans may change. See below                                         |
 
-The spend limit and errors of the agent are reported from inside the container, where a manipulated agent could fake them. That gains it a wrong reason on the ticket, but never a PR.
+For an agent with a relay, the relay reports the spend limit, and the agent cannot change that report. Everything else about limits and errors comes from inside the agent's container, except for the time limit, and a manipulated agent could fake it. That gains it a wrong reason on the ticket, but never a PR.
 
 If the agent committed anything, the commits are on the branch `factory/<ticket number>`, and you can continue there by hand. Otherwise nothing is pushed, and a branch with that name is from an earlier run. A new run always starts from the current `main` and replaces the branch.
 
