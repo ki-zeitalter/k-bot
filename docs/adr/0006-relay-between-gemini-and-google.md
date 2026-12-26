@@ -20,11 +20,13 @@ The three stages and the unrestricted agent inside the sandbox stay as ADR 0003 
 ## Consequences
 
 - When in doubt, the relay stops the run. A model without a price is refused. If the costs of an answer are not known, because it has no usage or broke off, all further calls are refused.
-- A run can exceed the limit by the calls that are already running.
+- A run can still exceed the limit. What a call costs is known only at its end, so the relay compares the sum with the limit before each call and lets at most 8 paid calls run at once. The others wait and are checked again before they start. The excess is therefore at most what 8 calls cost, but each of them can be as large as the model allows, so with a small limit it can be more than the limit itself.
+- A call whose answer never ends keeps its place among the 8 until the agent's time limit, because the relay has no time limit of its own.
 - The relay reports the limit to the run script in a file that the agent cannot reach. It reports it only once it has refused a call, because an agent that finished with its last allowed call was not stopped.
 - The relay's container has an address of its own. The firewall of the agent's container opens exactly that address and port. The relay's own firewall opens only the Gemini API, not npm.
 - The fake agent uses the relay, too, so that runs without a model key show that it works.
 - Tools that run at Google, such as web search, are refused, because our firewall does not count there. For the same reason, so are files that a call names by their address.
+- A call may have only the top-level fields that Google documented in December 2026, without those that lead around these checks. If `agy` starts to use a new one, its calls are refused until the list in `scripts/factory/relay/calls.ts` has it; the log names the field.
 - Only Google's Standard tier is allowed, because the others have other prices.
 - The price table is in this repo and has to be kept up to date by hand. Google's list prices are public; our limit is not, and neither it nor amounts or token counts appear in the relay's log.
 - From 2027-01-12, Google charges for writing to its cache, but was not found to report how much was written. The relay then counts all input that was not read from the cache as written, and may stop a run a little early.
