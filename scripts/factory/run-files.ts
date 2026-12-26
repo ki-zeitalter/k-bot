@@ -52,6 +52,8 @@ export function runFiles() {
     checksRepo: join(dir, "checks"),
     /** The starting commit, for running its tests; the agent cannot see it either. */
     startRepo: join(dir, "start"),
+    /** For the relay's report, which the agent cannot see. */
+    relay: join(dir, "relay"),
     /** Publish's own clone. */
     publishRepo: join(dir, "publish.git"),
     /** What the agent did, without cost figures; missing if there is none. May hold the model key. */

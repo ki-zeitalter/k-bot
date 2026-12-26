@@ -7,6 +7,12 @@
 # Allowed outbound: loopback, DNS to the container's resolvers and TCP 443 to the allowlisted
 # hosts. The gateway (the way to the host) and everything else, including all IPv6, is rejected.
 # Allowed inbound: replies, and the Vite dev server port published to the host's loopback.
+#
+# The factory's containers (ADRs 0003 and 0006) change this with two variables for `init`:
+#
+#   FIREWALL_RELAY         <IPv4 address>:<port> of the relay, which is also allowed outbound
+#   FIREWALL_INBOUND_PORT  replaces the dev server port; empty for none
+#
 # Uses only our own nftables table, so the engine's DNS rules (Docker's 127.0.0.11) stay
 # untouched. Works with Docker and Podman.
 set -euo pipefail
@@ -15,7 +21,8 @@ LIB=$(cd -- "$(dirname -- "$0")" && pwd -P)
 TABLE="inet agent_egress"
 ALLOWLIST=$LIB/firewall-allowlist.txt
 RESOLV_CONF=${FIREWALL_RESOLV_CONF:-/etc/resolv.conf}
-DEV_SERVER_PORT=5173
+RELAY=${FIREWALL_RELAY:-}
+INBOUND_PORT=${FIREWALL_INBOUND_PORT-5173}
 
 [[ -r "$ALLOWLIST" ]] || { echo "firewall: cannot read allowlist $ALLOWLIST" >&2; exit 1; }
 
@@ -56,8 +63,30 @@ any_allowlisted_host_reachable() {
     return 1
 }
 
+# Prints the rule that allows connections to the relay, if there is one.
+relay_rule() {
+    [[ -n "$RELAY" ]] || return 0
+    [[ "$RELAY" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3}):([0-9]{1,5})$ ]] || {
+        echo "firewall: FIREWALL_RELAY is not an IPv4 address and a port" >&2
+        return 1
+    }
+    echo "ip daddr ${BASH_REMATCH[1]} tcp dport ${BASH_REMATCH[3]} accept"
+}
+
+# Prints the rule that lets others connect to this container, if they may.
+inbound_rule() {
+    [[ -n "$INBOUND_PORT" ]] || return 0
+    [[ "$INBOUND_PORT" =~ ^[0-9]{1,5}$ ]] || {
+        echo "firewall: FIREWALL_INBOUND_PORT is not a port" >&2
+        return 1
+    }
+    echo "tcp dport $INBOUND_PORT accept"
+}
+
 init() {
-    local resolvers gateway
+    local resolvers gateway allow_relay allow_inbound
+    allow_relay=$(relay_rule)
+    allow_inbound=$(inbound_rule)
     resolvers=$(awk '/^nameserver/ && $2 ~ /^[0-9.]+$/ {print $2}' "$RESOLV_CONF" | paste -sd, -)
     gateway=$(ip -4 route show default | awk '{print $3; exit}')
     [[ -n "$resolvers" && -n "$gateway" ]] || {
@@ -77,13 +106,14 @@ table $TABLE {
         ip daddr { $resolvers } tcp dport 53 accept
         ip daddr $gateway reject with icmpx type admin-prohibited
         ip daddr @allowed_v4 tcp dport 443 accept
+        $allow_relay
         reject with icmpx type admin-prohibited
     }
     chain input {
         type filter hook input priority 0; policy drop;
         iif "lo" accept
         ct state established,related accept
-        tcp dport $DEV_SERVER_PORT accept
+        $allow_inbound
     }
 }
 RULES
@@ -100,7 +130,7 @@ RULES
         echo "firewall: self-test failed, no allowlisted host is reachable" >&2
         exit 1
     fi
-    echo "firewall: active (resolvers $resolvers, gateway $gateway blocked, $count allowlisted addresses, inbound tcp/$DEV_SERVER_PORT)"
+    echo "firewall: active (resolvers $resolvers, gateway $gateway blocked, $count allowlisted addresses, inbound tcp/${INBOUND_PORT:-none}${RELAY:+, relay $RELAY})"
 }
 
 case "${1:-}" in

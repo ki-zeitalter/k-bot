@@ -82,7 +82,7 @@ export async function startApi(answer: Answer) {
 /** Starts the relay as the program that it is, on a day with known prices. */
 export async function startRelay(
   apiUrl: string,
-  { limit = "9.99", today = "2026-12-26" } = {},
+  { limit = "9.99", today = "2026-12-26", host = "127.0.0.1" } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "factory-relay-"));
   const reportFile = join(dir, "report.json");
@@ -93,6 +93,8 @@ export async function startRelay(
       "--import",
       `data:text/javascript,${encodeURIComponent(setDate)}`,
       fileURLToPath(new URL("../../relay/relay.ts", import.meta.url)),
+      "--host",
+      host,
       "--port",
       "0",
       "--report",
@@ -115,16 +117,18 @@ export async function startRelay(
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const readReport = (): { state: string; port: number } =>
+  const readReport = (): { state: string; address: string; port: number } =>
     JSON.parse(readFileSync(reportFile, "utf8"));
   while (!existsSync(reportFile) || readFileSync(reportFile, "utf8") === "") {
     if (relay.exitCode !== null) throw new Error(`No relay: ${output}`);
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  const url = `http://127.0.0.1:${readReport().port}`;
+  const { address, port } = readReport();
+  const url = `http://${address}:${port}`;
 
   return {
     url,
+    address,
     state: () => readReport().state,
     /** Everything that the relay wrote to its log and its report. */
     output: () => output + readFileSync(reportFile, "utf8"),

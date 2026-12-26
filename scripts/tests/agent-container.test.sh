@@ -120,6 +120,26 @@ cp "$TMP/allowlist" "$LIB/firewall-allowlist.txt"
 run_firewall refresh
 expect "refresh re-adds addresses without replacing the ruleset" \
     test "$STATUS" -eq 0 -a ! -s "$TMP/fw.rules" -a -n "$(grep -F 'nft add element' "$TMP/fw.log")"
+# The factory's containers (.devcontainer/factory/entrypoint.sh) set these variables.
+expect "without a relay, no rule but that of the allowlist opens a connection" \
+    test "$(run_firewall init; grep -cE '^ *ip daddr .*tcp dport .*accept' "$TMP/fw.rules")" -eq 2
+run_firewall init FIREWALL_RELAY=172.17.0.2:8080
+expect "a relay is reachable at exactly its address and port" \
+    test "$STATUS" -eq 0 -a "$(grep -F 172.17.0.2 "$TMP/fw.rules" | xargs)" = "ip daddr 172.17.0.2 tcp dport 8080 accept"
+expect "the gateway stays rejected before the relay is allowed" \
+    test "$(grep -nF 'ip daddr 10.89.0.1 reject' "$TMP/fw.rules" | cut -d: -f1)" -lt "$(grep -nF 172.17.0.2 "$TMP/fw.rules" | cut -d: -f1)"
+for bad in 172.17.0.2 172.17.0.0/16:8080 relay:8080 '172.17.0.2:8080 accept' $'172.17.0.2:80\nx' 172.17.0.2:; do
+    run_firewall init "FIREWALL_RELAY=$bad"
+    expect "init fails closed for the relay '${bad//$'\n'/ }'" test "$STATUS" -ne 0 -a ! -s "$TMP/fw.rules"
+done
+run_firewall init FIREWALL_INBOUND_PORT=8080
+expect "another inbound port replaces that of the dev server" \
+    test "$STATUS" -eq 0 -a "$(grep -E '^ *tcp dport' "$TMP/fw.rules" | xargs)" = "tcp dport 8080 accept"
+run_firewall init FIREWALL_INBOUND_PORT=
+expect "without an inbound port, nobody can connect" \
+    test "$STATUS" -eq 0 -a -z "$(grep -E '^ *tcp dport' "$TMP/fw.rules")"
+run_firewall init "FIREWALL_INBOUND_PORT=8080 accept"
+expect "init fails closed for an invalid inbound port" test "$STATUS" -ne 0 -a ! -s "$TMP/fw.rules"
 run_firewall bogus
 expect "rejects unknown commands" test "$STATUS" -eq 64
 

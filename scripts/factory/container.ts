@@ -19,6 +19,8 @@ const { values, positionals: command } = parseArgs({
     cwd: { type: "string" },
     env: { type: "string", multiple: true, default: [] },
     host: { type: "string", multiple: true, default: [] },
+    relay: { type: "string" },
+    "inbound-port": { type: "string" },
   },
   allowPositionals: true,
 });
@@ -29,6 +31,11 @@ if (!mount || !cwd || command.length === 0)
   );
 
 const name = `k-bot-factory-${randomUUID()}`;
+
+/** The arguments for a variable of the firewall, described in .devcontainer/firewall.sh. */
+function firewallOption(variable: string, value: string | undefined) {
+  return value === undefined ? [] : ["--env", `${variable}=${value}`];
+}
 
 /** Whether the container exists. If docker does not answer, it might. */
 function mayExist(): boolean {
@@ -69,6 +76,8 @@ const client = spawn(
     cwd,
     "--env",
     hostsVariable(values.host),
+    ...firewallOption("FIREWALL_RELAY", values.relay),
+    ...firewallOption("FIREWALL_INBOUND_PORT", values["inbound-port"]),
     // Only the names: docker takes the values from its own environment.
     ...values.env.flatMap((variable) => ["--env", variable]),
     IMAGE,

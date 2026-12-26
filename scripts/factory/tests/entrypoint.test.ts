@@ -39,7 +39,9 @@ function runEntrypoint(
   writeFileSync(allowlist, "github.com\n");
   script(
     join(dir, "firewall.sh"),
-    `echo "firewall $1:" $(cat ${allowlist}) >> ${logFile}; exit ${firewallStatus}`,
+    `echo "firewall $1:" $(cat ${allowlist}) >> ${logFile}
+[[ "$1" == init ]] && echo "relay '\${FIREWALL_RELAY-unset}', inbound '\${FIREWALL_INBOUND_PORT-unset}'" >> ${logFile}
+exit ${firewallStatus}`,
   );
   script(
     join(bin, "setpriv"),
@@ -71,7 +73,7 @@ test("the command runs without privileges once the firewall is up, and its exit 
   expect(status).toBe(7);
   expect(stdout).toContain("in /home/dev");
   expect(log[0]).toBe("firewall init:");
-  expect(log[1]).toMatch(
+  expect(log[2]).toMatch(
     /^setpriv --reuid=1001 --regid=1001 --clear-groups --inh-caps=-all /,
   );
 });
@@ -82,7 +84,7 @@ test("without the firewall the command does not run", () => {
   expect(status).toBe(125);
   expect(stdout).not.toContain("ran");
   expect(stderr).toContain("the firewall did not start");
-  expect(log).toEqual(["firewall init:"]);
+  expect(log.join("\n")).not.toContain("setpriv");
 });
 
 test("the firewall allows the hosts of this container and no others", () => {
@@ -98,4 +100,21 @@ test("a container without hosts does not get those of the Agent Dev Container", 
   const { log } = runEntrypoint(0, ["true"]);
 
   expect(log[0]).toBe("firewall init:");
+});
+
+test("the firewall gets the relay and the inbound port, but the command does not see them", () => {
+  const { stdout, log } = runEntrypoint(0, ["env"], {
+    FIREWALL_RELAY: "172.17.0.2:8080",
+    FIREWALL_INBOUND_PORT: "8080",
+  });
+
+  expect(log[1]).toBe("relay '172.17.0.2:8080', inbound '8080'");
+  expect(stdout).not.toContain("FIREWALL_");
+});
+
+test("nobody can connect to a container that did not ask for it", () => {
+  const { log } = runEntrypoint(0, ["true"]);
+
+  // Unset would open the port of the Agent Dev Container.
+  expect(log[1]).toBe("relay '', inbound ''");
 });

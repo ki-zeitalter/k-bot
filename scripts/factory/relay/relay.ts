@@ -22,6 +22,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as requestHttps } from "node:https";
+import { networkInterfaces } from "node:os";
 import { parseArgs } from "node:util";
 import { requireEnv } from "../actions.ts";
 import { writeJson } from "../run-files.ts";
@@ -174,6 +175,16 @@ async function handle(
   }
 }
 
+/** The address at which others reach this relay. */
+function reachableAddress(): string {
+  if (options.host !== "0.0.0.0") return options.host;
+  const own = Object.values(networkInterfaces())
+    .flat()
+    .find((one) => one?.family === "IPv4" && !one.internal);
+  if (!own) throw new Error("The relay has no address that others can reach.");
+  return own.address;
+}
+
 const server = createServer((request, response) => {
   // The agent hung up.
   response.on("error", () => {});
@@ -199,7 +210,7 @@ const address = server.address();
 const port = typeof address === "object" && address ? address.port : 0;
 
 function writeReport(): void {
-  const content: RelayReport = { state, port };
+  const content: RelayReport = { state, address: reachableAddress(), port };
   writeJson(report ?? "", content);
 }
 // As the first process of a container, Node would ignore the signal.

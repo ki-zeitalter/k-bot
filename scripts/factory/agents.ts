@@ -1,16 +1,28 @@
 import { requireEnv } from "./actions.ts";
 
+/** How an agent reaches its model, apart from the npm registry the only thing it reaches. */
+type Access =
+  /**
+   * Through the relay (ADR 0006), which alone gets the model key and the spend limit. The adapter
+   * gets the relay's address with `--relay`.
+   */
+  | "relay"
+  /** By itself. */
+  | {
+      /** Settings that the run needs anyway, and that its adapter gets, too. */
+      shared: string[];
+      /**
+       * The hosts the agent needs, usually its model's API. Only the agent's own container may reach
+       * them, on TCP 443. Never add GitHub: the agent must not reach it.
+       */
+      hosts: string[];
+    };
+
 /** What the factory has to know about an agent, apart from its adapter `agents/<name>/adapter.ts`. */
 type Agent = {
   /** The settings that only this agent needs, with their permitted values. */
   settings: Record<string, RegExp>;
-  /** Settings that the run needs anyway, and that its adapter gets, too. */
-  shared: string[];
-  /**
-   * The hosts the agent needs, usually its model's API. Only the agent's own container may reach
-   * them, on TCP 443. Never add GitHub: the agent must not reach it.
-   */
-  hosts: string[];
+  access: Access;
 };
 
 /** The agents that FACTORY_AGENT can name. */
@@ -19,8 +31,10 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
     "claude",
     {
       settings: { FACTORY_MODEL: /^\S+$/ },
-      shared: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
-      hosts: ["api.anthropic.com"],
+      access: {
+        shared: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
+        hosts: ["api.anthropic.com"],
+      },
     },
   ],
   [
@@ -28,13 +42,19 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
     {
       // Tests use more scenarios, but they do not check the settings.
       settings: {
-        FACTORY_FAKE_SCENARIO: /^(success|failed-checks|refused-change)$/,
+        FACTORY_FAKE_SCENARIO:
+          /^(success|failed-checks|refused-change|calls-relay)$/,
       },
-      shared: [],
-      hosts: [],
+      // It needs no model, but shows in every run that the relay works.
+      access: "relay",
     },
   ],
 ]);
+
+/** The hosts that an agent's container may reach by itself, without the npm registry. */
+export function hostsOf({ access }: Agent): string[] {
+  return access === "relay" ? [] : access.hosts;
+}
 
 /** The agent that FACTORY_AGENT names. */
 export function selectedAgent(): Agent & { name: string } {

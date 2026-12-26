@@ -4,13 +4,12 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
-import { createFactory } from "./support/factory.ts";
+import { createFactory, type ContainerEvent } from "./support/factory.ts";
+import { isRelay } from "./support/relay-command.ts";
 
 const DEVCONTAINER = new URL("../../../.devcontainer/", import.meta.url);
 
-type Container = { command: string[]; hosts: string[] };
-
-const isAgent = ({ command }: Container) =>
+const isAgent = ({ command }: ContainerEvent) =>
   command.some((arg) => arg.endsWith("/adapter.ts"));
 
 test.each([
@@ -26,7 +25,10 @@ test.each([
     });
 
     expect(containers.filter(isAgent).map((one) => one.hosts)).toEqual([hosts]);
-    const others = containers.filter((one) => !isAgent(one));
+    // The relay has a test of its own.
+    const others = containers.filter(
+      (one) => !isAgent(one) && !isRelay(one.command),
+    );
     const commands = others.map(({ command }) => command.join(" "));
     // Before the agent and for the checks.
     expect(commands.filter((command) => command === "npm ci")).toHaveLength(2);
@@ -37,7 +39,12 @@ test.each([
 );
 
 /** The checks of verify.sh that failed, in a container that can open connections to `open`. */
-function failedChecks(open: string[], reachable: string, blocked: string) {
+function failedChecks(
+  open: string[],
+  reachable: string,
+  blocked: string,
+  relay = "",
+) {
   const dir = mkdtempSync(join(tmpdir(), "factory-verify-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   // In the image, both are in the same folder.
@@ -47,7 +54,7 @@ function failedChecks(open: string[], reachable: string, blocked: string) {
   const address = `address() { local h; h=$(md5sum <<< "$1"); printf '10.%d.%d.%d' "0x\${h:0:2}" "0x\${h:2:2}" "0x\${h:4:2}"; }`;
   const fakes = {
     curl: `[[ "$1" == -4 ]] || exit 7
-host=\${@: -1}; host=\${host#https://}
+host=\${@: -1}; host=\${host#*://}
 [[ " ${open.join(" ")} " == *" \${host%%/*} "* ]]`,
     getent: `${address}\necho "$(address "$2") STREAM $2"`,
     // Around every attempt to open a TCP connection; the address is the last but one argument.
@@ -67,7 +74,7 @@ exit 1`,
     });
   const { stdout } = spawnSync(
     "bash",
-    [join(dir, "verify.sh"), dir, reachable, blocked],
+    [join(dir, "verify.sh"), dir, reachable, blocked, relay],
     {
       cwd: dir,
       encoding: "utf8",
@@ -107,5 +114,23 @@ test("verify.sh fails if the API of another agent is reachable", () => {
 
   expect(failed).toEqual([
     expect.stringContaining("api.example.com is blocked"),
+  ]);
+});
+
+test.each(["generativelanguage.googleapis.com", "play.googleapis.com"])(
+  "verify.sh fails if the agent's container reaches %s, whatever the agent",
+  (host) => {
+    expect(failedChecks([NPM, host], NPM, "")).toEqual([
+      expect.stringContaining(`${host} is blocked`),
+    ]);
+  },
+);
+
+test("verify.sh checks that the relay is reachable, if there is one", () => {
+  const relay = "172.17.0.2:8080";
+
+  expect(failedChecks([NPM, relay], NPM, "", `http://${relay}`)).toEqual([]);
+  expect(failedChecks([NPM], NPM, "", `http://${relay}`)).toEqual([
+    expect.stringContaining("the relay is reachable"),
   ]);
 });
