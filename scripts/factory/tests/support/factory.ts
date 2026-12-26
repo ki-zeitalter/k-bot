@@ -211,6 +211,8 @@ export async function createFactory() {
     }
 
     const attachments = join(runDir, "attachments");
+    const containerLog = join(dir, "containers.log");
+    writeFileSync(containerLog, "");
     const result = () => ({
       /** Folder with the agent's repo and files, for looking at what an agent left behind. */
       agentDir: join(runDir, "agent"),
@@ -220,6 +222,13 @@ export async function createFactory() {
       attachmentsDir: attachments,
       readAttachment: (name: string) =>
         readFileSync(join(attachments, name), "utf8"),
+      /** The containers that were started, in order, and the hosts each may reach. */
+      containers: readFileSync(containerLog, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line): { command: string[]; hosts: string[] } =>
+          JSON.parse(line),
+        ),
       /** What the stages printed, which is public on GitHub. */
       log,
     });
@@ -242,6 +251,7 @@ export async function createFactory() {
       FACTORY_AGENT: "fake",
       FACTORY_FAKE_SCENARIO: options.scenario ?? "success",
       FACTORY_SANDBOX: SANDBOX,
+      FAKE_SANDBOX_LOG: containerLog,
       FACTORY_AGENT_TIME_LIMIT_MINUTES: "60",
       // Enough for the longest time limit.
       FACTORY_DEADLINE: String(Math.floor(Date.now() / 1000) + 75 * 60),

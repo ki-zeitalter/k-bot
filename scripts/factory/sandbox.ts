@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { requireEnv } from "./actions.ts";
+import { NPM_REGISTRY } from "./image.ts";
 import { copyToLog } from "./log.ts";
 
 /** How long to wait for the rest of the output once the container has stopped. */
@@ -17,11 +18,12 @@ export type SandboxResult =
  *
  * FACTORY_SANDBOX is the program that starts the container:
  *
- *     <program> --mount <dir> --cwd <dir> [--env <NAME>]... -- <command> <args>...
+ *     <program> --mount <dir> --cwd <dir> [--env <NAME>]... --host <host>... -- <command> <args>...
  *
  * - `--mount` is writable inside, under the same path as outside. So is the folder
  *   `scripts/` that this file is in, but read-only. Nothing else from outside is visible.
  * - `--env` passes on one variable by name. The command sees no others from outside.
+ * - `--host` names a host the command may reach on TCP 443; it reaches no others.
  * - Every call is a new container; only files in `--mount` last from one to the next.
  * - It ends with the command's exit code, and not with 0 if the container did not start.
  * - On SIGTERM, which it gets at the time limit, it stops the container with everything in it, and
@@ -31,17 +33,23 @@ export function runInSandbox(options: {
   mount: string;
   cwd: string;
   env?: string[];
+  /** Hosts it may reach in addition to the npm registry. */
+  hosts?: string[];
   command: string[];
   timeLimitMs: number;
 }): Promise<SandboxResult> {
   const program = requireEnv("FACTORY_SANDBOX");
   const { mount, cwd, command, timeLimitMs } = options;
   const env = (options.env ?? []).flatMap((name) => ["--env", name]);
+  const hosts = [...(options.hosts ?? []), NPM_REGISTRY].flatMap((host) => [
+    "--host",
+    host,
+  ]);
 
   return new Promise((resolve, reject) => {
     const child = spawn(
       program,
-      ["--mount", mount, "--cwd", cwd, ...env, "--", ...command],
+      ["--mount", mount, "--cwd", cwd, ...env, ...hosts, "--", ...command],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     copyToLog(child.stdout, process.stdout);

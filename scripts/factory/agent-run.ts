@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
-import { AGENTS } from "./agents.ts";
+import { selectedAgent } from "./agents.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
 import { isRegularFileIn } from "./container-files.ts";
 import { SCRIPTS_DIR } from "./image.ts";
@@ -62,9 +62,7 @@ async function installDependencies(): Promise<boolean> {
  * - The time limit is enforced here: it ends the adapter without a warning.
  */
 async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
-  const name = requireEnv("FACTORY_AGENT");
-  const agent = AGENTS.get(name);
-  if (!agent) throw new Error(`FACTORY_AGENT names no agent: ${name}`);
+  const { name, ...agent } = selectedAgent();
 
   const template = readFileSync(
     new URL("run-prompt.md", import.meta.url),
@@ -94,6 +92,7 @@ async function runAgent(run: Run, time: AgentTime): Promise<SandboxResult> {
     mount: files.agentDir,
     cwd: files.repo,
     env: [...Object.keys(agent.settings), ...agent.shared],
+    hosts: agent.hosts,
     timeLimitMs: time.limitMs,
     command: [
       "node",

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Stand-in for the factory container; the contract is in ../../sandbox.ts. It isolates nothing
 // except the environment: like a container, the command sees only the variables passed on by name.
+// It writes each call to the file FAKE_SANDBOX_LOG.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,10 +14,17 @@ const { values, positionals } = parseArgs({
     mount: { type: "string" },
     cwd: { type: "string" },
     env: { type: "string", multiple: true, default: [] },
+    host: { type: "string", multiple: true, default: [] },
   },
   allowPositionals: true,
 });
 const [command = "", ...args] = positionals;
+const logFile = process.env["FAKE_SANDBOX_LOG"];
+if (logFile)
+  appendFileSync(
+    logFile,
+    `${JSON.stringify({ command: positionals, hosts: values.host })}\n`,
+  );
 
 const home = mkdtempSync(join(tmpdir(), "factory-sandbox-home-"));
 const env: NodeJS.ProcessEnv = {

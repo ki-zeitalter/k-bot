@@ -2,14 +2,22 @@
 # Entrypoint of the factory image. Sets up the firewall as root, then runs the command it is given
 # as the user `dev`, without any privileges, and ends with its exit code. The container ends with
 # it, and so does everything the command started. If the firewall fails, the command does not run.
+#
+# FIREWALL_HOSTS lists the hosts this container may reach on TCP 443, separated by spaces;
+# scripts/factory/container.ts sets it. Without any, the firewall does not start.
 set -uo pipefail
 
 LIB=$(cd -- "$(dirname -- "$0")" && pwd -P)
 
-if ! "$LIB/firewall.sh" init; then
+# Always replaces the list in the image, which is that of the Agent Dev Container.
+write_allowlist() { tr ' ' '\n' <<< "${FIREWALL_HOSTS:-}" > "$LIB/firewall-allowlist.txt"; }
+
+if ! write_allowlist || ! "$LIB/firewall.sh" init; then
     echo "Factory container: the firewall did not start, so the command was not run." >&2
     exit 125
 fi
+
+unset FIREWALL_HOSTS
 
 # Keep the allowed addresses current (CDN addresses change); additions only.
 while true; do
