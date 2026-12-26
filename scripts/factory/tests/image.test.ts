@@ -41,6 +41,9 @@ test("the image has the versions that this checkout pins", async () => {
     `CLAUDE_CODE_VERSION=${read(".devcontainer/factory/claude-code-version").trim()}`,
   );
   expect(factory).toContain(playwright);
+  expect(factory).toContain(
+    `AGY_VERSION=${read(".devcontainer/factory/agy-version").trim()}`,
+  );
 });
 
 test("a failed build stops the run", async () => {
@@ -70,6 +73,7 @@ test("the image is refused if the check inside it fails", async () => {
 test.each([
   ["claude", "api.anthropic.com registry.npmjs.org", ""],
   ["fake", "registry.npmjs.org", "api.anthropic.com"],
+  ["gemini", "registry.npmjs.org", "api.anthropic.com"],
 ])(
   "the check confirms the access of the agent %s, and that other agents' APIs are blocked",
   async (agent, reachable, blocked) => {

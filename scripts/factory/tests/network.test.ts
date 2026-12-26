@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
 import { createFactory, type ContainerEvent } from "./support/factory.ts";
 import { isRelay } from "./support/relay-command.ts";
+import { answerJson, modelAnswer, startApi } from "./support/relay.ts";
 
 const DEVCONTAINER = new URL("../../../.devcontainer/", import.meta.url);
 
@@ -15,13 +16,21 @@ const isAgent = ({ command }: ContainerEvent) =>
 test.each([
   ["claude", ["api.anthropic.com", "registry.npmjs.org"]],
   ["fake", ["registry.npmjs.org"]],
+  ["gemini", ["registry.npmjs.org"]],
 ])(
   "only the container of the agent %s reaches its API, all others only npm",
   async (agent, hosts) => {
     const factory = await createFactory();
     factory.push({ "fake-claude.json": JSON.stringify({ ending: "success" }) });
+    const api = await startApi(
+      answerJson(modelAnswer("Hi", { promptTokenCount: 10 })),
+    );
     const { containers } = await factory.run({
-      settings: { FACTORY_AGENT: agent, FACTORY_MODEL: "claude-test-1" },
+      settings: {
+        FACTORY_AGENT: agent,
+        FACTORY_MODEL: agent === "gemini" ? "gemini-helium" : "claude-test-1",
+        FAKE_GEMINI_API: api.url,
+      },
     });
 
     expect(containers.filter(isAgent).map((one) => one.hosts)).toEqual([hosts]);

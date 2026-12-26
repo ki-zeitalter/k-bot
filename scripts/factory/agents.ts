@@ -1,4 +1,5 @@
 import { requireEnv } from "./actions.ts";
+import { priceOf } from "./relay/prices.ts";
 
 /** How an agent reaches its model, apart from the npm registry the only thing it reaches. */
 type Access =
@@ -20,8 +21,8 @@ type Access =
 
 /** What the factory has to know about an agent, apart from its adapter `agents/<name>/adapter.ts`. */
 type Agent = {
-  /** The settings that only this agent needs, with their permitted values. */
-  settings: Record<string, RegExp>;
+  /** The settings that only this agent needs, with a test for their permitted values. */
+  settings: Record<string, { test: (value: string) => boolean }>;
   access: Access;
 };
 
@@ -35,6 +36,14 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
         shared: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
         hosts: ["api.anthropic.com"],
       },
+    },
+  ],
+  [
+    "gemini",
+    {
+      // The relay refuses models without a price.
+      settings: { FACTORY_MODEL: { test: (model) => Boolean(priceOf(model)) } },
+      access: "relay",
     },
   ],
   [
