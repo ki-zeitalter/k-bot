@@ -2,7 +2,7 @@
 
 Follows [gemini-agents.md](gemini-agents.md), which compares the products and covers the terms for personal subscriptions. This file settles what a spec for an adapter around `agy -p` with a paid Gemini API key needs. Checked on 2026-12-26 against `agy` 1.6.4.
 
-**How claims are marked.** GitHub sources were read directly. **[search]** means the claim comes from a search summary of the linked page, because Google's sites were not reachable. **[report]** means a user reported it in an issue and Google has not confirmed it there. Nothing was run: no agent CLI, no key.
+**How claims are marked.** GitHub sources were read directly. **[search]** means the claim comes from a search summary of the linked page, because Google's sites were not reachable. **[report]** means a user reported it in an issue and Google has not confirmed it there. These sections were written before anything was run. A [trial](#trial-on-2026-12-26) followed on the same day; where they differ, the trial counts.
 
 ## Short answer
 
@@ -216,3 +216,27 @@ Trials need a key with a low project cap, in a container like the factory's. Tog
 | `docs/adr/0003-factory-runs-in-three-stages.md`                      | Note the shared Google addresses, and the relay if it is chosen. The ADR rejected a proxy that filters hosts; this one has another purpose.                    |
 
 **Decide first:** whether one image holds both agents. If so, the allowlist opens both vendors' hosts in every run. An image per agent keeps it narrower but needs a build argument for the allowlist.
+
+## Trial on 2026-12-26
+
+`agy` 1.6.4 (Linux arm64) with `gemini-4-carbon` and a real key, in Podman on a developer's machine. The agent's container had a network without any way out, except to a **relay in a container of its own** that held the real key. This is stricter than the relay on `127.0.0.1` suggested above, and replaces that suggestion. DNS and TLS attempts were logged. Each case ran once.
+
+| Question                           | Result                                                                                                                                                                                                            |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Do all calls go through the relay? | Yes, with `GOOGLE_GEMINI_BASE_URL` and a dummy key, also those of sub-agents and web search. All 25 paid answers carried their usage.                                                                             |
+| Does `agy` count its sub-agents?   | **No.** It reported 62,312 input tokens (`input_tokens` plus `cache_read_tokens`), the relay counted 105,983. The difference is exactly the sub-agent's four calls. Its own numbers cannot enforce a spend limit. |
+| Which other hosts does it contact? | Only `play.googleapis.com` (telemetry). Blocked, it kept trying, but nothing failed.                                                                                                                              |
+| Do commands see the key?           | Only the dummy key, because the container has no other.                                                                                                                                                           |
+| Can the relay refuse web search?   | Yes. The search is a separate call to `gemini-3.1-flash-lite` with the tool `googleSearch`. After the refusal `agy` went on and ended normally.                                                                   |
+| What happens at the spend limit?   | After one answer 403 `PERMISSION_DENIED`, `agy` stopped at once: exit code 3, status `ERROR`, `finished_reason` `error`, and the relay's message in `AGY_ERROR`.                                                  |
+| Do slow commands hang the run?     | Not here: it waited for a command of 7 minutes, used its output and ended normally after 437 seconds.                                                                                                             |
+| Does it follow skills and commit?  | Yes: it fixed a failing test, committed, and followed a skill in `.agents/skills` that the prompt only named.                                                                                                     |
+
+**Also seen**
+
+- Events have the form `{"event": "result", "result": {…}}`, not a field `type`. The `init` event lists the tools; `search_web`, `generate_image` and browser tools are among them.
+- Every call sends at least about 11,400 input tokens, before any of our text. Much of it is cached from the second call on, so the price of cached input matters for the limit.
+- `thinking_tokens` are part of `output_tokens` in `agy`'s output, but separate in the API's answers.
+- `agy` survived three answers 502 from the relay, caused by a fault of the trial script, and repeated the calls.
+
+**Still open:** long runs with 100 and more tool calls, the x64 build on a hosted runner, and whether telemetry contains prompts. The last one no longer matters if telemetry stays blocked.
