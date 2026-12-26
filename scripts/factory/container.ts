@@ -5,19 +5,28 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { CONTAINER_LABEL, IMAGE, NOT_STARTED, SCRIPTS_DIR } from "./image.ts";
+import {
+  CONTAINER_LABEL,
+  hostsVariable,
+  IMAGE,
+  NOT_STARTED,
+  SCRIPTS_DIR,
+} from "./image.ts";
 
 const { values, positionals: command } = parseArgs({
   options: {
     mount: { type: "string" },
     cwd: { type: "string" },
     env: { type: "string", multiple: true, default: [] },
+    host: { type: "string", multiple: true, default: [] },
   },
   allowPositionals: true,
 });
 const { mount, cwd } = values;
 if (!mount || !cwd || command.length === 0)
-  throw new Error("Usage: container.ts --mount <dir> --cwd <dir> -- <command>");
+  throw new Error(
+    "Usage: container.ts --mount <dir> --cwd <dir> --host <host> -- <command>",
+  );
 
 const name = `k-bot-factory-${randomUUID()}`;
 
@@ -58,6 +67,8 @@ const client = spawn(
     `type=bind,source=${SCRIPTS_DIR},target=${SCRIPTS_DIR},readonly`,
     "--workdir",
     cwd,
+    "--env",
+    hostsVariable(values.host),
     // Only the names: docker takes the values from its own environment.
     ...values.env.flatMap((variable) => ["--env", variable]),
     IMAGE,

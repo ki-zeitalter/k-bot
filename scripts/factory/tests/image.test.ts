@@ -12,9 +12,9 @@ function read(path: string): string {
   return readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 }
 
-async function run(script: string, problem?: Problem) {
+async function run(script: string, problem?: Problem, agent = "fake") {
   const docker = createDocker();
-  const env = { RUNNER_TEMP: docker.dir };
+  const env = { RUNNER_TEMP: docker.dir, FACTORY_AGENT: agent };
   const { status, output } = await docker.start(process.execPath, [script], {
     env,
     problem,
@@ -65,4 +65,27 @@ test("the image is refused if the check inside it fails", async () => {
   expect(status).not.toBe(0);
   expect(output).toContain("does not start without the firewall");
   expect(JSON.stringify(docker.calls())).toContain("verify.sh");
+});
+
+test.each([
+  ["claude", "api.anthropic.com registry.npmjs.org", ""],
+  ["fake", "registry.npmjs.org", "api.anthropic.com"],
+])(
+  "the check confirms the access of the agent %s, and that other agents' APIs are blocked",
+  async (agent, reachable, blocked) => {
+    const { docker } = await run(CHECK, undefined, agent);
+
+    const check = docker
+      .calls()
+      .find((call) => call.some((arg) => arg.endsWith("verify.sh")));
+    expect(check).toContain(`FIREWALL_HOSTS=${reachable}`);
+    expect(check?.slice(-2)).toEqual([reachable, blocked]);
+  },
+);
+
+test("the check needs an agent that exists", async () => {
+  const { status, output } = await run(CHECK, undefined, "nobody");
+
+  expect(status).not.toBe(0);
+  expect(output).toContain("FACTORY_AGENT names no agent: nobody");
 });

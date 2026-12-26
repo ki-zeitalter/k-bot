@@ -16,7 +16,6 @@ TABLE="inet agent_egress"
 ALLOWLIST=$LIB/firewall-allowlist.txt
 RESOLV_CONF=${FIREWALL_RESOLV_CONF:-/etc/resolv.conf}
 DEV_SERVER_PORT=5173
-PROBE_HOST=api.anthropic.com
 
 [[ -r "$ALLOWLIST" ]] || { echo "firewall: cannot read allowlist $ALLOWLIST" >&2; exit 1; }
 
@@ -45,6 +44,16 @@ add_allowlisted_addresses() {
     done <<< "$hosts"
     [[ "$failed" -eq 0 ]] || return 1
     echo "$count"
+}
+
+# One host is enough, so that the outage of a single service does not stop the container.
+any_allowlisted_host_reachable() {
+    local host hosts
+    hosts=$(allowlisted_hosts) || return 1
+    while read -r host; do
+        curl -s --max-time 10 -o /dev/null "https://$host" </dev/null && return 0
+    done <<< "$hosts"
+    return 1
 }
 
 init() {
@@ -87,8 +96,8 @@ RULES
         echo "firewall: self-test failed, example.com is reachable" >&2
         exit 1
     fi
-    if ! curl -s --max-time 10 -o /dev/null "https://$PROBE_HOST"; then
-        echo "firewall: self-test failed, $PROBE_HOST is not reachable" >&2
+    if ! any_allowlisted_host_reachable; then
+        echo "firewall: self-test failed, no allowlisted host is reachable" >&2
         exit 1
     fi
     echo "firewall: active (resolvers $resolvers, gateway $gateway blocked, $count allowlisted addresses, inbound tcp/$DEV_SERVER_PORT)"

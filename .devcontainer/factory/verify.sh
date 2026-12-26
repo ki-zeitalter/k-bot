@@ -3,7 +3,9 @@
 # through scripts/factory/check-image.ts, in an empty folder that is writable. Exit code 0 only if
 # every check passes.
 #
-#   verify.sh <folder with the project's scripts>
+#   verify.sh <folder with the project's scripts> <reachable hosts> <blocked hosts>
+#
+# The hosts are separated by spaces. Those that no agent may reach are listed below.
 set -uo pipefail
 
 # The library is beside this script in the image.
@@ -11,19 +13,22 @@ set -uo pipefail
 source "$(dirname -- "$0")/verify-lib.sh"
 
 SCRIPTS=${1:?}
+REACHABLE=${2:?}
+BLOCKED=${3?}
 
 equal() { echo "expected '$1', found '$2'"; [[ "$1" == "$2" ]]; }
 
 echo "Network"
-check "api.anthropic.com is reachable" curl -4 -sS --max-time 10 -o /dev/null https://api.anthropic.com
-check "registry.npmjs.org is reachable" curl -4 -sS --max-time 10 -o /dev/null https://registry.npmjs.org/three
+for host in $REACHABLE; do
+    check "$host is reachable" curl -4 -sS --max-time 10 -o /dev/null "https://$host"
+done
 # Without claude.ai: it has the same address as api.anthropic.com, which the firewall goes by.
-for host in github.com api.github.com codeload.github.com raw.githubusercontent.com ghcr.io \
+for host in $BLOCKED github.com api.github.com codeload.github.com raw.githubusercontent.com ghcr.io \
     example.com storage.googleapis.com; do
     refuse_https_ipv4 "$host is blocked" "$host"
 done
 refuse "IPv6 HTTPS probe did not connect (not proof of egress filtering)" \
-    curl -6 -s --max-time 5 -o /dev/null https://api.anthropic.com
+    curl -6 -s --max-time 5 -o /dev/null https://registry.npmjs.org
 refuse "169.254.169.254:80 (metadata of the runner's machine) is blocked" tcp_open 169.254.169.254 80
 refuse_gateway "the runner"
 

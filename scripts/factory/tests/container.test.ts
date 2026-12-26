@@ -56,6 +56,18 @@ test("variables are passed on by name, so that no value is in the arguments", as
   expect(calls).not.toContain("secret-value");
 });
 
+test("the firewall gets the hosts of this container", async () => {
+  const docker = createDocker();
+  const hosts = ["--host", "api.example.com", "--host", "registry.npmjs.org"];
+  const folders = ["--mount", docker.dir, "--cwd", docker.dir];
+  const { ended } = docker.start(START, [...folders, ...hosts, "--", "true"]);
+  expect((await ended).status).toBe(0);
+
+  expect(JSON.stringify(docker.calls())).toContain(
+    '"--env","FIREWALL_HOSTS=api.example.com registry.npmjs.org"',
+  );
+});
+
 test("it ends with the exit code of the command", async () => {
   const { ended } = startContainer(["bash", "-c", "exit 7"]);
 
