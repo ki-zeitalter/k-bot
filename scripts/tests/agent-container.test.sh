@@ -74,7 +74,7 @@ echo "203.0.113.1 STREAM $2"'
 mock curl 'for last; do :; done
 printf "curl %s\n" "$last" >> "$FW_LOG"
 [[ "$last" != "https://example.com" || "${EXAMPLE_REACHABLE:-}" == 1 ]] || exit 7
-[[ "$last" != "https://api.anthropic.com" || "${PROBE_BLOCKED:-}" != 1 ]] || exit 7'
+[[ "$last" == "https://example.com" || " ${UNREACHABLE:-} " != *" ${last#https://} "* ]] || exit 7'
 
 run_firewall() { # run_firewall <command> [VAR=value ...]
     local cmd=$1; shift
@@ -104,8 +104,19 @@ run_firewall init FAIL_RESOLVE_HOST=github.com
 expect "init fails closed when a host does not resolve" test "$STATUS" -ne 0 -a -n "$(grep -F 'cannot resolve IPv4 addresses for github.com' <<< "$ERR")"
 run_firewall init EXAMPLE_REACHABLE=1
 expect "init fails closed when example.com is reachable" test "$STATUS" -ne 0 -a -n "$(grep -F 'example.com is reachable' <<< "$ERR")"
-run_firewall init PROBE_BLOCKED=1
-expect "init fails closed when api.anthropic.com is blocked" test "$STATUS" -ne 0 -a -n "$(grep -F 'api.anthropic.com is not reachable' <<< "$ERR")"
+run_firewall init UNREACHABLE=api.anthropic.com
+expect "init does not depend on Claude's API" test "$STATUS" -eq 0
+ALL_HOSTS="api.anthropic.com claude.ai platform.claude.com console.anthropic.com github.com api.github.com codeload.github.com registry.npmjs.org"
+run_firewall init "UNREACHABLE=$ALL_HOSTS"
+expect "init fails closed when no allowlisted host is reachable" test "$STATUS" -ne 0 -a -n "$(grep -F 'no allowlisted host is reachable' <<< "$ERR")"
+run_firewall init
+expect "the Agent Dev Container reaches exactly its hosts" \
+    test "$(sed -n 's/^resolve //p' "$TMP/fw.log" | sort)" = "$(tr ' ' '\n' <<< "$ALL_HOSTS" | sort)"
+cp "$LIB/firewall-allowlist.txt" "$TMP/allowlist"
+: > "$LIB/firewall-allowlist.txt"
+run_firewall init
+expect "init fails closed when the allowlist is empty" test "$STATUS" -ne 0 -a -n "$(grep -F 'no allowlisted host resolved' <<< "$ERR")"
+cp "$TMP/allowlist" "$LIB/firewall-allowlist.txt"
 run_firewall refresh
 expect "refresh re-adds addresses without replacing the ruleset" \
     test "$STATUS" -eq 0 -a ! -s "$TMP/fw.rules" -a -n "$(grep -F 'nft add element' "$TMP/fw.log")"

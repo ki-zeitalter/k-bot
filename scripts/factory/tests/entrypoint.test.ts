@@ -22,7 +22,11 @@ function script(file: string, body: string): void {
   writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
 }
 
-function runEntrypoint(firewallStatus: number, command: string[]) {
+function runEntrypoint(
+  firewallStatus: number,
+  command: string[],
+  variables: Record<string, string> = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "factory-entrypoint-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
@@ -30,9 +34,12 @@ function runEntrypoint(firewallStatus: number, command: string[]) {
   const logFile = join(dir, "log");
 
   copyFileSync(ENTRYPOINT, join(dir, "entrypoint.sh"));
+  // The list of the Agent Dev Container, which the factory image inherits.
+  const allowlist = join(dir, "firewall-allowlist.txt");
+  writeFileSync(allowlist, "github.com\n");
   script(
     join(dir, "firewall.sh"),
-    `echo "firewall $1" >> ${logFile}; exit ${firewallStatus}`,
+    `echo "firewall $1:" $(cat ${allowlist}) >> ${logFile}; exit ${firewallStatus}`,
   );
   script(
     join(bin, "setpriv"),
@@ -45,7 +52,10 @@ exec "$@"`,
   const { status, stdout, stderr } = spawnSync(
     join(dir, "entrypoint.sh"),
     command,
-    { encoding: "utf8", env: { PATH: `${bin}:${process.env["PATH"]}` } },
+    {
+      encoding: "utf8",
+      env: { PATH: `${bin}:${process.env["PATH"]}`, ...variables },
+    },
   );
   const log = readFileSync(logFile, "utf8").trim().split("\n");
   return { status, stdout, stderr, log };
@@ -60,7 +70,7 @@ test("the command runs without privileges once the firewall is up, and its exit 
 
   expect(status).toBe(7);
   expect(stdout).toContain("in /home/dev");
-  expect(log[0]).toBe("firewall init");
+  expect(log[0]).toBe("firewall init:");
   expect(log[1]).toMatch(
     /^setpriv --reuid=1001 --regid=1001 --clear-groups --inh-caps=-all /,
   );
@@ -72,5 +82,20 @@ test("without the firewall the command does not run", () => {
   expect(status).toBe(125);
   expect(stdout).not.toContain("ran");
   expect(stderr).toContain("the firewall did not start");
-  expect(log).toEqual(["firewall init"]);
+  expect(log).toEqual(["firewall init:"]);
+});
+
+test("the firewall allows the hosts of this container and no others", () => {
+  const { stdout, log } = runEntrypoint(0, ["env"], {
+    FIREWALL_HOSTS: "api.example.com registry.npmjs.org",
+  });
+
+  expect(log[0]).toBe("firewall init: api.example.com registry.npmjs.org");
+  expect(stdout).not.toContain("FIREWALL_HOSTS");
+});
+
+test("a container without hosts does not get those of the Agent Dev Container", () => {
+  const { log } = runEntrypoint(0, ["true"]);
+
+  expect(log[0]).toBe("firewall init:");
 });

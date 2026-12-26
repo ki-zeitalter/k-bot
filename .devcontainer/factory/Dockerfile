@@ -1,6 +1,7 @@
-# The factory image (docs/software-factory.md): the Agent Dev Container's image with a shorter
-# allowlist, Chromium, and Claude Code allowed to run without permission checks, because no human
-# is there to answer. scripts/factory/build-image.ts builds both images and passes the versions.
+# The factory image (docs/software-factory.md): the Agent Dev Container's image with Chromium, a
+# firewall that allows only the hosts each container is started with, and Claude Code allowed to run
+# without permission checks, because no human is there to answer. scripts/factory/build-image.ts
+# builds both images and passes the versions.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
@@ -14,7 +15,7 @@ RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install chromium \
 
 # These replace the files of the Agent Dev Container.
 COPY managed-settings.json /etc/claude-code/managed-settings.json
-COPY firewall-allowlist.txt entrypoint.sh verify.sh /usr/local/lib/agent-container/
+COPY entrypoint.sh verify.sh /usr/local/lib/agent-container/
 RUN chmod 0755 /usr/local/lib/agent-container/*.sh
 
 # For verify.sh.

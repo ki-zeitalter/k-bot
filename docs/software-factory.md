@@ -238,7 +238,7 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 
 1. **Trust check**: decides whether the run starts at all. A second run for the same ticket then waits until the first has ended; runs for different tickets work in parallel. Only one run per ticket can wait: a third replaces it.
 2. **Prepare**: reads the ticket, or refuses it.
-3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers that reach only the model's API and the npm registry.
+3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers. Only the agent's own container reaches the hosts that `scripts/factory/agents.ts` lists for the agent, such as its model's API; all containers reach the npm registry, and nothing else.
 
    The agent follows `scripts/factory/run-prompt.md`, which names the skills it has to read and wins over them. Claude Code gets the model key, but the commands it runs do not get it in their environment; a command that searches for it can still find it. It loads neither the settings in `.claude/` nor any `CLAUDE.md`, because they are for work in the Agent Dev Container, and it has no web search, which would bypass the firewall.
 
@@ -246,7 +246,7 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 
 A run ends after 75 minutes at the latest. The agent stage is stopped after 70, so that publish can still report.
 
-The factory image adds to the Agent Dev Container's image what is in `.devcontainer/factory/`: a shorter allowlist, Chromium, and settings that let Claude Code run without permission checks. The version of Claude Code is in `.devcontainer/factory/claude-code-version`; those of Repowise and Playwright are the project's own.
+The factory image adds to the Agent Dev Container's image what is in `.devcontainer/factory/`: a firewall that allows only the hosts each container is started with, Chromium, and settings that let Claude Code run without permission checks. The version of Claude Code is in `.devcontainer/factory/claude-code-version`; those of Repowise and Playwright are the project's own.
 
 If you cancel a run, nothing is published and the label stays.
 
@@ -301,7 +301,7 @@ After `refused changes`, nothing is pushed either. The comment lists the files, 
 Changes to these files are refused, even if a later commit reverts them ([ADR 0004](adr/0004-factory-acts-as-one-github-app.md)). If a feature needs one, change it in a PR of your own first.
 
 - **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`
-- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.mcp.json`
+- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `.mcp.json`
 - **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
 - **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
 - **Packages that build or check the project**: everything in `devDependencies` except `@types/*`, and all packages these need, in `package.json` and `package-lock.json`. Update them in a PR of your own.

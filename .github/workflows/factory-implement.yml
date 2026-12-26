@@ -101,6 +101,8 @@ jobs:
         if: steps.prepare.outputs.refused == 'false'
         timeout-minutes: 5
         run: node scripts/factory/check-image.ts
+        env:
+          FACTORY_AGENT: ${{ vars.FACTORY_AGENT }}
 
       # The key goes to the script, which passes it on only to the agent itself: neither the
       # installation of the dependencies nor the checks after the agent get it.
