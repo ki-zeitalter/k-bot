@@ -6,6 +6,7 @@ import {
   DUMMY_SPEND_LIMIT,
 } from "../agents/fake/fake-agent.ts";
 import { createFactory } from "./support/factory.ts";
+import { isAgent } from "./support/relay-command.ts";
 import {
   answerJson,
   modelAnswer,
@@ -90,9 +91,7 @@ test("a model that agy knows by itself is passed on by its ID", async () => {
 test("neither the model key nor the spend limit gets into the agent's container", async () => {
   const { run, transcript } = await runGemini("success");
 
-  const agent = run.containers.find(({ command }) =>
-    command.some((arg) => arg.endsWith("/gemini/adapter.ts")),
-  );
+  const agent = run.containers.find(({ command }) => isAgent(command));
   expect(agent?.env).toEqual(["FACTORY_MODEL"]);
   // The output of `env`, run by the agent.
   expect(transcript).toContain("GEMINI_API_KEY=dummy-key");

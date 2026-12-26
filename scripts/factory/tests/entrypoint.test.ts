@@ -13,14 +13,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
+import { writeBashScript } from "./support/bash-script.ts";
 
 const ENTRYPOINT = fileURLToPath(
   new URL("../../../.devcontainer/factory/entrypoint.sh", import.meta.url),
 );
-
-function script(file: string, body: string): void {
-  writeFileSync(file, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
-}
 
 function runEntrypoint(
   firewallStatus: number,
@@ -37,19 +34,19 @@ function runEntrypoint(
   // The list of the Agent Dev Container, which the factory image inherits.
   const allowlist = join(dir, "firewall-allowlist.txt");
   writeFileSync(allowlist, "github.com\n");
-  script(
+  writeBashScript(
     join(dir, "firewall.sh"),
     `echo "firewall $1:" $(cat ${allowlist}) >> ${logFile}
 [[ "$1" == init ]] && echo "relay '\${FIREWALL_RELAY-unset}', inbound '\${FIREWALL_INBOUND_PORT-unset}'" >> ${logFile}
 exit ${firewallStatus}`,
   );
-  script(
+  writeBashScript(
     join(bin, "setpriv"),
     `echo "setpriv $*" >> ${logFile}
 while [[ "$1" == --* ]]; do shift; done
 exec "$@"`,
   );
-  script(join(bin, "id"), "echo 1001");
+  writeBashScript(join(bin, "id"), "echo 1001");
 
   const { status, stdout, stderr } = spawnSync(
     join(dir, "entrypoint.sh"),

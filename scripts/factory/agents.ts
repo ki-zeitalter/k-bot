@@ -10,8 +10,8 @@ type Access =
   | "relay"
   /** By itself. */
   | {
-      /** Settings that the run needs anyway, and that its adapter gets, too. */
-      shared: string[];
+      /** The settings with the model key and the spend limit, which its adapter gets. */
+      secrets: string[];
       /**
        * The hosts the agent needs, usually its model's API. Only the agent's own container may reach
        * them, on TCP 443. Never add GitHub: the agent must not reach it.
@@ -33,7 +33,7 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
     {
       settings: { FACTORY_MODEL: /^\S+$/ },
       access: {
-        shared: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
+        secrets: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
         hosts: ["api.anthropic.com"],
       },
     },
@@ -60,9 +60,18 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
   ],
 ]);
 
+export function usesRelay({ access }: Agent): boolean {
+  return access === "relay";
+}
+
 /** The hosts that an agent's container may reach by itself, without the npm registry. */
 export function hostsOf({ access }: Agent): string[] {
   return access === "relay" ? [] : access.hosts;
+}
+
+/** The secret settings that an agent's adapter gets. */
+export function secretsOf({ access }: Agent): string[] {
+  return access === "relay" ? [] : access.secrets;
 }
 
 /** The agent that FACTORY_AGENT names. */

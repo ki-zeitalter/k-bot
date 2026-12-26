@@ -14,3 +14,7 @@ export function commandForTests(command: string[]): string[] {
 export function isRelay(command: string[]): boolean {
   return command.some((arg) => arg.endsWith("/relay.ts"));
 }
+
+export function isAgent(command: string[]): boolean {
+  return command.some((arg) => arg.endsWith("/adapter.ts"));
+}

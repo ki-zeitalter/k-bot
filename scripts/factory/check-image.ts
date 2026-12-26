@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
-import { AGENTS, hostsOf, selectedAgent } from "./agents.ts";
+import { AGENTS, hostsOf, selectedAgent, usesRelay } from "./agents.ts";
 import {
   CONTAINER_LABEL,
   hostsVariable,
@@ -20,7 +20,10 @@ import { runInSandbox } from "./sandbox.ts";
 
 const VERIFY = "/usr/local/lib/agent-container/verify.sh";
 
-/** The workflow stops this whole step a little later. */
+/**
+ * The workflow stops this whole step after 7 minutes. That has to be more than this limit and those
+ * for the container without a firewall (1 minute) and for starting and stopping the relay (1.5).
+ */
 const VERIFY_LIMIT_MS = 4 * 60_000;
 
 // What the run script gets from the workflow. The relay needs no real key and limit here, because
@@ -78,7 +81,7 @@ async function checkInside(
       SCRIPTS_DIR,
       reachable.join(" "),
       blocked.join(" "),
-      relay ? `http://${relay.address}` : "",
+      relay?.url ?? "",
     ],
     timeLimitMs: VERIFY_LIMIT_MS,
   });
@@ -97,8 +100,7 @@ const blocked = [...AGENTS.values()]
   .flatMap(hostsOf)
   .filter((host) => !reachable.includes(host));
 checkFirewallIsRequired();
-const relay =
-  agent.access === "relay" ? await startRelay(createFolder()) : undefined;
+const relay = usesRelay(agent) ? await startRelay(createFolder()) : undefined;
 try {
   await checkInside(reachable, blocked, relay);
 } finally {

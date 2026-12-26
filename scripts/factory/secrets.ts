@@ -59,7 +59,10 @@ export function hideSpendLimit(text: string): string {
   return text.replaceAll(amount, "[amount removed]");
 }
 
-/** For text that goes to the log. Text that is posted blocks the run instead. */
+/**
+ * For text that goes to the log, and for errors of Google that the relay passes on to the agent.
+ * Text that is posted blocks the run instead.
+ */
 export function hideModelKey(text: string): string {
   const key = process.env["FACTORY_MODEL_KEY"]?.trim();
   return key ? text.replaceAll(key, "[model key removed]") : text;

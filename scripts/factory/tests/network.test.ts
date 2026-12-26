@@ -1,17 +1,15 @@
 // Which hosts the containers of a run may reach, and that verify.sh notices if it is not so.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
-import { createFactory, type ContainerEvent } from "./support/factory.ts";
-import { isRelay } from "./support/relay-command.ts";
+import { writeBashScript } from "./support/bash-script.ts";
+import { createFactory } from "./support/factory.ts";
+import { isAgent, isRelay } from "./support/relay-command.ts";
 import { answerJson, modelAnswer, startApi } from "./support/relay.ts";
 
 const DEVCONTAINER = new URL("../../../.devcontainer/", import.meta.url);
-
-const isAgent = ({ command }: ContainerEvent) =>
-  command.some((arg) => arg.endsWith("/adapter.ts"));
 
 test.each([
   ["claude", ["api.anthropic.com", "registry.npmjs.org"]],
@@ -33,10 +31,14 @@ test.each([
       },
     });
 
-    expect(containers.filter(isAgent).map((one) => one.hosts)).toEqual([hosts]);
+    expect(
+      containers
+        .filter(({ command }) => isAgent(command))
+        .map((one) => one.hosts),
+    ).toEqual([hosts]);
     // The relay has a test of its own.
     const others = containers.filter(
-      (one) => !isAgent(one) && !isRelay(one.command),
+      (one) => !isAgent(one.command) && !isRelay(one.command),
     );
     const commands = others.map(({ command }) => command.join(" "));
     // Before the agent and for the checks.
@@ -78,9 +80,7 @@ exit 1`,
     repowise: "true",
   };
   for (const [name, body] of Object.entries(fakes))
-    writeFileSync(join(dir, name), `#!/usr/bin/env bash\n${body}\n`, {
-      mode: 0o755,
-    });
+    writeBashScript(join(dir, name), body);
   const { stdout } = spawnSync(
     "bash",
     [join(dir, "verify.sh"), dir, reachable, blocked, relay],
