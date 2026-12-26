@@ -6,15 +6,38 @@ const REMOVED = "[removed]";
 /** With public prices, the number of tokens is as good as an amount. */
 const COST_FIELD = /cost|usage|tokens$|token_?count/i;
 
+/** A number with separators, of four digits or more, or like `12.5k`. Smaller ones cost next to nothing. */
+const MANY = String.raw`(?:\d{1,3}(?:[,.]\d{3})+|\d+(?:\.\d+)?\s?(?:k|m|thousand|million)|\d{4,})\b`;
+
+const KIND =
+  "(?:input|output|prompt|cached?|thinking|thought|reasoning|completion|candidates?|total|more)";
+
 /**
- * Amounts in text. Claude Code tells the model its budget, so they can be anywhere. Without
- * decimals, only those that look like a budget: `$1` is also common in code. A cost field with a
- * number is there if Claude printed its own transcript; the name of the field stays.
+ * Amounts and token counts in text. They can be anywhere: Claude Code tells the model its budget, an
+ * error of the Gemini API names the size of the input, and any agent can print its own transcript,
+ * where a cost field has a number; the name of the field stays. Amounts without decimals are removed
+ * only if they look like a budget: `$1` is also common in code.
  */
 const COSTS_IN_TEXT: [pattern: RegExp, replacement: string][] = [
   [/<usage>.*?<\/usage>/gs, REMOVED],
   [
     /((?:cost|usage|tokens|token_?count)\w*[\\"'`]*\s*[:=]\s*[\\"'`]*)\$?\d+(?:[.,]\d+)*(?:e[+-]?\d+)?/gi,
+    `$1${REMOVED}`,
+  ],
+  // `12,345 tokens`, `12345 input tokens`
+  [
+    new RegExp(
+      String.raw`(?<![\w.,])${MANY}(?=\s+(?:${KIND}\s+){0,2}tokens\b)`,
+      "gi",
+    ),
+    REMOVED,
+  ],
+  // `token count (12345)`, `tokens used: 12345`
+  [
+    new RegExp(
+      String.raw`(\b(?:token (?:count|usage)|tokens (?:used|allowed))(?: (?:is|was|of))?:?\s*\(?)${MANY}`,
+      "gi",
+    ),
     `$1${REMOVED}`,
   ],
   [/\$\s?\d[\d,]*\.\d+/g, REMOVED],

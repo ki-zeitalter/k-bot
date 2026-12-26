@@ -162,13 +162,25 @@ test.each(["success", "cut off"] as const)(
     const { transcript } = await runGemini(ending);
 
     // All token counts in the stand-in start like this.
-    expect(transcript).not.toMatch(/7770|77006/);
+    expect(transcript).not.toMatch(/7770|77006|7,770/);
     // The rest of the text stays, and in one piece although it arrived in parts.
     expect(transcript).toMatch(
       /The function keeps its \$1\. I used total_tokens: \[removed\] so far\./,
     );
   },
 );
+
+test("the transcript has no token counts in sentences, but keeps other numbers", async () => {
+  const { transcript } = await runGemini("success");
+
+  for (const text of [
+    "The input token count ([removed]) exceeds the maximum number of tokens allowed ([removed]).",
+    "I used [removed] tokens, then [removed] input tokens and [removed] tokens.",
+    "Tokens used: [removed]. The token count is [removed].",
+    "I changed 1234 lines with tokens, see tokens.ts:1234. The parser returns 3 tokens, and `tokens[1000]` is the last of 1000 items.",
+  ])
+    expect(transcript).toContain(text);
+});
 
 test("Gemini is stopped at the time limit, and its commits and transcript survive", async () => {
   const { factory, comment, transcript } = await runGemini("hangs", {
