@@ -85,6 +85,18 @@ function runScript(
   });
 }
 
+/** What the stand-in for the container writes to its log. */
+export type ContainerEvent = {
+  event: "started" | "ended";
+  command: string[];
+  mount: string;
+  /** Names of the variables passed on. */
+  env: string[];
+  hosts: string[];
+  relay?: string;
+  inboundPort?: string;
+};
+
 /** A repo on a fake GitHub on which whole factory runs can be started. */
 export type Factory = Awaited<ReturnType<typeof createFactory>>;
 
@@ -211,6 +223,13 @@ export async function createFactory() {
     }
 
     const attachments = join(runDir, "attachments");
+    const containerLog = join(dir, "containers.log");
+    writeFileSync(containerLog, "");
+    const readContainerEvents = () =>
+      readFileSync(containerLog, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line): ContainerEvent => JSON.parse(line));
     const result = () => ({
       /** Folder with the agent's repo and files, for looking at what an agent left behind. */
       agentDir: join(runDir, "agent"),
@@ -220,6 +239,12 @@ export async function createFactory() {
       attachmentsDir: attachments,
       readAttachment: (name: string) =>
         readFileSync(join(attachments, name), "utf8"),
+      /** The containers that were started, in order. */
+      containers: readContainerEvents().filter(
+        ({ event }) => event === "started",
+      ),
+      /** The start and end of each container. */
+      containerEvents: readContainerEvents(),
       /** What the stages printed, which is public on GitHub. */
       log,
     });
@@ -242,6 +267,7 @@ export async function createFactory() {
       FACTORY_AGENT: "fake",
       FACTORY_FAKE_SCENARIO: options.scenario ?? "success",
       FACTORY_SANDBOX: SANDBOX,
+      FAKE_SANDBOX_LOG: containerLog,
       FACTORY_AGENT_TIME_LIMIT_MINUTES: "60",
       // Enough for the longest time limit.
       FACTORY_DEADLINE: String(Math.floor(Date.now() / 1000) + 75 * 60),

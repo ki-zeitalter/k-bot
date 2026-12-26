@@ -1,6 +1,6 @@
 # Software Factory
 
-The software factory builds a spec ticket without a human present. The code owner applies the label `factory:implement`; a run on GitHub Actions builds the ticket in a firewalled container and opens a PR, which the code owner reviews and merges. The reasons behind the design are in ADRs [0003](adr/0003-factory-runs-in-three-stages.md), [0004](adr/0004-factory-acts-as-one-github-app.md) and [0005](adr/0005-runs-trust-text-by-author.md).
+The software factory builds a spec ticket without a human present. The code owner applies the label `factory:implement`; a run on GitHub Actions builds the ticket in a firewalled container and opens a PR, which the code owner reviews and merges. The reasons behind the design are in ADRs [0003](adr/0003-factory-runs-in-three-stages.md), [0004](adr/0004-factory-acts-as-one-github-app.md), [0005](adr/0005-runs-trust-text-by-author.md) and [0006](adr/0006-relay-between-gemini-and-google.md).
 
 - [Settings](#settings)
 - [Setup](#setup)
@@ -15,36 +15,39 @@ This repo is public. Never write keys or amounts of money into tickets, commits 
 
 The names are fixed, because the workflow and scripts use them. All values are set on GitHub and can be changed there at any time, without a PR.
 
-| Name                               | Type                | Meaning                                          | Permitted values                                                                                         |
-| ---------------------------------- | ------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `factory`                          | environment         | Holds the secrets below                          | Usable from the branch `main` only                                                                       |
-| `FACTORY_APP_PRIVATE_KEY`          | secret in `factory` | Private key of the GitHub App                    | The whole `.pem` file, including its first and last line                                                 |
-| `FACTORY_MODEL_KEY`                | secret in `factory` | API key for the agent's model                    | An API key from the factory's own Console workspace                                                      |
-| `FACTORY_SPEND_LIMIT_USD`          | secret in `factory` | Spend limit for one run, in US dollars           | Digits, a point and two decimals, the last one not `0`; no currency sign, spaces or thousands separators |
-| `FACTORY_APP_CLIENT_ID`            | repository variable | Identifies the GitHub App; not confidential      | The App's client ID (not its numeric App ID)                                                             |
-| `FACTORY_AGENT`                    | repository variable | Agent that does the work                         | `claude` or `fake`                                                                                       |
-| `FACTORY_MODEL`                    | repository variable | Model the agent uses; the fake agent ignores it  | For `claude`: a full Claude model ID, such as `claude-opus-5-6`                                          |
-| `FACTORY_FAKE_SCENARIO`            | repository variable | What the fake agent does; other agents ignore it | `success`, `failed-checks` or `refused-change`                                                           |
-| `FACTORY_AGENT_TIME_LIMIT_MINUTES` | repository variable | Time after which the agent is stopped            | Whole number from `1` to `60`                                                                            |
+| Name                               | Type                | Meaning                                          | Permitted values                                                                                                                   |
+| ---------------------------------- | ------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `factory`                          | environment         | Holds the secrets below                          | Usable from the branch `main` only                                                                                                 |
+| `FACTORY_APP_PRIVATE_KEY`          | secret in `factory` | Private key of the GitHub App                    | The whole `.pem` file, including its first and last line                                                                           |
+| `FACTORY_MODEL_KEY`                | secret in `factory` | API key for the agent's model                    | A key used only by the factory, from the vendor of the agent in `FACTORY_AGENT`: Google or Anthropic                               |
+| `FACTORY_SPEND_LIMIT_USD`          | secret in `factory` | Spend limit for one run, in US dollars           | Digits, a point and two decimals, the last one not `0`; no currency sign, spaces or thousands separators                           |
+| `FACTORY_APP_CLIENT_ID`            | repository variable | Identifies the GitHub App; not confidential      | The App's client ID (not its numeric App ID)                                                                                       |
+| `FACTORY_AGENT`                    | repository variable | Agent that does the work                         | `gemini`, `claude` or `fake`                                                                                                       |
+| `FACTORY_MODEL`                    | repository variable | Model the agent uses; the fake agent ignores it  | For `gemini`: `gemini-helium`, the standard, or `gemini-4-carbon`. For `claude`: a full Claude model ID, such as `claude-opus-5-6` |
+| `FACTORY_FAKE_SCENARIO`            | repository variable | What the fake agent does; other agents ignore it | `success`, `failed-checks`, `refused-change` or `calls-relay`                                                                      |
+| `FACTORY_AGENT_TIME_LIMIT_MINUTES` | repository variable | Time after which the agent is stopped            | Whole number from `1` to `60`                                                                                                      |
 
 The spend limit is a secret because logs are public and GitHub hides only secrets in them. GitHub hides exact matches of the stored text, which explains its format:
 
 - A short value such as a single digit would be hidden everywhere it occurs and make logs unreadable.
 - A tool may print a value ending in `0` without that digit, so it would no longer match and would be visible.
 
-The spend limit is an estimate by Claude Code and can be exceeded a little: it is compared after each answer of the model, and reviews by sub-agents count too. Only the monthly limit in the Console is certain.
+The spend limit is an estimate and can be exceeded:
+
+- **Gemini**: the relay adds up what each answer used, sub-agents included, with the prices in `scripts/factory/relay/prices.ts`. It compares the sum before each call and lets at most 8 paid calls run at once, so a run can exceed the limit by what 8 calls cost. Each of them can be as large as the model allows, so with a small limit the excess can be larger than the limit itself. A model without a price there is refused as a setting. When Google changes a price, change that file.
+- **Claude**: Claude Code compares its own estimate after each answer of the model. Reviews by sub-agents count, too.
 
 The agent can get less time than `FACTORY_AGENT_TIME_LIMIT_MINUTES` says. The agent stage ends 70 minutes after the job began, and the last 19 of them are reserved for saving the commits and running the checks. The agent gets what is left after building the image and installing the dependencies, so a value close to `60` is probably never fully used. The ticket says so if this stopped the agent.
 
-To change the agent, the model or a limit, change its value on GitHub. It applies to runs that start afterwards.
+To change the agent, the model or a limit, change its value on GitHub. It applies to runs that start afterwards. If you change between Gemini and Claude, change `FACTORY_AGENT`, `FACTORY_MODEL` and `FACTORY_MODEL_KEY` together.
 
-The monthly spend limit is set only in the Console. GitHub does not know it.
+The monthly spend limit is set only at Google or in the Claude Console. GitHub does not know it. In the Console it is certain. Google's cap and prepaid credit react about 10 minutes late, so they limit the damage and are not exact.
 
 A run checks these settings first. If one is missing or invalid, it stops, names the setting in its log and leaves the label on the ticket.
 
 ## Setup
 
-You need to be the owner of `ki-zeitalter/k-bot` and an admin of the Claude Console organization that pays for the factory. Do these steps in a browser on the host, in this order. The Agent Dev Container's token cannot do them, and no key should enter that container.
+You need to be the owner of `ki-zeitalter/k-bot` and have the Google account that pays for the factory (or, for Claude, be an admin of the Claude Console organization). Do these steps in a browser on the host, in this order. The Agent Dev Container's token cannot do them, and no key should enter that container.
 
 Finish steps 1 to 4 before the workflow is on `main`. GitHub creates an environment that a workflow names but that does not exist, and creates it without protection.
 
@@ -95,7 +98,22 @@ Create the key first: GitHub may refuse to install an App that has none.
 6. Under **Environment secrets**, click **Add environment secret**. Enter the name `FACTORY_APP_PRIVATE_KEY`, paste the whole content of the `.pem` file and click **Add secret**.
 7. Delete the `.pem` file. If the key is ever needed again, create a new one.
 
-**Console workspace and model key**
+**Google project and model key, for Gemini**
+
+These steps could not be compared with Google's pages, which are not reachable from the Agent Dev Container. Names and behaviour come from search results of 2026-12-26 for Google's pages on [billing](https://ai.google.dev/gemini-api/docs/billing) and [keys](https://ai.google.dev/gemini-api/docs/api-key). If a page looks different, follow the page.
+
+1. Read the [terms of the Gemini API](https://ai.google.dev/gemini-api/terms). They speak of professional or business use, and only you can judge that for a private account.
+2. In [Google AI Studio](https://aistudio.google.com), create a project named `k-bot-factory`, or create it in the Google Cloud console and import it under **Dashboard** > **Projects** > **Import projects**. Use it for nothing else.
+3. Open [Billing](https://aistudio.google.com/billing) and set up billing for the project with prepaid credit (**Prepay**). Buy a small amount with **Buy credits** and do not set up automatic reload. If it is on, turn it off under **Manage auto-reload**. The credit belongs to the billing account: when it is used up, the keys of all its projects stop working.
+4. Open [Spend](https://aistudio.google.com/spend), select the project and set the monthly limit under **Monthly spend cap** > **Edit spend cap**. Do this before creating the key. Google calls the cap experimental.
+5. Open [API keys](https://aistudio.google.com/api-keys), click **Create API key** and choose the project `k-bot-factory`. New keys are "auth keys", which reach only the Gemini API. Do not use an older standard key.
+6. Copy the key straight into a new environment secret of `factory` named `FACTORY_MODEL_KEY`.
+
+**Not proven yet: `gemini-helium` with a key.** With an API key, `agy` offers a fixed list of models. A [user report](https://github.com/google-antigravity/antigravity-cli/issues/2708) says that Helium was missing from it in version 1.6.1, and the changelog up to the pinned version 1.6.4, the newest on 2026-12-26, does not mention that it was added. The factory therefore describes the model in the settings of `agy`, in the way that the same report says works. If runs with it end as `error` and the transcript says that the model is not known, set `FACTORY_MODEL` to `gemini-4-carbon`, which worked in a trial with version 1.6.4 but costs more.
+
+**Console workspace and model key, for Claude**
+
+Only needed if `FACTORY_AGENT` is to be `claude`.
 
 1. In the Claude Console, open [Workspaces](https://platform.claude.com/settings/workspaces) and click **Create workspace**. Name it `k-bot-factory` and click **Create workspace** again. Use it for nothing else.
 2. Open [Spend limits](https://platform.claude.com/spending/spend-limits). Under **Workspace limits**, select `k-bot-factory`, click **Set limit** next to **Monthly spend limit** and enter the limit. Do this before creating the key.
@@ -106,9 +124,9 @@ Create the key first: GitHub may refuse to install an App that has none.
    - **Expires**: a custom date at most 90 days ahead. It cannot be changed later, so note a reminder to replace the key.
    - **Linked account**: the service account `k-bot-factory`
    - **Scope**: the workspace `k-bot-factory`, not **Organization**
-6. The Console shows the key only once. Copy it straight into a new environment secret of `factory` named `FACTORY_MODEL_KEY`.
+6. The Console shows the key only once. Copy it straight into the environment secret `FACTORY_MODEL_KEY` of `factory`.
 
-While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` instead, for example from `openssl rand -hex 24`. It is enough for runs with the fake agent.
+While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` instead, for example from `openssl rand -hex 24`. It is enough for runs with the fake agent, also for the scenario `calls-relay`: Google then refuses its two model calls, and the transcript shows the status of its answers. With a real Gemini key, they would cost a little.
 
 ### 4. Add the Actions settings
 
@@ -118,8 +136,8 @@ While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` inst
    | Name                               | Start value                                                                 |
    | ---------------------------------- | --------------------------------------------------------------------------- |
    | `FACTORY_APP_CLIENT_ID`            | the client ID from step 1                                                   |
-   | `FACTORY_AGENT`                    | `fake`; change it to `claude` once the fake agent has passed its trial runs |
-   | `FACTORY_MODEL`                    | the ID of the model you want                                                |
+   | `FACTORY_AGENT`                    | `fake`; change it to `gemini` once the fake agent has passed its trial runs |
+   | `FACTORY_MODEL`                    | `gemini-helium`                                                             |
    | `FACTORY_FAKE_SCENARIO`            | `success`                                                                   |
    | `FACTORY_AGENT_TIME_LIMIT_MINUTES` | `60`                                                                        |
 
@@ -217,7 +235,7 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 
 - The App's installation page (your **Settings** > **Applications** > **Installed GitHub Apps** > **Configure**) lists only `ki-zeitalter/k-bot` and only the permissions from step 1.
 - The environment `factory` has three secrets and `main` as its only deployment branch rule.
-- The Console shows the monthly spend limit for the workspace `k-bot-factory`.
+- For Gemini: AI Studio shows the monthly spend cap for the project `k-bot-factory`, and automatic reload is off. For Claude: the Console shows the monthly spend limit for the workspace `k-bot-factory`.
 - There are five `FACTORY_` repository variables.
 - `factory:implement` is the only label starting with `factory:`.
 - Four rulesets are active, and the confirmations in [step 6](#6-set-up-the-rulesets) succeeded.
@@ -238,15 +256,18 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 
 1. **Trust check**: decides whether the run starts at all. A second run for the same ticket then waits until the first has ended; runs for different tickets work in parallel. Only one run per ticket can wait: a third replaces it.
 2. **Prepare**: reads the ticket, or refuses it.
-3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers that reach only the model's API and the npm registry.
+3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers. They reach the npm registry, and nothing else, with these exceptions:
 
-   The agent follows `scripts/factory/run-prompt.md`, which names the skills it has to read and wins over them. Claude Code gets the model key, but the commands it runs do not get it in their environment; a command that searches for it can still find it. It loads neither the settings in `.claude/` nor any `CLAUDE.md`, because they are for work in the Agent Dev Container, and it has no web search, which would bypass the firewall.
+   - **An agent with access of its own**, such as Claude: its container also reaches the hosts that `scripts/factory/agents.ts` lists for it.
+   - **An agent that uses the relay**, such as Gemini and the fake agent: while it works, the relay runs in a second container, which reaches only the Gemini API and alone has the model key and the spend limit. The agent's container also reaches the relay. If the relay does not start, breaks or cannot tell what an answer cost, the run ends as `error`.
+
+   The agent follows `scripts/factory/run-prompt.md`, which names the skills it has to read and wins over them. Gemini never gets the model key: its container has only a dummy, and `agy` cannot search the web, because the relay refuses that. Claude Code gets the model key, but the commands it runs do not get it in their environment; a command that searches for it can still find it. It loads neither the settings in `.claude/` nor any `CLAUDE.md`, because they are for work in the Agent Dev Container, and it has no web search, which would bypass the firewall.
 
 4. **Publish**: starts after the last container has stopped, and only then gets the App's token. It opens the PR or reports to the ticket.
 
 A run ends after 75 minutes at the latest. The agent stage is stopped after 70, so that publish can still report.
 
-The factory image adds to the Agent Dev Container's image what is in `.devcontainer/factory/`: a shorter allowlist, Chromium, and settings that let Claude Code run without permission checks. The version of Claude Code is in `.devcontainer/factory/claude-code-version`; those of Repowise and Playwright are the project's own.
+The factory image adds to the Agent Dev Container's image what is in `.devcontainer/factory/`: a firewall that allows only the hosts each container is started with, Chromium, Google's agent CLI `agy`, and settings that let Claude Code run without permission checks. The version of `agy` is in `agy-version` there, with the SHA-256 of its downloads in `agy-checksums`; if a download does not match, the build fails, whatever the agent. `install-agy.sh` says how to change both. The version of Claude Code is in `claude-code-version`; those of Repowise and Playwright are the project's own.
 
 If you cancel a run, nothing is published and the label stays.
 
@@ -290,7 +311,7 @@ The run explains itself in a comment on the ticket and never tries again by itse
 | `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
 | `refused changes` | The agent changed files that only humans may change. See below                                         |
 
-The spend limit and errors of the agent are reported from inside the container, where a manipulated agent could fake them. That gains it a wrong reason on the ticket, but never a PR.
+For an agent with a relay, the relay reports the spend limit, and the agent cannot change that report. Everything else about limits and errors comes from inside the agent's container, except for the time limit, and a manipulated agent could fake it. That gains it a wrong reason on the ticket, but never a PR.
 
 If the agent committed anything, the commits are on the branch `factory/<ticket number>`, and you can continue there by hand. Otherwise nothing is pushed, and a branch with that name is from an earlier run. A new run always starts from the current `main` and replaces the branch.
 
@@ -301,7 +322,7 @@ After `refused changes`, nothing is pushed either. The comment lists the files, 
 Changes to these files are refused, even if a later commit reverts them ([ADR 0004](adr/0004-factory-acts-as-one-github-app.md)). If a feature needs one, change it in a PR of your own first.
 
 - **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`
-- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.mcp.json`
+- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `.mcp.json`
 - **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
 - **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
 - **Packages that build or check the project**: everything in `devDependencies` except `@types/*`, and all packages these need, in `package.json` and `package-lock.json`. Update them in a PR of your own.
@@ -330,7 +351,7 @@ If in doubt, split the ticket and label the parts one after the other. A run ref
 Use it if a key may have leaked, the factory posts or pushes something it should not, or runs start that you did not start. Keep to this order: stop first, clean up last. Assume that anything that was public for a moment has been copied; deleting it does not make a key safe again.
 
 1. **Disable the workflow.** In the repo, open **Actions**, click **Factory implement** in the left sidebar, open the **...** menu and click **Disable workflow**. This does not stop runs that have already started: open each queued or running one and click **Cancel workflow**.
-2. **Revoke the model key.** In the Console, open [API keys](https://platform.claude.com/keys/api-keys) and delete the key `k-bot-factory`. **Disable** also stops it, but can be undone.
+2. **Revoke the model key.** For Gemini, open [API keys](https://aistudio.google.com/api-keys) in AI Studio and delete the factory's key; it can take a few minutes until it stops working. For Claude, open [API keys](https://platform.claude.com/keys/api-keys) in the Console and delete the key `k-bot-factory`. **Disable** also stops it, but can be undone.
 3. **Suspend the App.** Click your profile picture, then **Settings** > **Applications** > **Installed GitHub Apps** > **Configure** next to the App > **Suspend**.
 4. **Delete what was published**: the comment, or the PR's branch after closing the PR. If the text is in a log or an attached file, delete the Actions run: **...** menu next to the run > **Delete workflow run**. Save what you need for the investigation first, outside the repo.
 

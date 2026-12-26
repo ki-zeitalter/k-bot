@@ -1,9 +1,11 @@
-# The factory image (docs/software-factory.md): the Agent Dev Container's image with a shorter
-# allowlist, Chromium, and Claude Code allowed to run without permission checks, because no human
-# is there to answer. scripts/factory/build-image.ts builds both images and passes the versions.
+# The factory image (docs/software-factory.md): the Agent Dev Container's image with Chromium, a
+# firewall that allows only the hosts each container is started with, Google's agent CLI `agy`, and
+# Claude Code allowed to run without permission checks, because no human is there to answer.
+# scripts/factory/build-image.ts builds both images and passes the versions.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
+ARG AGY_VERSION
 ARG CLAUDE_CODE_VERSION
 ARG PLAYWRIGHT_VERSION
 
@@ -12,11 +14,17 @@ RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install chromium \
     && chown -R dev "$PLAYWRIGHT_BROWSERS_PATH" \
     && rm -rf /root/.npm
 
+# In the image whatever the agent of a run is, so that runs with the fake agent show that it works.
+COPY install-agy.sh agy-checksums /usr/local/lib/install-agy/
+RUN bash /usr/local/lib/install-agy/install-agy.sh "$AGY_VERSION" /opt/agy \
+    && ln -s /opt/agy/antigravity /usr/local/bin/agy
+
 # These replace the files of the Agent Dev Container.
 COPY managed-settings.json /etc/claude-code/managed-settings.json
-COPY firewall-allowlist.txt entrypoint.sh verify.sh /usr/local/lib/agent-container/
+COPY entrypoint.sh verify.sh /usr/local/lib/agent-container/
 RUN chmod 0755 /usr/local/lib/agent-container/*.sh
 
 # For verify.sh.
-ENV IMAGE_CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION} \
+ENV IMAGE_AGY_VERSION=${AGY_VERSION} \
+    IMAGE_CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION} \
     IMAGE_PLAYWRIGHT_VERSION=${PLAYWRIGHT_VERSION}

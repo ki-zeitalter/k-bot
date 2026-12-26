@@ -84,7 +84,9 @@ function createRunner() {
       timeLimitMs,
     });
     if (result.ended === "at time limit") return "stopped at the time limit";
-    return result.exitCode === 0 ? undefined : "failed";
+    return result.ended === "by itself" && result.exitCode === 0
+      ? undefined
+      : "failed";
   };
 }
 

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { requireEnv } from "./actions.ts";
+import { NPM_REGISTRY } from "./image.ts";
 import { copyToLog } from "./log.ts";
 
 /** How long to wait for the rest of the output once the container has stopped. */
@@ -9,82 +10,132 @@ const OUTPUT_LIMIT_MS = 5000;
 const STOP_LIMIT_MS = 30_000;
 
 export type SandboxResult =
-  { ended: "by itself"; exitCode: number } | { ended: "at time limit" };
+  | { ended: "by itself"; exitCode: number }
+  | { ended: "at time limit" }
+  /** `stop` was called. The command may have ended by itself just before; `exitCode` tells. */
+  | { ended: "when stopped"; exitCode: number };
+
+/** Exit code of a container whose command was still running when it was stopped. */
+export const KILLED = 137;
+
+type SandboxOptions = {
+  mount: string;
+  cwd: string;
+  env?: string[];
+  /** All hosts it may reach, if not only the npm registry. */
+  hosts?: string[];
+  /** `<IPv4 address>:<port>` */
+  relay?: string;
+  inboundPort?: number;
+  command: string[];
+  timeLimitMs?: number;
+};
 
 /**
- * Runs a command in the factory container and returns once the container has stopped. Its output
- * goes to the log, made safe by `log.ts`.
+ * Starts a command in the factory container. The result is there once the container has stopped. Its
+ * output goes to the log, made safe by `log.ts`.
  *
  * FACTORY_SANDBOX is the program that starts the container:
  *
- *     <program> --mount <dir> --cwd <dir> [--env <NAME>]... -- <command> <args>...
+ *     <program> --mount <dir> --cwd <dir> [--env <NAME>]... --host <host>...
+ *         [--relay <address>:<port>] [--inbound-port <port>] -- <command> <args>...
  *
  * - `--mount` is writable inside, under the same path as outside. So is the folder
  *   `scripts/` that this file is in, but read-only. Nothing else from outside is visible.
  * - `--env` passes on one variable by name. The command sees no others from outside.
+ * - `--host` names a host the command may reach on TCP 443; it reaches no others, apart from
+ *   `--relay`, the relay's IPv4 address and port in another container.
+ * - `--inbound-port` is the TCP port at which other containers may connect. Without it, none can.
  * - Every call is a new container; only files in `--mount` last from one to the next.
  * - It ends with the command's exit code, and not with 0 if the container did not start.
- * - On SIGTERM, which it gets at the time limit, it stops the container with everything in it, and
- *   ends once the container has stopped.
+ * - On SIGTERM, which it gets at the time limit or from `stop`, it stops the container with
+ *   everything in it, and ends once the container has stopped: with 137 if the command was still
+ *   running, otherwise with the command's exit code.
  */
-export function runInSandbox(options: {
-  mount: string;
-  cwd: string;
-  env?: string[];
-  command: string[];
-  timeLimitMs: number;
-}): Promise<SandboxResult> {
+export function startInSandbox(options: SandboxOptions): {
+  result: Promise<SandboxResult>;
+  /** Does nothing if it has already ended. */
+  stop: () => void;
+} {
   const program = requireEnv("FACTORY_SANDBOX");
   const { mount, cwd, command, timeLimitMs } = options;
   const env = (options.env ?? []).flatMap((name) => ["--env", name]);
+  const hosts = (options.hosts ?? [NPM_REGISTRY]).flatMap((host) => [
+    "--host",
+    host,
+  ]);
+  const relay = options.relay ? ["--relay", options.relay] : [];
+  const inbound = options.inboundPort
+    ? ["--inbound-port", String(options.inboundPort)]
+    : [];
+  const access = [...env, ...hosts, ...relay, ...inbound];
 
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      program,
-      ["--mount", mount, "--cwd", cwd, ...env, "--", ...command],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
-    copyToLog(child.stdout, process.stdout);
-    copyToLog(child.stderr, process.stderr);
-    let timedOut = false;
-    let stopTimer: NodeJS.Timeout | undefined;
-    let outputTimer: NodeJS.Timeout | undefined;
-    const limitTimer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-      stopTimer = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(new Error("The container did not stop."));
-      }, STOP_LIMIT_MS);
-    }, timeLimitMs);
-    const clearTimers = () => {
-      clearTimeout(limitTimer);
-      clearTimeout(stopTimer);
-    };
+  const child = spawn(
+    program,
+    ["--mount", mount, "--cwd", cwd, ...access, "--", ...command],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  copyToLog(child.stdout, process.stdout);
+  copyToLog(child.stderr, process.stderr);
 
-    child.on("error", (error) => {
-      clearTimers();
-      reject(error);
-    });
-    child.on("exit", () => {
-      clearTimers();
-      // A process that outlived the container program could keep the output open.
-      outputTimer = setTimeout(() => {
-        child.stdout.destroy();
-        child.stderr.destroy();
-      }, OUTPUT_LIMIT_MS);
-    });
-    child.on("close", (status) => {
-      clearTimeout(outputTimer);
-      if (timedOut) {
-        console.log(`${command[0]} was stopped at its time limit.`);
-        resolve({ ended: "at time limit" });
-        return;
-      }
-      const exitCode = status ?? 1;
-      if (exitCode !== 0)
-        console.log(`${command[0]} ended with exit code ${exitCode}.`);
-      resolve({ ended: "by itself", exitCode });
-    });
+  const { promise, resolve, reject } = Promise.withResolvers<SandboxResult>();
+  let stopped: "at time limit" | "when stopped" | undefined;
+  let stopTimer: NodeJS.Timeout | undefined;
+  function stop(reason: "at time limit" | "when stopped"): void {
+    if (stopped || child.exitCode !== null || child.signalCode !== null) return;
+    stopped = reason;
+    child.kill("SIGTERM");
+    stopTimer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("The container did not stop."));
+    }, STOP_LIMIT_MS);
+  }
+
+  let outputTimer: NodeJS.Timeout | undefined;
+  const limitTimer =
+    timeLimitMs === undefined
+      ? undefined
+      : setTimeout(() => stop("at time limit"), timeLimitMs);
+  const clearTimers = () => {
+    clearTimeout(limitTimer);
+    clearTimeout(stopTimer);
+  };
+
+  child.on("error", (error) => {
+    clearTimers();
+    reject(error);
   });
+  child.on("exit", () => {
+    clearTimers();
+    // A process that outlived the container program could keep the output open.
+    outputTimer = setTimeout(() => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, OUTPUT_LIMIT_MS);
+  });
+  child.on("close", (status) => {
+    clearTimeout(outputTimer);
+    const exitCode = status ?? 1;
+    if (stopped === "at time limit") {
+      console.log(`${command[0]} was stopped at its time limit.`);
+      resolve({ ended: stopped });
+      return;
+    }
+    if (stopped) {
+      resolve({ ended: stopped, exitCode });
+      return;
+    }
+    if (exitCode !== 0)
+      console.log(`${command[0]} ended with exit code ${exitCode}.`);
+    resolve({ ended: "by itself", exitCode });
+  });
+
+  return { result: promise, stop: () => stop("when stopped") };
+}
+
+/** Runs a command in the factory container and returns once the container has stopped. */
+export function runInSandbox(
+  options: SandboxOptions & { timeLimitMs: number },
+): Promise<SandboxResult> {
+  return startInSandbox(options).result;
 }

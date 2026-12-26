@@ -17,4 +17,4 @@ writeFileSync(
   files.transcript,
   `Fake agent, scenario ${name}\nCost: 123456.78 made-up dollars\n`,
 );
-writeFileSync(files.outcome, scenario(createFakeAgent(files)));
+writeFileSync(files.outcome, await scenario(createFakeAgent(files)));
