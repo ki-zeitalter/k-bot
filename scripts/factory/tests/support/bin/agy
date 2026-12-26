@@ -1,0 +1,206 @@
+#!/usr/bin/env node
+// Stand-in for Google's agent CLI in the container. Its events have the format that version 1.6.4
+// wrote in a trial with a real key; what was not seen there is marked. It refuses options that the
+// adapter is not meant to use, sends its model calls to the relay, and does the work the prompt asks
+// for. `fake-agy.json` in the repo can name another ending than success.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import {
+  commitFile,
+  doneResult,
+  gaveUpResult,
+  readRunPrompt,
+} from "../agent-work.ts";
+
+const { values } = parseArgs({
+  options: {
+    print: { type: "string", short: "p" },
+    model: { type: "string" },
+    "output-format": { type: "string" },
+    "dangerously-skip-permissions": { type: "boolean" },
+  },
+});
+if (!values.print || values["output-format"] !== "stream-json")
+  throw new Error("This stand-in knows only one output format.");
+
+const ending = existsSync("fake-agy.json")
+  ? JSON.parse(readFileSync("fake-agy.json", "utf8")).ending
+  : "success";
+function stop(message, exitCode) {
+  writeSync(2, `${message}\n`);
+  process.exit(exitCode);
+}
+if (ending === "cannot start")
+  stop("agy could not start: something is missing.", 1);
+
+const settings = JSON.parse(
+  readFileSync(
+    join(homedir(), ".gemini/antigravity-cli/settings.json"),
+    "utf8",
+  ),
+);
+const { GEMINI_API_KEY: key, GOOGLE_GEMINI_BASE_URL: api } = process.env;
+if (settings.modelProvider !== "gemini" || !key || !api)
+  stop("error: not signed in", 1);
+
+/** With an API key, it knows a fixed list of models, and those in its settings by their label. */
+function findModel(name) {
+  if (["gemini-4-carbon", "gemini-4-neon"].includes(name)) return name;
+  const custom = Object.values(settings.customModelsConfig?.customModels ?? {});
+  const found = custom.find(({ label }) => label === name);
+  // Reported by a user: with another provider, calls end in 404.
+  if (found?.apiProvider === "API_PROVIDER_GOOGLE_GEMINI")
+    return found.modelName;
+  return stop(
+    `model ${name} is not recognized as a known model or custom model in settings`,
+    1,
+  );
+}
+const model = findModel(values.model);
+
+const conversation_id = "00000000-0000-4000-8000-000000000000";
+const usage = {
+  input_tokens: 777001,
+  output_tokens: 777002,
+  thinking_tokens: 777003,
+  cache_read_tokens: 777004,
+  total_tokens: 777005,
+};
+const send = (event, content, more = {}) =>
+  writeSync(1, `${JSON.stringify({ event, ...more, [event]: content })}\n`);
+let step_index = 0;
+const step = (content) =>
+  send("step_update", { conversation_id, step_index, ...content });
+function say(...parts) {
+  const step_type = "agent_response";
+  for (const text_delta of parts)
+    step({ state: "ACTIVE", step_type, text_delta });
+  step({ state: "DONE", step_type, text_delta: "\n", usage });
+  step_index++;
+}
+function tool(name, parameters, outcome) {
+  const shown = { step_type: "tool", tool_name: name };
+  step({ state: "ACTIVE", ...shown, tool_info: { name, parameters } });
+  const state = outcome.error ? "ERROR" : "DONE";
+  step({ state, ...shown, tool_info: { name, parameters, ...outcome } });
+  step_index++;
+}
+const end = (result) =>
+  send("result", {
+    conversation_id,
+    status: "SUCCESS",
+    response: "All done.\n",
+    duration_seconds: 1.5,
+    num_turns: 1,
+    usage,
+    ...result,
+  });
+
+/** Sends a model call and returns the error, if there is one. */
+async function callModel(name, extra = {}) {
+  const response = await fetch(
+    `${api}/v1beta/models/${name}:streamGenerateContent?alt=sse`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: values.print }] }],
+        ...extra,
+      }),
+    },
+  );
+  const text = await response.text();
+  if (response.ok) return undefined;
+  const { code, message, status } = JSON.parse(text).error;
+  return `Error ${code}, Message: ${message}, Status: ${status}, Details: []`;
+}
+
+/** The main model's calls. An error ends the run. */
+async function think() {
+  const problem = await callModel(model);
+  if (!problem) return;
+  const error = `agent executor error: generating and executing: ${problem}`;
+  step({ state: "DONE", step_type: "error_message" });
+  end({ status: "ERROR", response: "", error, finished_reason: "error" });
+  const details = JSON.stringify({ short_error: error, retryable: false });
+  stop(`error: ${error}\nAGY_ERROR: ${details}`, 3);
+}
+
+const permission_mode = values["dangerously-skip-permissions"]
+  ? "always-proceed"
+  : "default";
+const tools = ["run_command", "search_web"];
+send(
+  "init",
+  { model: values.model, cwd: process.cwd(), tools, permission_mode },
+  { conversation_id },
+);
+step({ state: "DONE", step_type: "user_input" });
+step_index++;
+
+const work = readRunPrompt(values.print);
+await think();
+const CommandLine = "env";
+const output = execFileSync("sh", ["-c", CommandLine], { encoding: "utf8" });
+tool("run_command", { CommandLine }, { output });
+// The search is a call of its own to a small model.
+const refusal = await callModel("gemini-3.1-flash-lite", {
+  tools: [{ googleSearch: {} }],
+});
+tool(
+  "search_web",
+  { query: "jumping" },
+  {
+    error: {
+      type: "TOOL_ERROR",
+      message: `GenerateContent failed: ${refusal}`,
+    },
+  },
+);
+// As if the agent had looked at the logs of agy, whose numbers a stream can cut in two.
+say("The function keeps its $1. I used total_tokens: 7", "77006 so far.");
+say(JSON.stringify({ usageMetadata: { promptTokenCount: 777007 } }));
+commitFile("gemini.txt", `Started from ${work.startCommit}\n`);
+await think();
+
+if (ending === "cut off" || ending === "hangs") {
+  writeSync(
+    1,
+    '{"event":"step_update","step_update":{"usage":{"input_tokens":777008,"ou',
+  );
+  if (ending === "cut off") process.exit(137);
+  // Like a command that never ends, until the container is stopped.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+}
+
+work.writeResult(
+  ending === "gave up"
+    ? gaveUpResult("The ticket is too big.")
+    : doneResult("Gemini"),
+);
+switch (ending) {
+  // The next three were not seen in the trial. The changelog describes the fields.
+  case "ends early":
+    end({ finished_reason: "print_timeout" });
+    break;
+  case "refused commands":
+    end({ denied_actions: [{ tool_name: "run_command", reason: "blocked" }] });
+    writeSync(2, "These actions were refused: run_command\n");
+    break;
+  case "failing exit code":
+    end();
+    process.exit(1);
+    break;
+  case "status ERROR":
+    end({ status: "ERROR" });
+    break;
+  case "error after success":
+    end();
+    end({ status: "ERROR" });
+    break;
+  default:
+    end();
+}

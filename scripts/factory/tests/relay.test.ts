@@ -231,12 +231,9 @@ test.each<[string, string, number, Usage, string]>([
   ["gemini-4-carbon", "input, 0.40 each", 6, INPUT, "2.01"],
   ["gemini-4-carbon", "cached input, 0.02 each", 11, CACHED, "0.201"],
   ["gemini-4-carbon", "output, 0.004 + 0.20 each", 6, OUTPUT, "1.021"],
-])(
-  "the costs of %s add up: %s",
-  async (model, _name, calls, usage, limit) => {
-    expect(await callsUntilLimit(usage, limit, { model })).toBe(calls);
-  },
-);
+])("the costs of %s add up: %s", async (model, _name, calls, usage, limit) => {
+  expect(await callsUntilLimit(usage, limit, { model })).toBe(calls);
+});
 
 test.each([
   // 0.1875 each instead of 0.15

@@ -52,8 +52,8 @@ bypass_allowed() { jq -e '.permissions.disableBypassPermissionsMode == null' /et
 check "Claude Code may run without permission checks" bypass_allowed
 
 echo "Files and variables"
-no_foreign_variables() { ! env | cut -d= -f1 | grep -E '^(GITHUB|GH|ACTIONS|RUNNER|FACTORY|ANTHROPIC)_'; }
-check "no variables of GitHub, the runner or the factory" no_foreign_variables
+no_foreign_variables() { ! env | cut -d= -f1 | grep -E '^(GITHUB|GH|ACTIONS|RUNNER|FACTORY|ANTHROPIC|GEMINI|GOOGLE)_'; }
+check "no variables of GitHub, the runner, the factory or a model" no_foreign_variables
 refuse "no login of gh" gh auth token --hostname github.com
 check "the working folder is writable" touch written-by-verify
 check "the scripts are there" test -f "$SCRIPTS/factory/run-prompt.md"
@@ -65,6 +65,9 @@ check "npm runs" npm --version
 check "git runs" git --version
 check "Claude Code has the pinned version" \
     equal "$IMAGE_CLAUDE_CODE_VERSION (Claude Code)" "$(claude --version 2>&1)"
+check "agy has the pinned version" \
+    equal "$IMAGE_AGY_VERSION" "$(agy --version 2>&1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1)"
+refuse "agy's folder is read-only" touch /opt/agy/written-by-verify
 check "Repowise has the pinned version" \
     equal "$(cat "$SCRIPTS/repowise-version")" "$(repowise --version 2>&1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1)"
 

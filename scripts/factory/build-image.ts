@@ -54,4 +54,8 @@ build(BASE_IMAGE, ".devcontainer", {
   USER_UID: String(process.getuid?.()),
   USER_GID: String(process.getgid?.()),
 });
-build(IMAGE, ".devcontainer/factory", { ...versions, BASE_IMAGE });
+build(IMAGE, ".devcontainer/factory", {
+  ...versions,
+  AGY_VERSION: read(".devcontainer/factory/agy-version"),
+  BASE_IMAGE,
+});
