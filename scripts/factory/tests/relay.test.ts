@@ -79,7 +79,7 @@ test("tokens can be counted and models listed", async () => {
 });
 
 test.each([
-  ["another method", "/v1beta/models/gemini-4-carbon:embedContent", PROMPT],
+  ["another method", `/v1beta/models/${MODEL}:embedContent`, PROMPT],
   ["uploads", "/upload/v1beta/files", PROMPT],
   ["cached contents", "/v1beta/cachedContents", undefined],
   ["a path that leads elsewhere", "/v1beta/models/%2e%2e/files", undefined],
@@ -99,7 +99,7 @@ test.each([
   expect(api.requests).toEqual([]);
 });
 
-test.each(["gemini-9-unknown", "gemini-4-carbon-next", "constructor"])(
+test.each(["gemini-9-unknown", `${MODEL}-next`, "constructor"])(
   "a model without a price is refused: %s",
   async (model) => {
     const api = await startApi(answerJson({}));
@@ -194,7 +194,7 @@ test("Google gets exactly what the relay checked", async () => {
 async function callsUntilLimit(
   usage: Usage,
   limit: string,
-  { today = "2026-12-26", stream = false } = {},
+  { model = MODEL, today = "2026-12-26", stream = false } = {},
 ): Promise<number> {
   const answer = modelAnswer("Hi", usage);
   const api = await startApi(
@@ -204,54 +204,57 @@ async function callsUntilLimit(
   );
   const relay = await startRelay(api.url, { limit, today });
   for (let calls = 0; calls < 100; calls++) {
-    const response = await relay.send(stream ? STREAM : PLAIN, PROMPT);
+    const response = await relay.send(
+      stream ? STREAM : `/v1beta/models/${model}:generateContent`,
+      PROMPT,
+    );
     await response.text();
     if (response.status !== 200) return calls;
   }
   throw new Error("The relay never stopped the run.");
 }
 
-// The amounts are worked out by hand from Google's list prices per million tokens: input 4.00,
-// cached input 0.20, output 20.00. Each limit is just above that of the last call but one.
-test.each<[string, number, Usage, string]>([
-  // 0.40 each
-  ["input", 6, { promptTokenCount: 100_000 }, "2.01"],
-  // 0.02 each
-  [
-    "cached input, which is part of the input",
-    11,
-    { promptTokenCount: 100_000, cachedContentTokenCount: 100_000 },
-    "0.201",
-  ],
-  // 0.004 + 0.20 each
-  [
-    "output",
-    6,
-    { promptTokenCount: 1000, candidatesTokenCount: 10_000 },
-    "1.021",
-  ],
-  // 0.004 + 0.20 each
-  [
-    "thinking, which is not part of the output",
-    6,
-    { promptTokenCount: 1000, thoughtsTokenCount: 10_000 },
-    "1.021",
-  ],
-])("the costs add up: %s", async (_name, calls, usage, limit) => {
-  expect(await callsUntilLimit(usage, limit)).toBe(calls);
-});
+const INPUT = { promptTokenCount: 100_000 };
+const CACHED = { ...INPUT, cachedContentTokenCount: 100_000 };
+const OUTPUT = { promptTokenCount: 1000, candidatesTokenCount: 10_000 };
+const THINKING = { promptTokenCount: 1000, thoughtsTokenCount: 10_000 };
 
-test("from 2027-01-12, input counts as written to the cache", async () => {
+// The amounts are worked out by hand from Google's list prices per million tokens. Each limit is
+// just above that of the last call but one.
+test.each<[string, string, number, Usage, string]>([
+  // Input 1.50, cached input 0.075, output 7.50
+  ["gemini-helium", "input, 0.15 each", 6, INPUT, "0.751"],
+  ["gemini-helium", "cached input, 0.0075 each", 11, CACHED, "0.0751"],
+  ["gemini-helium", "output, 0.0015 + 0.075 each", 6, OUTPUT, "0.3826"],
+  ["gemini-helium", "thinking, not part of the output", 6, THINKING, "0.3826"],
+  // Input 4.00, cached input 0.20, output 20.00
+  ["gemini-4-carbon", "input, 0.40 each", 6, INPUT, "2.01"],
+  ["gemini-4-carbon", "cached input, 0.02 each", 11, CACHED, "0.201"],
+  ["gemini-4-carbon", "output, 0.004 + 0.20 each", 6, OUTPUT, "1.021"],
+])(
+  "the costs of %s add up: %s",
+  async (model, _name, calls, usage, limit) => {
+    expect(await callsUntilLimit(usage, limit, { model })).toBe(calls);
+  },
+);
+
+test.each([
+  // 0.1875 each instead of 0.15
+  ["gemini-helium", "0.751"],
   // 0.50 each instead of 0.40
-  const usage = { promptTokenCount: 100_000 };
-  const calls = (today: string) => callsUntilLimit(usage, "2.01", { today });
-  expect(await calls("2027-01-11")).toBe(6);
-  expect(await calls("2027-01-12")).toBe(5);
-});
+  ["gemini-4-carbon", "2.01"],
+])(
+  "from 2027-01-12, input of %s counts as written to the cache",
+  async (model, limit) => {
+    const calls = (today: string) =>
+      callsUntilLimit(INPUT, limit, { model, today });
+    expect(await calls("2027-01-11")).toBe(6);
+    expect(await calls("2027-01-12")).toBe(5);
+  },
+);
 
 test("streams count, too", async () => {
-  const usage = { promptTokenCount: 100_000 };
-  expect(await callsUntilLimit(usage, "2.01", { stream: true })).toBe(6);
+  expect(await callsUntilLimit(INPUT, "0.751", { stream: true })).toBe(6);
 });
 
 test("in a stream, only the last usage counts, because it includes the others", async () => {
@@ -264,8 +267,8 @@ test("in a stream, only the last usage counts, because it includes the others", 
       );
     response.end();
   });
-  // 0.60 each; all three together would be 1.20.
-  const relay = await startRelay(api.url, { limit: "1.19" });
+  // 0.225 each; all three together would be 0.45.
+  const relay = await startRelay(api.url, { limit: "0.44" });
 
   const statuses = [];
   for (let call = 0; call < 3; call++) {
@@ -279,7 +282,7 @@ test("in a stream, only the last usage counts, because it includes the others", 
 test("at the limit, the relay refuses every further call and reports it", async () => {
   const usage = { promptTokenCount: 100_000 };
   const api = await startApi(answerJson(modelAnswer("Hi", usage)));
-  const relay = await startRelay(api.url, { limit: "0.39" });
+  const relay = await startRelay(api.url, { limit: "0.14" });
 
   await (await relay.send(PLAIN, PROMPT)).text();
   // Nothing was stopped: the agent may have finished its work with this call.
@@ -305,7 +308,7 @@ test("parallel calls of sub-agents exceed the limit only by those already runnin
     waiting.push(() => answerJson(modelAnswer("Hi", usage))(response)),
   );
   // Enough for one call and a part of the second.
-  const relay = await startRelay(api.url, { limit: "0.41" });
+  const relay = await startRelay(api.url, { limit: "0.16" });
 
   const running = [1, 2, 3].map(() => relay.send(PLAIN, PROMPT));
   await expect.poll(() => waiting.length).toBe(3);
@@ -329,7 +332,7 @@ test("an answer counts even if the agent hangs up", async () => {
         streamEvent(modelAnswer("lo", { promptTokenCount: 100_000 })),
       );
   });
-  const relay = await startRelay(api.url, { limit: "0.39" });
+  const relay = await startRelay(api.url, { limit: "0.14" });
 
   const agent = new AbortController();
   const response = await relay.send(STREAM, PROMPT, { signal: agent.signal });
@@ -428,7 +431,7 @@ test("neither the key nor prompts, amounts or token counts appear in the output"
   const api = await startApi(
     answerJson({ error: { message: `${REAL_KEY} Hello` } }, 500),
   );
-  const relay = await startRelay(api.url, { limit: "0.61" });
+  const relay = await startRelay(api.url, { limit: "0.23" });
 
   await (await relay.send(PLAIN, PROMPT)).text();
   api.answer = answerJson(modelAnswer("Answer text", usage));
@@ -448,9 +451,9 @@ test("neither the key nor prompts, amounts or token counts appear in the output"
     DUMMY_KEY,
     "Hello",
     "Answer text",
-    "0.61",
-    // 0.493828 + 0.15308
-    "0.64",
+    "0.23",
+    // 0.1851855 + 0.057405
+    "0.24",
     "123457",
     "7654",
     "::",

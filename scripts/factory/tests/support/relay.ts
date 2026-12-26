@@ -13,7 +13,7 @@ import { onTestFinished } from "vitest";
 
 export const REAL_KEY = "the-real-key-of-the-tests";
 export const DUMMY_KEY = "dummy-key-of-the-agent";
-export const MODEL = "gemini-4-carbon";
+export const MODEL = "gemini-helium";
 
 type ApiRequest = {
   method: string;

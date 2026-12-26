@@ -101,7 +101,7 @@ export function createFakeAgent(files: {
   async function callRelay(): Promise<number> {
     if (!files.relay) throw new Error("The adapter got no --relay.");
     const response = await fetch(
-      `${files.relay}/v1beta/models/gemini-4-carbon:generateContent`,
+      `${files.relay}/v1beta/models/gemini-helium:generateContent`,
       {
         method: "POST",
         headers: {
