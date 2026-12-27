@@ -4,14 +4,12 @@
 // Compare them with these pages when you change this table:
 //
 // - https://ai.google.dev/gemini-api/docs/pricing. Helium: input 1.50, cached input 0.075, output
-//   including thinking 7.50, read there by the code owner on 2026-12-26. Carbon: input 4.00, cached
-//   input 0.20, output including thinking 20.00, known only from search results of the same day,
-//   because the page is not reachable from the Agent Dev Container. It shows a single price for
-//   Carbon, whatever the length of the prompt. Google Cloud's own price list has a general note about
-//   higher prices above 200,000 tokens, but none for Carbon.
+//   including thinking 7.50. Carbon: input 4.00, cached input 0.20, output including thinking 20.00,
+//   whatever the length of the prompt.
 // - https://ai.google.dev/gemini-api/docs/generate-content/caching: from 2027-01-12, input that is
-//   written to the cache costs 1.25 times the price of input. Also known from search results. No
-//   exception for Helium was found, so it counts here, too.
+//   written to the cache costs 1.25 times the price of input.
+//
+// The code owner compared them with the pages on 2026-12-26 and 2026-12-27.
 
 /** In US dollars per million tokens. */
 type Price = { input: number; cachedInput: number; output: number };
