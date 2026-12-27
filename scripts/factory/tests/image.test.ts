@@ -67,7 +67,8 @@ test("the image is refused if the check inside it fails", async () => {
 
   expect(status).not.toBe(0);
   expect(output).toContain("does not start without the firewall");
-  expect(JSON.stringify(docker.calls())).toContain("verify.sh");
+  expect(output).toContain("verify.sh ended with exit code 127");
+  expect(docker.running()).toEqual([]);
 });
 
 test.each([

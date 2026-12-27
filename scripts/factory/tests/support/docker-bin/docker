@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Stand-in for the docker command. The folder FAKE_DOCKER_DIR is its daemon: one file per
 // container, and a log of all calls. As with the real one, a container goes on when the client that
-// started it dies. `docker run` starts the command of the container on this machine.
+// started it dies. `docker run` starts the command of the container on this machine, but the
+// container has none of the image's own programs, also if this machine is the Agent Dev Container.
 //
 // FAKE_DOCKER_PROBLEM: `does not start`, `starts slowly`, `loses its client`,
 // `cannot be stopped` (nor does its client wait for it), `starts without the firewall` or
@@ -53,11 +54,20 @@ if (command === "build") {
   if (problem === "starts slowly") await sleep(1500);
   const file = join(containers, optionValue("--name"));
   const inside = commandForTests(args.slice(args.indexOf("k-bot-factory") + 1));
-  const child = spawn(inside[0], inside.slice(1), {
+  const program = inside[0].replace(
+    /^\/usr\/local\/lib\/agent-container\//,
+    "/not-in-the-fake-container/",
+  );
+  const child = spawn(program, inside.slice(1), {
     stdio: "inherit",
     detached: true,
   });
-  writeFileSync(file, String(child.pid));
+  child.on("error", (error) => {
+    console.error(`docker: Error response from daemon: ${error.message}`);
+    process.exitCode = 127;
+  });
+  // Without a process ID, the program did not start, and there is no container.
+  if (child.pid) writeFileSync(file, String(child.pid));
   if (problem === "loses its client") process.exit(1);
   if (problem === "cannot be stopped") process.exit(0);
   child.on("exit", (status) => {
