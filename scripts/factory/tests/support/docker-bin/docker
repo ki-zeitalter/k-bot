@@ -13,6 +13,7 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -67,7 +68,13 @@ if (command === "build") {
     process.exitCode = 127;
   });
   // Without a process ID, the program did not start, and there is no container.
-  if (child.pid) writeFileSync(file, String(child.pid));
+  if (child.pid) {
+    // Complete from the start: `kill` would read an empty file as process 0, which means its own
+    // process group, and so end the whole test run.
+    const draft = join(dir, optionValue("--name"));
+    writeFileSync(draft, String(child.pid));
+    renameSync(draft, file);
+  }
   if (problem === "loses its client") process.exit(1);
   if (problem === "cannot be stopped") process.exit(0);
   child.on("exit", (status) => {
