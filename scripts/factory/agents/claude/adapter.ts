@@ -1,10 +1,10 @@
 // Adapter of Claude Code; the contract is at `runAgent` in ../../agent-run.ts. The options are those of the
 // version in .devcontainer/factory/claude-code-version: check them when you change it.
-import { spawn } from "node:child_process";
-import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "../../actions.ts";
 import { readAdapterFiles } from "../adapter-files.ts";
+import { environmentWithoutSettings, runProgram } from "../run-program.ts";
 import { parseEvent } from "./events.ts";
 
 // The prompt names the result file, so there is nothing to do with it here.
@@ -35,13 +35,9 @@ const OPTIONS = [
   "--no-session-persistence",
 ];
 
-/** The container's variables without the factory's settings, and with Claude Code's own. */
 function environment(): NodeJS.ProcessEnv {
-  const inherited = Object.entries(process.env).filter(
-    ([name]) => !name.startsWith("FACTORY_"),
-  );
   return {
-    ...Object.fromEntries(inherited),
+    ...environmentWithoutSettings(),
     // A pasted key may end with a line end.
     ANTHROPIC_API_KEY: requireEnv("FACTORY_MODEL_KEY").trim(),
     // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB does more, but needs bubblewrap, and that needs rights the
@@ -55,28 +51,6 @@ function environment(): NodeJS.ProcessEnv {
     // All checks together can take longer than the usual 2 minutes.
     BASH_DEFAULT_TIMEOUT_MS: "600000",
   };
-}
-
-/** Runs Claude Code with the prompt as input and the transcript as output, errors included. */
-function runClaude(): Promise<void> {
-  const prompt = openSync(files.prompt, "r");
-  const transcript = openSync(files.transcript, "a");
-  return new Promise((resolve) => {
-    const claude = spawn("claude", OPTIONS, {
-      env: environment(),
-      stdio: [prompt, transcript, transcript],
-    });
-    const finish = () => {
-      closeSync(prompt);
-      closeSync(transcript);
-      resolve();
-    };
-    claude.on("error", (error) => {
-      console.error(error);
-      finish();
-    });
-    claude.on("exit", finish);
-  });
 }
 
 /**
@@ -97,5 +71,9 @@ function readOutcome(): "done" | "limit reached" | "error" {
     : "error";
 }
 
-await runClaude();
+await runProgram("claude", OPTIONS, {
+  env: environment(),
+  input: files.prompt,
+  transcript: files.transcript,
+});
 writeFileSync(files.outcome, readOutcome());

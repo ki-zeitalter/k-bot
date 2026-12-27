@@ -99,11 +99,15 @@ jobs:
 
       - name: Check the factory container
         if: steps.prepare.outputs.refused == 'false'
-        timeout-minutes: 5
+        # More than the limits inside the script add up to.
+        timeout-minutes: 7
         run: node scripts/factory/check-image.ts
+        env:
+          FACTORY_AGENT: ${{ vars.FACTORY_AGENT }}
 
-      # The key goes to the script, which passes it on only to the agent itself: neither the
-      # installation of the dependencies nor the checks after the agent get it.
+      # The key goes to the script, which passes it on only to the relay or, for an agent without
+      # one, to the agent itself: neither the installation of the dependencies nor the checks after
+      # the agent get it.
       - name: Run the agent and the checks
         if: steps.prepare.outputs.refused == 'false'
         run: |

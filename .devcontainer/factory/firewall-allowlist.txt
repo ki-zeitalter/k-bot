@@ -1,8 +1,0 @@
-# Hosts the factory container may reach on TCP 443. Changes only via pull request.
-# One host name per line; '#' starts a comment. Never add GitHub: the agent must not reach it.
-
-# The model
-api.anthropic.com
-
-# npm registry
-registry.npmjs.org

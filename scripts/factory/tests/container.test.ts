@@ -56,6 +56,39 @@ test("variables are passed on by name, so that no value is in the arguments", as
   expect(calls).not.toContain("secret-value");
 });
 
+test("the firewall gets the hosts of this container", async () => {
+  const docker = createDocker();
+  const hosts = ["--host", "api.example.com", "--host", "registry.npmjs.org"];
+  const folders = ["--mount", docker.dir, "--cwd", docker.dir];
+  const { ended } = docker.start(START, [...folders, ...hosts, "--", "true"]);
+  expect((await ended).status).toBe(0);
+
+  expect(JSON.stringify(docker.calls())).toContain(
+    '"--env","FIREWALL_HOSTS=api.example.com registry.npmjs.org"',
+  );
+});
+
+/** What the firewall of a container started with these options gets, apart from the hosts. */
+async function variablesOf(...options: string[]) {
+  const docker = createDocker();
+  const folders = ["--mount", docker.dir, "--cwd", docker.dir];
+  await docker.start(START, [...folders, ...options, "--", "true"]).ended;
+  return docker
+    .calls()
+    .flat()
+    .filter((arg) => /^FIREWALL_(RELAY|INBOUND_PORT)=/.test(arg));
+}
+
+test("only the containers that ask for it reach the relay or accept connections", async () => {
+  expect(await variablesOf()).toEqual([]);
+  expect(await variablesOf("--relay", "172.17.0.2:8080")).toEqual([
+    "FIREWALL_RELAY=172.17.0.2:8080",
+  ]);
+  expect(await variablesOf("--inbound-port", "8080")).toEqual([
+    "FIREWALL_INBOUND_PORT=8080",
+  ]);
+});
+
 test("it ends with the exit code of the command", async () => {
   const { ended } = startContainer(["bash", "-c", "exit 7"]);
 
@@ -84,7 +117,7 @@ test.each([undefined, "starts slowly"] as const)(
     );
     kill();
 
-    expect((await ended).status).not.toBe(0);
+    expect((await ended).status).toBe(137);
     expect(docker.running()).toEqual([]);
   },
 );

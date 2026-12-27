@@ -5,8 +5,9 @@
 // there and stops if one is missing. `fake-claude.json` in the repo can name another ending than
 // success.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { existsSync, readFileSync, writeSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { commitFile, doneResult, readRunPrompt } from "../agent-work.ts";
 
 const text = { type: "string" };
 const flag = { type: "boolean" };
@@ -104,23 +105,13 @@ if (ending === "API error") {
   process.exit(1);
 }
 
-const prompt = readFileSync(0, "utf8");
-const find = (pattern) => {
-  const found = pattern.exec(prompt)?.[1];
-  if (!found) throw new Error(`The prompt has nothing like ${pattern}`);
-  return found;
-};
-readFileSync(find(/`(\/\S+\/ticket\.md)`/));
-readFileSync(find(/`(\/\S+\/result-schema\.json)`/));
-const start = find(/`([0-9a-f]{40})`/);
-const resultFile = find(/`(\/\S+\/result\.json)`/);
-const checkResult = find(/^ *(node \S+\/check-result\.ts \S+)$/m);
+const work = readRunPrompt(readFileSync(0, "utf8"));
 
 bash("env | cut -d= -f1 | sort");
 assistant([
   {
     type: "text",
-    text: `USD budget: $0/$88.01; $3 remaining. The function keeps its $1. The prompt gives ${find(/(\d+) minutes/)} minutes.`,
+    text: `USD budget: $0/$88.01; $3 remaining. The function keeps its $1. The prompt gives ${work.minutes} minutes.`,
   },
 ]);
 // As if Claude had looked at its own transcript, once as it is and once within another JSON text.
@@ -133,9 +124,7 @@ assistant([
   { type: "text", text: `${own}\n${JSON.stringify({ own })}\ntokens = 777009` },
   { type: "tool_use", id: "u", name: "Other", input: { cost: "88.0005" } },
 ]);
-writeFileSync("claude.txt", `Started from ${start}\n`);
-execFileSync("git", ["add", "claude.txt"]);
-execFileSync("git", ["commit", "--quiet", "--message", "Add a file"]);
+commitFile("claude.txt", `Started from ${work.startCommit}\n`);
 
 if (ending === "spend limit") {
   end({
@@ -156,20 +145,7 @@ if (ending === "cut off" || ending === "hangs") {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 }
 
-writeFileSync(
-  resultFile,
-  JSON.stringify({
-    outcome: "done",
-    summary: "Added a file.",
-    seams: { agreed: [], added: [] },
-    assumptions: [],
-    openFindings: [],
-    reviewedBySubAgents: true,
-    notes: [],
-    pullRequest: { title: "Add a file", description: "Written by Claude." },
-  }),
-);
-execFileSync("sh", ["-c", checkResult], { stdio: ["ignore", 2, 2] });
+work.writeResult(doneResult("Claude"));
 end({
   subtype: "success",
   is_error: false,

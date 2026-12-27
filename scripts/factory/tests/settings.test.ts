@@ -19,6 +19,11 @@ const CLAUDE = {
   FACTORY_FAKE_SCENARIO: "",
   FACTORY_MODEL: "claude-opus-5-6",
 };
+const GEMINI = {
+  ...CLAUDE,
+  FACTORY_AGENT: "gemini",
+  FACTORY_MODEL: "gemini-helium",
+};
 
 function checkSettings(settings: Record<string, string>) {
   // Actions sets a variable that refers to a missing setting to an empty string.
@@ -32,6 +37,7 @@ function checkSettings(settings: Record<string, string>) {
 test.each([
   ["fake", FAKE],
   ["claude", CLAUDE],
+  ["gemini", GEMINI],
 ])("complete settings for the agent %s pass", (_, settings) => {
   expect(checkSettings(settings).status).toBe(0);
 });
@@ -56,6 +62,9 @@ test.each([
   ],
   ["FACTORY_MODEL_KEY", FAKE, { HAS_MODEL_KEY: "false" }],
   ["FACTORY_MODEL", CLAUDE, { FACTORY_MODEL: "" }],
+  ["FACTORY_MODEL", GEMINI, { FACTORY_MODEL: "" }],
+  // The relay would refuse every call.
+  ["FACTORY_MODEL", GEMINI, { FACTORY_MODEL: "gemini-without-price" }],
   ["FACTORY_SPEND_LIMIT_USD", FAKE, { FACTORY_SPEND_LIMIT_USD: "" }],
 ])("a missing or invalid %s stops the run", (name, settings, change) => {
   const { status, output } = checkSettings({ ...settings, ...change });

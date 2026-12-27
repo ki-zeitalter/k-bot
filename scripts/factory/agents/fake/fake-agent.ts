@@ -9,10 +9,11 @@ import {
 import { basename, dirname, join } from "node:path";
 import type { DoneResult, GaveUpResult } from "../../result.ts";
 
-/** What the fake agent does. Returns the outcome that the adapter reports. */
-export type Scenario = (
-  agent: FakeAgent,
-) => "done" | "gave up" | "limit reached" | "error";
+/** The outcome that the adapter reports. */
+export type Outcome = "done" | "gave up" | "limit reached" | "error";
+
+/** What the fake agent does. */
+export type Scenario = (agent: FakeAgent) => Outcome | Promise<Outcome>;
 
 export type FakeAgent = ReturnType<typeof createFakeAgent>;
 
@@ -59,6 +60,7 @@ export function createFakeAgent(files: {
   prompt: string;
   result: string;
   transcript: string;
+  relay?: string | undefined;
 }) {
   /** The texts the agent was given, for tests to see in the PR. */
   function quoteInput(): string {
@@ -95,8 +97,29 @@ export function createFakeAgent(files: {
     };
   }
 
+  /** Sends a small model call to the relay and returns the status of the answer. */
+  async function callRelay(): Promise<number> {
+    if (!files.relay) throw new Error("The adapter got no --relay.");
+    const response = await fetch(
+      `${files.relay}/v1beta/models/gemini-helium:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-goog-api-key": "dummy-key-of-the-fake-agent",
+        },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: "Say hello." }] }],
+        }),
+      },
+    );
+    await response.arrayBuffer();
+    return response.status;
+  }
+
   return {
     commit,
+    callRelay,
     addToTranscript(text: string) {
       appendFileSync(files.transcript, `${text}\n`);
     },

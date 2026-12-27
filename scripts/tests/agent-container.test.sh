@@ -74,7 +74,7 @@ echo "203.0.113.1 STREAM $2"'
 mock curl 'for last; do :; done
 printf "curl %s\n" "$last" >> "$FW_LOG"
 [[ "$last" != "https://example.com" || "${EXAMPLE_REACHABLE:-}" == 1 ]] || exit 7
-[[ "$last" != "https://api.anthropic.com" || "${PROBE_BLOCKED:-}" != 1 ]] || exit 7'
+[[ "$last" == "https://example.com" || " ${UNREACHABLE:-} " != *" ${last#https://} "* ]] || exit 7'
 
 run_firewall() { # run_firewall <command> [VAR=value ...]
     local cmd=$1; shift
@@ -104,11 +104,42 @@ run_firewall init FAIL_RESOLVE_HOST=github.com
 expect "init fails closed when a host does not resolve" test "$STATUS" -ne 0 -a -n "$(grep -F 'cannot resolve IPv4 addresses for github.com' <<< "$ERR")"
 run_firewall init EXAMPLE_REACHABLE=1
 expect "init fails closed when example.com is reachable" test "$STATUS" -ne 0 -a -n "$(grep -F 'example.com is reachable' <<< "$ERR")"
-run_firewall init PROBE_BLOCKED=1
-expect "init fails closed when api.anthropic.com is blocked" test "$STATUS" -ne 0 -a -n "$(grep -F 'api.anthropic.com is not reachable' <<< "$ERR")"
+run_firewall init UNREACHABLE=api.anthropic.com
+expect "init does not depend on Claude's API" test "$STATUS" -eq 0
+ALL_HOSTS="api.anthropic.com claude.ai platform.claude.com console.anthropic.com github.com api.github.com codeload.github.com registry.npmjs.org"
+run_firewall init "UNREACHABLE=$ALL_HOSTS"
+expect "init fails closed when no allowlisted host is reachable" test "$STATUS" -ne 0 -a -n "$(grep -F 'no allowlisted host is reachable' <<< "$ERR")"
+run_firewall init
+expect "the Agent Dev Container reaches exactly its hosts" \
+    test "$(sed -n 's/^resolve //p' "$TMP/fw.log" | sort)" = "$(tr ' ' '\n' <<< "$ALL_HOSTS" | sort)"
+cp "$LIB/firewall-allowlist.txt" "$TMP/allowlist"
+: > "$LIB/firewall-allowlist.txt"
+run_firewall init
+expect "init fails closed when the allowlist is empty" test "$STATUS" -ne 0 -a -n "$(grep -F 'no allowlisted host resolved' <<< "$ERR")"
+cp "$TMP/allowlist" "$LIB/firewall-allowlist.txt"
 run_firewall refresh
 expect "refresh re-adds addresses without replacing the ruleset" \
     test "$STATUS" -eq 0 -a ! -s "$TMP/fw.rules" -a -n "$(grep -F 'nft add element' "$TMP/fw.log")"
+# The factory's containers (.devcontainer/factory/entrypoint.sh) set these variables.
+expect "without a relay, no rule but that of the allowlist opens a connection" \
+    test "$(run_firewall init; grep -cE '^ *ip daddr .*tcp dport .*accept' "$TMP/fw.rules")" -eq 2
+run_firewall init FIREWALL_RELAY=172.17.0.2:8080
+expect "a relay is reachable at exactly its address and port" \
+    test "$STATUS" -eq 0 -a "$(grep -F 172.17.0.2 "$TMP/fw.rules" | xargs)" = "ip daddr 172.17.0.2 tcp dport 8080 accept"
+expect "the gateway stays rejected before the relay is allowed" \
+    test "$(grep -nF 'ip daddr 10.89.0.1 reject' "$TMP/fw.rules" | cut -d: -f1)" -lt "$(grep -nF 172.17.0.2 "$TMP/fw.rules" | cut -d: -f1)"
+for bad in 172.17.0.2 172.17.0.0/16:8080 relay:8080 '172.17.0.2:8080 accept' $'172.17.0.2:80\nx' 172.17.0.2:; do
+    run_firewall init "FIREWALL_RELAY=$bad"
+    expect "init fails closed for the relay '${bad//$'\n'/ }'" test "$STATUS" -ne 0 -a ! -s "$TMP/fw.rules"
+done
+run_firewall init FIREWALL_INBOUND_PORT=8080
+expect "another inbound port replaces that of the dev server" \
+    test "$STATUS" -eq 0 -a "$(grep -E '^ *tcp dport' "$TMP/fw.rules" | xargs)" = "tcp dport 8080 accept"
+run_firewall init FIREWALL_INBOUND_PORT=
+expect "without an inbound port, nobody can connect" \
+    test "$STATUS" -eq 0 -a -z "$(grep -E '^ *tcp dport' "$TMP/fw.rules")"
+run_firewall init "FIREWALL_INBOUND_PORT=8080 accept"
+expect "init fails closed for an invalid inbound port" test "$STATUS" -ne 0 -a ! -s "$TMP/fw.rules"
 run_firewall bogus
 expect "rejects unknown commands" test "$STATUS" -eq 64
 

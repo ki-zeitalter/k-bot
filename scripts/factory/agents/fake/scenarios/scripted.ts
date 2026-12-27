@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DoneResult, GaveUpResult } from "../../../result.ts";
-import { DUMMY_MODEL_KEY, type Scenario } from "../fake-agent.ts";
+import { DUMMY_MODEL_KEY, type Outcome, type Scenario } from "../fake-agent.ts";
 
 /** What the fake agent does in one commit. */
 export type Step = {
@@ -14,7 +14,7 @@ export type Step = {
 
 export type Script = {
   steps: Step[];
-  outcome?: ReturnType<Scenario>;
+  outcome?: Outcome;
   /** Fields of the result file that differ from the usual ones. */
   result?: Partial<Omit<DoneResult, "outcome"> & Omit<GaveUpResult, "outcome">>;
 };

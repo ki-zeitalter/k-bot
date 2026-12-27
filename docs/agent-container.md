@@ -62,7 +62,7 @@ Run `setup` again after `package-lock.json` changes; after a Playwright upgrade,
 
 - **A blocked host the agent needs** (documentation site, CDN for assets, Playwright browser download): add it to `.devcontainer/firewall-allowlist.txt` in a PR, then `scripts/agent-container up`.
 - **Merging to `main` and releases** stay with you. Agents push feature branches and open pull requests; `main` takes no direct pushes from anyone once its [rulesets](software-factory.md#6-set-up-the-rulesets) are active.
-- **The software factory** builds its image on this one, with its own allowlist and settings in `.devcontainer/factory/` ([what happens in a run](software-factory.md#what-happens-in-a-run)). Nothing in that folder applies to the Agent Dev Container.
+- **The software factory** builds its image on this one, with its own settings in `.devcontainer/factory/` and the hosts each container may reach in `scripts/factory/` ([what happens in a run](software-factory.md#what-happens-in-a-run)). None of this applies to the Agent Dev Container.
 - **Tests** for the hooks and firewall run without a container: `scripts/tests/agent-container.test.sh`.
 - **Reset everything** (logins, dependencies): `scripts/agent-container down`, then `podman volume rm` / `docker volume rm` the `k-bot-agent_*` volumes.
 - **VS Code Dev Containers / attaching an IDE** to the container is out of scope and not verified as safe.
