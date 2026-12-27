@@ -18,9 +18,8 @@ if (!relay) throw new Error("The adapter needs --relay.");
  * Models that `agy` does not know when it runs with an API key, because its list for that is built
  * in. They are described in its settings and chosen by their label.
  *
- * The entry for Helium was reported to work with version 1.6.1:
- * https://github.com/google-antigravity/antigravity-cli/issues/2708. Remove it once `agy` knows the
- * model by itself.
+ * The entry for Helium comes from https://github.com/google-antigravity/antigravity-cli/issues/2708
+ * and works with version 1.6.4. Remove it once `agy` knows the model by itself.
  */
 const CUSTOM_MODELS: ReadonlyMap<string, { label: string }> = new Map([
   [

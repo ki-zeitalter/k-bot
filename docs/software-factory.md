@@ -100,7 +100,7 @@ Create the key first: GitHub may refuse to install an App that has none.
 
 **Google project and model key, for Gemini**
 
-These steps could not be compared with Google's pages, which are not reachable from the Agent Dev Container. Names and behaviour come from search results of 2026-12-26 for Google's pages on [billing](https://ai.google.dev/gemini-api/docs/billing) and [keys](https://ai.google.dev/gemini-api/docs/api-key). If a page looks different, follow the page.
+The code owner followed these steps on 2026-12-27. If a page looks different by now, follow the page.
 
 1. Read the [terms of the Gemini API](https://ai.google.dev/gemini-api/terms). They speak of professional or business use, and only you can judge that for a private account.
 2. In [Google AI Studio](https://aistudio.google.com), create a project named `k-bot-factory`, or create it in the Google Cloud console and import it under **Dashboard** > **Projects** > **Import projects**. Use it for nothing else.
@@ -109,7 +109,7 @@ These steps could not be compared with Google's pages, which are not reachable f
 5. Open [API keys](https://aistudio.google.com/api-keys), click **Create API key** and choose the project `k-bot-factory`. New keys are "auth keys", which reach only the Gemini API. Do not use an older standard key.
 6. Copy the key straight into a new environment secret of `factory` named `FACTORY_MODEL_KEY`.
 
-**Not proven yet: `gemini-helium` with a key.** With an API key, `agy` offers a fixed list of models. A [user report](https://github.com/google-antigravity/antigravity-cli/issues/2708) says that Helium was missing from it in version 1.6.1, and the changelog up to the pinned version 1.6.4, the newest on 2026-12-26, does not mention that it was added. The factory therefore describes the model in the settings of `agy`, in the way that the same report says works. If runs with it end as `error` and the transcript says that the model is not known, set `FACTORY_MODEL` to `gemini-4-carbon`, which worked in a trial with version 1.6.4 but costs more.
+**`gemini-helium` with a key.** With an API key, `agy` offers a fixed list of models, and Helium was [reported missing](https://github.com/google-antigravity/antigravity-cli/issues/2708) from it. The factory therefore describes the model in the settings of `agy`. This works with the pinned version 1.6.4. If a run ends as `error` after an update of `agy` and the transcript says that the model is not known, set `FACTORY_MODEL` to `gemini-4-carbon`, which costs more.
 
 **Console workspace and model key, for Claude**
 
