@@ -12,21 +12,29 @@ const DIRECTIONS = new Map<string, { readonly x: number; readonly z: number }>([
 ]);
 
 export interface KeyboardInput {
-  /** What the keys held down right now ask of the Simulation. */
+  /** What the keys held down right now, and any unused Space press, ask of the Simulation. */
   read(): SimulationInput;
 }
 
 export function createKeyboardInput(target: Window): KeyboardInput {
   const held = new Set<string>();
+  let jumpQueued = false;
 
   target.addEventListener("keydown", (event) => {
     // Leave browser shortcuts alone. macOS also reports no keyup for keys pressed with Cmd.
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === "Space") {
+      if (!event.repeat) jumpQueued = true;
+      return;
+    }
     if (DIRECTIONS.has(event.code)) held.add(event.code);
   });
   target.addEventListener("keyup", (event) => held.delete(event.code));
   // The window gets no keyup while it is not focused.
-  target.addEventListener("blur", () => held.clear());
+  target.addEventListener("blur", () => {
+    held.clear();
+    jumpQueued = false;
+  });
 
   return {
     read() {
@@ -37,8 +45,10 @@ export function createKeyboardInput(target: Window): KeyboardInput {
         x += direction?.x ?? 0;
         z += direction?.z ?? 0;
       }
+      const jump = jumpQueued;
+      jumpQueued = false;
       // Two keys for the same direction count once.
-      return { x: Math.sign(x), z: Math.sign(z), jump: false };
+      return { x: Math.sign(x), z: Math.sign(z), jump };
     },
   };
 }

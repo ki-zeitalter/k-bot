@@ -35,7 +35,7 @@ test("holding an arrow key moves the object until the key is released", async ({
   page,
 }) => {
   await page.goto("/");
-  expect(await objectPosition(page)).toEqual({ x: 0, z: 0 });
+  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
 
   await page.keyboard.down("ArrowRight");
   await expect
@@ -56,7 +56,7 @@ test("while paused, only the requested Simulation Steps are advanced", async ({
   await page.evaluate(() => window.testHook!.pause());
   await page.keyboard.down("ArrowRight");
   await page.waitForTimeout(200);
-  expect(await objectPosition(page)).toEqual({ x: 0, z: 0 });
+  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
 
   await page.evaluate(() => window.testHook!.advance(60));
   expect((await objectPosition(page)).x).toBeCloseTo(4);
@@ -68,7 +68,62 @@ test("opened with ?paused, the Simulation waits at its initial state", async ({
   await page.goto("/?paused");
   await page.keyboard.down("ArrowRight");
   await page.waitForTimeout(200);
-  expect(await objectPosition(page)).toEqual({ x: 0, z: 0 });
+  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
+});
+
+test("pressing Space jumps and lands, and holding Space gives only one jump", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+  await page.keyboard.down("Space");
+  // Wait long enough for keyboard auto-repeat events while Space is held.
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
+
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect((await objectPosition(page)).y).toBe(0);
+
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect((await objectPosition(page)).y).toBe(0);
+  await page.keyboard.up("Space");
+});
+
+test("a quick Space tap still counts, while shortcuts and blur drop unused presses", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+
+  // Shortcuts containing Space are ignored.
+  await page.keyboard.down("Control");
+  await page.keyboard.press("Space");
+  await page.keyboard.up("Control");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await objectPosition(page)).y).toBe(0);
+
+  // Losing focus drops an unused Space press.
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await objectPosition(page)).y).toBe(0);
+
+  // A short tap before the next Simulation Step still counts, and only for the first step.
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(36));
+  expect((await objectPosition(page)).y).toBe(0);
+  // If the request had been applied to later steps too, the object would still be airborne.
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await objectPosition(page)).y).toBe(0);
+
+  // Verify the tap actually jumps (peak at step 18) and continues across blur.
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await objectPosition(page)).y).toBeGreaterThan(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.evaluate(() => window.testHook!.advance(17));
+  expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect((await objectPosition(page)).y).toBe(0);
 });
 
 test("the canvas is not blank", async ({ page }) => {

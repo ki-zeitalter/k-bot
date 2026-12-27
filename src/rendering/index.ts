@@ -67,6 +67,7 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
   return {
     draw(state) {
       object.position.x = state.object.x;
+      object.position.y = OBJECT_SIZE / 2 + state.object.y;
       object.position.z = state.object.z;
       renderer.render(scene, camera);
     },
