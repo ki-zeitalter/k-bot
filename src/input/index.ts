@@ -30,7 +30,7 @@ export function createKeyboardInput(target: Window): KeyboardInput {
     if (DIRECTIONS.has(event.code)) held.add(event.code);
   });
   target.addEventListener("keyup", (event) => held.delete(event.code));
-  // The window gets no keyup while it is not focused.
+  // The window gets no keyup while it is not focused, and an unused Space press must not fire on return.
   target.addEventListener("blur", () => {
     held.clear();
     jumpQueued = false;

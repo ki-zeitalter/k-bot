@@ -76,14 +76,14 @@ test("pressing Space jumps and lands, and holding Space gives only one jump", as
 }) => {
   await page.goto("/?paused");
   await page.keyboard.down("Space");
-  // Wait long enough for keyboard auto-repeat events while Space is held.
-  await page.waitForTimeout(600);
   await page.evaluate(() => window.testHook!.advance(18));
   expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
 
   await page.evaluate(() => window.testHook!.advance(18));
   expect((await objectPosition(page)).y).toBe(0);
 
+  // Wait after landing so any keyboard auto-repeat events while Space is still held cannot re-trigger a jump.
+  await page.waitForTimeout(600);
   await page.evaluate(() => window.testHook!.advance(10));
   expect((await objectPosition(page)).y).toBe(0);
   await page.keyboard.up("Space");
