@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import { createSimulation, createStepClock } from "../src/simulation/index.ts";
 
-const RIGHT = { x: 1, z: 0 };
+const IDLE = { x: 0, z: 0, jump: false };
+const RIGHT = { x: 1, z: 0, jump: false };
+const JUMP = { x: 0, z: 0, jump: true };
 
 function advance(
   simulation: ReturnType<typeof createSimulation>,
@@ -15,22 +17,100 @@ test("the object moves in the input direction, 4 units in 60 Simulation Steps", 
   const simulation = createSimulation();
   advance(simulation, 60);
   expect(simulation.state.object.x).toBeCloseTo(4);
+  expect(simulation.state.object.y).toBe(0);
   expect(simulation.state.object.z).toBe(0);
 });
 
 test("moving diagonally is not faster than moving straight", () => {
   const simulation = createSimulation();
-  advance(simulation, 60, { x: 1, z: -1 });
+  advance(simulation, 60, { x: 1, z: -1, jump: false });
   expect(simulation.state.object.x).toBeCloseTo(2.828, 3);
   expect(simulation.state.object.z).toBeCloseTo(-2.828, 3);
 });
 
 test("the object stops at the edge of the ground, 10 units from the center", () => {
   const simulation = createSimulation();
-  advance(simulation, 600, { x: 1, z: 0 });
-  expect(simulation.state.object).toEqual({ x: 10, z: 0 });
-  advance(simulation, 600, { x: 0, z: -1 });
-  expect(simulation.state.object).toEqual({ x: 10, z: -10 });
+  advance(simulation, 600, { x: 1, z: 0, jump: false });
+  expect(simulation.state.object).toEqual({ x: 10, y: 0, z: 0 });
+  advance(simulation, 600, { x: 0, z: -1, jump: false });
+  expect(simulation.state.object).toEqual({ x: 10, y: 0, z: -10 });
+});
+
+test("a jump rises to 1.5 units and lands at exactly 0 after 36 Simulation Steps", () => {
+  const simulation = createSimulation();
+  expect(simulation.state.object).toEqual({ x: 0, y: 0, z: 0 });
+
+  const heights: number[] = [];
+  simulation.step(JUMP);
+  heights.push(simulation.state.object.y);
+  for (let step = 2; step <= 40; step++) {
+    simulation.step(IDLE);
+    heights.push(simulation.state.object.y);
+  }
+
+  const peak = Math.max(...heights);
+  expect(Math.abs(peak - 1.5)).toBeLessThanOrEqual(0.05);
+
+  const landedStep = heights.findIndex((y) => y === 0) + 1;
+  expect(Math.abs(landedStep - 36)).toBeLessThanOrEqual(1);
+  expect(heights[landedStep - 1]).toBe(0);
+  expect(heights.slice(landedStep).every((y) => y === 0)).toBe(true);
+  expect(simulation.state.object).toEqual({ x: 0, y: 0, z: 0 });
+
+  // Rises quickly at the start, slows down near the top, and falls again.
+  const firstStepGain = heights[0]!;
+  const nearTopGain = heights[17]! - heights[16]!;
+  expect(firstStepGain).toBeGreaterThan(nearTopGain);
+  expect(nearTopGain).toBeGreaterThan(0);
+  expect(heights[18]!).toBeLessThan(heights[17]!);
+});
+
+test("a jump request while in the air is ignored and not carried over to landing", () => {
+  const simulation = createSimulation();
+  simulation.step(JUMP);
+
+  for (let step = 2; step <= 36; step++) {
+    simulation.step(JUMP);
+    if (step === 18) expect(simulation.state.object.y).toBeCloseTo(1.5, 2);
+  }
+  expect(simulation.state.object.y).toBe(0);
+
+  // Even a request on the landing step (36) does not start a jump after landing.
+  advance(simulation, 5, IDLE);
+  expect(simulation.state.object.y).toBe(0);
+});
+
+test("a new press after landing starts another jump of the same height", () => {
+  const simulation = createSimulation();
+  simulation.step(JUMP);
+  advance(simulation, 35, IDLE);
+  expect(simulation.state.object.y).toBe(0);
+
+  simulation.step(JUMP);
+  advance(simulation, 17, IDLE);
+  expect(Math.abs(simulation.state.object.y - 1.5)).toBeLessThanOrEqual(0.05);
+  advance(simulation, 18, IDLE);
+  expect(simulation.state.object.y).toBe(0);
+});
+
+test("the object steers in the air just as on the ground", () => {
+  const simulation = createSimulation();
+  simulation.step({ x: 1, z: 0, jump: true });
+  advance(simulation, 35, { x: 1, z: 0, jump: false });
+  expect(simulation.state.object.y).toBe(0);
+  expect(simulation.state.object.x).toBeCloseTo(2.4);
+  expect(simulation.state.object.z).toBe(0);
+});
+
+test("the object stops at the edge of the ground while in the air", () => {
+  const simulation = createSimulation();
+  advance(simulation, 600, { x: 1, z: 0, jump: false });
+  simulation.step({ x: 1, z: 0, jump: true });
+  advance(simulation, 17, { x: 1, z: 0, jump: false });
+  expect(simulation.state.object.x).toBe(10);
+  expect(simulation.state.object.y).toBeGreaterThan(0);
+  advance(simulation, 18, { x: 1, z: 0, jump: false });
+  expect(simulation.state.object).toEqual({ x: 10, y: 0, z: 0 });
 });
 
 test.each([30, 60, 144])(

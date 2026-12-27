@@ -7,9 +7,13 @@ export const GROUND_EXTENT = 10;
 
 /** Units per second. */
 const SPEED = 4;
+const JUMP_HEIGHT = 1.5;
+const JUMP_STEPS = Math.round(0.6 * STEPS_PER_SECOND);
 
 export interface Position {
   readonly x: number;
+  /** Height above the ground in units, pointing up. */
+  readonly y: number;
   readonly z: number;
 }
 
@@ -17,10 +21,11 @@ export interface SimulationState {
   readonly object: Position;
 }
 
-/** The direction to move in on the ground plane: x points right, z towards the viewer. */
+/** The direction to move in on the ground plane (x points right, z towards the viewer) and whether to jump. */
 export interface SimulationInput {
   readonly x: number;
   readonly z: number;
+  readonly jump: boolean;
 }
 
 export interface Simulation {
@@ -30,7 +35,9 @@ export interface Simulation {
 }
 
 export function createSimulation(): Simulation {
-  let state: SimulationState = { object: { x: 0, z: 0 } };
+  let state: SimulationState = { object: { x: 0, y: 0, z: 0 } };
+  let jumpStep = 0;
+
   return {
     get state() {
       return state;
@@ -39,9 +46,18 @@ export function createSimulation(): Simulation {
       // An input longer than 1, such as a diagonal one, must not make the object faster.
       const distance =
         SPEED / STEPS_PER_SECOND / Math.max(1, Math.hypot(input.x, input.z));
+      if (input.jump && jumpStep === 0) jumpStep = 1;
+      let y = 0;
+      if (jumpStep > 0) {
+        // Constant-gravity parabola from 0 back to 0 in JUMP_STEPS, peaking at JUMP_HEIGHT.
+        const progress = jumpStep / JUMP_STEPS;
+        y = 4 * JUMP_HEIGHT * progress * (1 - progress);
+        jumpStep = jumpStep < JUMP_STEPS ? jumpStep + 1 : 0;
+      }
       state = {
         object: {
           x: keepOnGround(state.object.x + input.x * distance),
+          y,
           z: keepOnGround(state.object.z + input.z * distance),
         },
       };
