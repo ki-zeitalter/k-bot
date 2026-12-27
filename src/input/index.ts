@@ -1,6 +1,6 @@
 import type { SimulationInput } from "../simulation/index.ts";
 
-const DIRECTIONS = new Map<string, SimulationInput>([
+const DIRECTIONS = new Map<string, { readonly x: number; readonly z: number }>([
   ["ArrowUp", { x: 0, z: -1 }],
   ["KeyW", { x: 0, z: -1 }],
   ["ArrowDown", { x: 0, z: 1 }],
@@ -38,7 +38,7 @@ export function createKeyboardInput(target: Window): KeyboardInput {
         z += direction?.z ?? 0;
       }
       // Two keys for the same direction count once.
-      return { x: Math.sign(x), z: Math.sign(z) };
+      return { x: Math.sign(x), z: Math.sign(z), jump: false };
     },
   };
 }
