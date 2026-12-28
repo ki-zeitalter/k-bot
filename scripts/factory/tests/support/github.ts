@@ -7,6 +7,7 @@ export const APP_TOKEN = "app-token";
 
 export const TRUSTED_AUTHOR = "code-owner";
 export const TRIGGER_LABEL = "factory:implement";
+export const MAC_LABEL = "factory:implement-mac";
 
 /** A time on the day of the run, such as `11:30` or `11:30:05`. */
 export function at(time: string): string {
@@ -35,8 +36,8 @@ export type Ticket = Text & {
   /** GitHub says when and by whom the body was last edited, but lists no edits. */
   editsUnknown?: boolean;
   renames?: { at: string; by: Account; title: string }[];
-  /** Every time the trigger label was applied. */
-  triggers?: { at: string; by: Account }[];
+  /** Every time a label that starts runs was applied: the trigger label, unless given otherwise. */
+  triggers?: { at: string; by: Account; label?: string }[];
   parent?: Ticket;
   comments?: Comment[];
   /** `repository` is given if it is not this one. */
@@ -133,7 +134,7 @@ const queries: Record<string, (ticket: Ticket) => unknown[] | object> = {
         type: "LabeledEvent",
         createdAt: trigger.at,
         actor: actor(trigger.by),
-        label: { name: TRIGGER_LABEL },
+        label: { name: trigger.label ?? TRIGGER_LABEL },
       })),
     ].toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
   Comments: (ticket) => (ticket.comments ?? []).map(describeText),
@@ -241,6 +242,21 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       () => ({ status: 200, body: { created_at: state.runCreatedAt } }),
     ],
     [
+      "GET",
+      /^\/issues\?.*\blabels=([^&]+)/,
+      ([encodedLabel]) => {
+        const label = decodeURIComponent(encodedLabel ?? "");
+        const found = [...state.labels]
+          .filter(([, names]) => names.includes(label))
+          .map(([number]) => ({ number }));
+        // GitHub lists PRs, too.
+        return {
+          status: 200,
+          body: [{ number: 1, pull_request: {} }, ...found],
+        };
+      },
+    ],
+    [
       "DELETE",
       /^\/issues\/(\d+)\/labels\/([^/]+)$/,
       ([number, encodedLabel]) => {
@@ -300,7 +316,7 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     const { permissions }: { permissions: Record<string, string> } =
       JSON.parse(body);
     state.appTokens.push(permissions);
-    const token = permissions["contents"] === "write" ? APP_TOKEN : READ_TOKEN;
+    const token = permissions["issues"] === "write" ? APP_TOKEN : READ_TOKEN;
     return { status: 201, body: { token } };
   }
 

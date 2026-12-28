@@ -1,6 +1,6 @@
 # Software Factory
 
-The software factory builds a spec ticket without a human present. The code owner applies the label `factory:implement`; a run on GitHub Actions builds the ticket in a firewalled container and opens a PR, which the code owner reviews and merges. The code owner can also start a run on their Mac, which uses their Google subscription instead of an API key; see [Runs on the Mac](#runs-on-the-mac). The reasons behind the design are in ADRs [0003](adr/0003-factory-runs-in-three-stages.md), [0004](adr/0004-factory-acts-as-one-github-app.md), [0005](adr/0005-runs-trust-text-by-author.md), [0006](adr/0006-relay-between-gemini-and-google.md) and [0007](adr/0007-subscription-runs-on-the-code-owners-mac.md).
+The software factory builds a spec ticket without a human present. The code owner applies the label `factory:implement`; a run on GitHub Actions builds the ticket in a firewalled container and opens a PR, which the code owner reviews and merges. With the label `factory:implement-mac`, the code owner's Mac builds the ticket instead, with their Google subscription and without an API key; see [Runs on the Mac](#runs-on-the-mac). The reasons behind the design are in ADRs [0003](adr/0003-factory-runs-in-three-stages.md), [0004](adr/0004-factory-acts-as-one-github-app.md), [0005](adr/0005-runs-trust-text-by-author.md), [0006](adr/0006-relay-between-gemini-and-google.md) and [0007](adr/0007-subscription-runs-on-the-code-owners-mac.md).
 
 - [Settings](#settings)
 - [Setup](#setup)
@@ -148,7 +148,8 @@ While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` inst
 
 1. In the repo, open **Issues** > **Labels** > **New label**.
 2. Enter the name `factory:implement` and the description `Starts a factory run that builds this ticket. Applied by the code owner only.`, then click **Create label**.
-3. Create no other `factory:` label, and never name one in an issue template or form: strangers could then apply it.
+3. For [runs on the Mac](#runs-on-the-mac), also create the label `factory:implement-mac` with the description `Builds this ticket on the code owner's Mac. Applied by the code owner only.`.
+4. Create no other `factory:` label, and never name one in an issue template or form: strangers could then apply it.
 
 ### 6. Set up the rulesets
 
@@ -238,7 +239,7 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 - The environment `factory` has three secrets and `main` as its only deployment branch rule.
 - For Gemini: AI Studio shows the monthly spend cap for the project `k-bot-factory`, and automatic reload is off. For Claude: the Console shows the monthly spend limit for the workspace `k-bot-factory`.
 - There are five `FACTORY_` repository variables.
-- `factory:implement` is the only label starting with `factory:`.
+- `factory:implement` and `factory:implement-mac` are the only labels starting with `factory:`.
 - Four rulesets are active, and the confirmations in [step 6](#6-set-up-the-rulesets) succeeded.
 
 ## Working with the factory
@@ -297,6 +298,7 @@ A run also refuses a ticket, before the agent starts, if it
 - **has open blockers**: wait until they are closed, or remove the relationship
 - **has sub-issues**, open or closed: label those instead
 - **already has an open PR from the factory**: merge or close it first. PRs from forks do not count.
+- **also has the label of the other kind of run**: use only one of `factory:implement` and `factory:implement-mac`.
 
 If GitHub does not fully answer these questions, the run fails and the label stays.
 
@@ -375,24 +377,43 @@ This second way to build a ticket uses the quota of the code owner's Google subs
 
 Repeat step 3 after each update of `agy` and each change in `.devcontainer/factory/login/`. To sign in again, first end the login with `google-login.ts revoke`.
 
-### Build a ticket
+### Build tickets by label
+
+```bash
+node scripts/factory/watch-tickets.ts install
+```
+
+Run this once. From then on, also after a restart, the Mac looks for open tickets with the label `factory:implement-mac` every minute while you are logged in, and builds them one after the other.
+
+- **The label is your approval**, as with `factory:implement`. If you edit the ticket after that, the run refuses it: apply the label again.
+- **A ticket waits with its label** while the Mac is asleep or switched off, and if a run cannot start, for example because the quota is used up. The Mac then shows a message and tries again every half hour. To stop waiting, remove the label.
+- **A run that has started is never repeated by itself.** It removes the label and explains on the ticket why there is no PR, even if it broke off because the Mac was switched off.
+- It uses its own copy of `main` in `~/.k-bot-factory/main`, which it keeps up to date. What you have checked out does not matter.
+- What it does is in `~/.k-bot-factory/watch.log`, and the log of each run is in `~/.k-bot-factory/logs`.
+- `node scripts/factory/watch-tickets.ts uninstall` turns it off and ends a run that is going on. Run `install` again after you have installed another version of Node, or moved Podman.
+
+Google asks for an API key for runs that nobody starts by hand. You start each run with the label, but whether Google sees it that way is not certain; see [ADR 0007](adr/0007-subscription-runs-on-the-code-owners-mac.md).
+
+### Build a ticket by command
 
 ```bash
 node scripts/factory/build-ticket.ts <ticket number>
 ```
 
-The command shows the ticket and starts after you confirm. The agent gets exactly the text shown. Use either this command or the label for a ticket, not both.
+The command shows the ticket and starts after you confirm. The agent gets exactly the text shown. Use only one way for a ticket: a label or this command.
 
-- The command refuses tickets for the same reasons as a run by label, and says so only in the terminal. It also refuses to start if `scripts/`, `.devcontainer/` or `package-lock.json` differ from `main` on GitHub.
+These apply to both ways:
+
+- Tickets are refused for the same reasons as on GitHub. The command says so only in the terminal, a run by label on the ticket. The command also refuses to start if `scripts/`, `.devcontainer/` or `package-lock.json` differ from `main` on GitHub.
 - A run starts only if the account has no AI credits. `agy` does not say whether it would spend them, so this is the only way to be sure that a run costs nothing.
 - If the quota is used up during a run, the ticket gets the outcome `limit reached`. `google-login.ts check` shows how much is left.
 - The transcript and refused changes stay in `~/.k-bot-factory/runs`. Delete old folders there when you no longer need them.
-- Ctrl-C cancels a run. Until the agent and the checks have ended, nothing is published then. Later, look for a branch or a PR that is already there.
-- If the run warns that the agent may have read the login, [end the login](#if-the-login-may-have-leaked).
+- Ctrl-C cancels a run that you started with the command. Until the agent and the checks have ended, nothing is published then. Later, look for a branch or a PR that is already there.
+- If the run warns that the agent may have read the login, [end the login](#if-the-login-may-have-leaked). No other run starts until then.
 
 ### If the login may have leaked
 
-1. Press Ctrl-C if a run is going on.
+1. End a run that is going on: with Ctrl-C, or with `watch-tickets.ts uninstall` if it was started by label.
 2. End the login. This may also sign you out of `agy` elsewhere:
 
    ```bash
@@ -407,7 +428,7 @@ If the App's key may have leaked, delete it on the settings page of the App.
 
 Use it if a key may have leaked, the factory posts or pushes something it should not, or runs start that you did not start. Keep to this order: stop first, clean up last. Assume that anything that was public for a moment has been copied; deleting it does not make a key safe again.
 
-1. **Disable the workflow.** In the repo, open **Actions**, click **Factory implement** in the left sidebar, open the **...** menu and click **Disable workflow**. This does not stop runs that have already started: open each queued or running one and click **Cancel workflow**.
+1. **Disable the workflow.** In the repo, open **Actions**, click **Factory implement** in the left sidebar, open the **...** menu and click **Disable workflow**. This does not stop runs that have already started: open each queued or running one and click **Cancel workflow**. On the Mac, run `node scripts/factory/watch-tickets.ts uninstall`.
 2. **Revoke the model key.** For Gemini, open [API keys](https://aistudio.google.com/api-keys) in AI Studio and delete the factory's key; it can take a few minutes until it stops working. For Claude, open [API keys](https://platform.claude.com/keys/api-keys) in the Console and delete the key `k-bot-factory`. **Disable** also stops it, but can be undone.
 3. **Suspend the App.** Click your profile picture, then **Settings** > **Applications** > **Installed GitHub Apps** > **Configure** next to the App > **Suspend**.
 4. **Delete what was published**: the comment, or the PR's branch after closing the PR. If the text is in a log or an attached file, delete the Actions run: **...** menu next to the run > **Delete workflow run**. Save what you need for the investigation first, outside the repo.
@@ -418,4 +439,4 @@ To start again after finding the cause:
 2. Create a new model key as in [step 3](#3-create-the-environment-and-the-model-key) and replace the secret `FACTORY_MODEL_KEY`.
 3. Unsuspend the App on the page where you suspended it.
 4. Open **Factory implement** under **Actions** and click **Enable workflow**.
-5. Remove `factory:implement` from tickets that still have it.
+5. Remove `factory:implement` and `factory:implement-mac` from tickets that still have them. On the Mac, run `watch-tickets.ts install` again.

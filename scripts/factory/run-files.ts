@@ -10,6 +10,8 @@ import type { DoneResult, GaveUpResult } from "./result.ts";
 
 /** From prepare, for the other stages. */
 export type Run = {
+  /** The label that started it. Publish removes it. Missing if the run was started by a command. */
+  label?: string;
   ticket: number;
   /** The branch for the agent's work. */
   branch: string;

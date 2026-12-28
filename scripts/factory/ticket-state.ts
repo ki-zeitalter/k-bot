@@ -1,5 +1,5 @@
 // Finds reasons why a ticket should not be built now, whatever its text says.
-import { requireEnv } from "./actions.ts";
+import { MAC_LABEL, requireEnv, TRIGGER_LABEL } from "./actions.ts";
 import type { Blocker, GitHub } from "./github.ts";
 
 /** How GitHub links a ticket in a comment. */
@@ -10,12 +10,20 @@ function reference({ number, repository }: Blocker): string {
     : `${nameWithOwner}#${number}`;
 }
 
+/** The labels that start a run, and where. A ticket must not be built in both places at once. */
+const PLACES = new Map([
+  [TRIGGER_LABEL, "on GitHub"],
+  [MAC_LABEL, "on the code owner's Mac"],
+]);
+
 /** Returns one full sentence for each reason to refuse the ticket. */
 export async function findStateRefusals(
   github: GitHub,
   ticket: number,
   /** The factory's branch for this ticket. */
   branch: string,
+  /** The label that started this run, if one did. */
+  label?: string,
 ): Promise<string[]> {
   const refusals: string[] = [];
 
@@ -37,6 +45,14 @@ export async function findStateRefusals(
     refusals.push(
       `The factory already has an open PR for this ticket: ${pullRequests.join(", ")}.`,
     );
+
+  for (const name of await github.labels(ticket)) {
+    const place = PLACES.get(name);
+    if (place && name !== label)
+      refusals.push(
+        `The ticket has the label \`${name}\`, so a run ${place} may be building it.`,
+      );
+  }
 
   return refusals;
 }

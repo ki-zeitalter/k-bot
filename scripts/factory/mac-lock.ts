@@ -7,6 +7,9 @@ import { join } from "node:path";
 /** Everything of the factory on this Mac: the lock, and a folder for each run. */
 export const MAC_HOME = join(homedir(), ".k-bot-factory");
 
+/** Is there from the time a run finds the login in its results until the login is revoked. */
+export const LEAK_MARKER = join(MAC_HOME, "login-may-have-leaked");
+
 const LOCK = join(MAC_HOME, "lock");
 
 function isRunning(pid: number): boolean {

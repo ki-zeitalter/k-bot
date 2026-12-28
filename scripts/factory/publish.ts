@@ -3,7 +3,7 @@
 // the agent's folder.
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { requireEnv, TRIGGER_LABEL } from "./actions.ts";
+import { requireEnv } from "./actions.ts";
 import {
   commitsContainCredential,
   importCommits,
@@ -219,7 +219,5 @@ try {
   await explainFailure(run, error);
   throw error;
 } finally {
-  // On the Mac, a label applied meanwhile belongs to a run on GitHub.
-  if (runSource() !== "mac")
-    await github.removeLabel(run.ticket, TRIGGER_LABEL);
+  if (run.label) await github.removeLabel(run.ticket, run.label);
 }

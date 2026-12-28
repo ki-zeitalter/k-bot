@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ENGINE, LOGIN_VOLUME, SCRIPTS_DIR } from "./image.ts";
 import { LOGIN_HOSTS } from "./login/hosts.ts";
-import { takeLock } from "./mac-lock.ts";
+import { LEAK_MARKER, takeLock } from "./mac-lock.ts";
 import { sandboxArguments } from "./sandbox.ts";
 
 /** Runs login/session.ts as `agy` in a new container, on this terminal. Returns its exit code. */
@@ -62,8 +62,10 @@ function revoke(): number {
   const { status } = spawnSync(ENGINE, ["volume", "rm", LOGIN_VOLUME], {
     stdio: ["ignore", "ignore", "inherit"],
   });
-  if (status === 0) console.log("Nothing of the login is left on this Mac.");
-  else console.error(`The volume ${LOGIN_VOLUME} could not be deleted.`);
+  if (status === 0) {
+    rmSync(LEAK_MARKER, { force: true });
+    console.log("Nothing of the login is left on this Mac.");
+  } else console.error(`The volume ${LOGIN_VOLUME} could not be deleted.`);
   return status ?? 1;
 }
 

@@ -1,6 +1,8 @@
 # 0007. A Second Route Runs on the Code Owner's Mac with a Google Subscription
 
-Runs through the Gemini API cost money per call. The code owner's Google subscription includes a quota for the same models in `agy`, but only for a personal login, which cannot be given to a GitHub-hosted runner in a supported way. So there is a second route: the code owner starts a run with a command on their Mac, and `agy` works there in the factory container with that login. The label, the relay and the API key stay as they are, so that the code owner can switch at any time.
+Runs through the Gemini API cost money per call. The code owner's Google subscription includes a quota for the same models in `agy`, but only for a personal login, which cannot be given to a GitHub-hosted runner in a supported way. So there is a second route: a run takes place on the code owner's Mac, and `agy` works there in the factory container with that login. The label `factory:implement`, the relay and the API key stay as they are, so that the code owner can switch at any time.
+
+A label of its own, `factory:implement-mac`, starts these runs. A small program on the Mac asks GitHub every minute for tickets that have it. The first version had only a command that the code owner had to start for each ticket. It still exists, but on its own it did not give what the factory is for: to approve a ticket and then only review the PR.
 
 The relay of [ADR 0006](0006-relay-between-gemini-and-google.md) cannot help here: Google forbids using such a login outside `agy`. The login is therefore inside the agent's container, and it reaches more than a model key does, including the account's Google Cloud projects. Two barriers protect it:
 
@@ -9,7 +11,9 @@ The relay of [ADR 0006](0006-relay-between-gemini-and-google.md) cannot help her
 
 ## Considered Options
 
-- **Starting these runs by label, on a self-hosted runner**: keeps one way to start, but Google's staff ask for an API key for runs that nobody starts by hand, and GitHub advises against self-hosted runners for public repos.
+- **A self-hosted runner for the label**: needs no program of our own, but GitHub advises against such runners for public repos, because workflows of strangers could reach the Mac. Our program only asks for tickets and accepts nothing from outside.
+- **Only the command**: the safest reading of Google's rules, but no automatic process.
+- **One label and a setting that chooses the route**: a second label shows on the ticket what a run costs, and needs no change of the workflow.
 - **Copying the login to GitHub's runners**: not supported by Google, and a login that works from any computer would be stored with a third party.
 - **A separate Google account for the factory**: a leaked login would open an empty account. But the plan did not reach that account through family sharing, and a second plan costs extra.
 - **Only the firewall of the other runs**: it allows addresses, and Google shares them among many services.
@@ -17,7 +21,11 @@ The relay of [ADR 0006](0006-relay-between-gemini-and-google.md) cannot help her
 
 ## Consequences
 
-- The command shows the ticket and starts after the code owner confirms. That confirmation takes the place of the label in [ADR 0005](0005-runs-trust-text-by-author.md): it approves exactly the version shown.
+- Google's staff ask for an API key for runs that nobody starts by hand. The code owner starts each run with the label, but the program does the rest unattended, so Google could see this differently and restrict the account. The code owner accepted this on 2026-12-28. If it happens, the command or the API remain.
+- The label approves the ticket as in [ADR 0005](0005-runs-trust-text-by-author.md). With the command, the confirmation takes its place: it approves exactly the version shown.
+- The program runs the scripts of `main` on the Mac without asking, outside a container. This is the same trust that GitHub's runners give `main`: only the code owner can merge, and agents cannot change these scripts ([ADR 0004](0004-factory-acts-as-one-github-app.md)).
+- Each label starts the agent at most once. A run that could not start is tried again; one that broke off is reported on the ticket.
+- If a run finds the login in its results, no other run starts until the login is revoked.
 - When the quota is used up, the run ends as `limit reached`. It never switches to the API by itself, and AI credits stay off, so that this route cannot cost money unnoticed.
 - The run publishes as the factory's GitHub App ([ADR 0004](0004-factory-acts-as-one-github-app.md)), because text under the code owner's name would count as trusted. A second key of the App is in the macOS keychain, outside the container.
 - The login stays on the Mac between runs, in a volume that only containers of this route mount. Google does not list it among the account's connected apps, so the factory has a command that revokes it.
