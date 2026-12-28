@@ -1,10 +1,11 @@
 # Software Factory
 
-The software factory builds a spec ticket without a human present. The code owner applies the label `factory:implement`; a run on GitHub Actions builds the ticket in a firewalled container and opens a PR, which the code owner reviews and merges. The reasons behind the design are in ADRs [0003](adr/0003-factory-runs-in-three-stages.md), [0004](adr/0004-factory-acts-as-one-github-app.md), [0005](adr/0005-runs-trust-text-by-author.md) and [0006](adr/0006-relay-between-gemini-and-google.md).
+The software factory builds a spec ticket without a human present. The code owner applies the label `factory:implement`; a run on GitHub Actions builds the ticket in a firewalled container and opens a PR, which the code owner reviews and merges. The code owner can also start a run on their Mac, which uses their Google subscription instead of an API key; see [Runs on the Mac](#runs-on-the-mac). The reasons behind the design are in ADRs [0003](adr/0003-factory-runs-in-three-stages.md), [0004](adr/0004-factory-acts-as-one-github-app.md), [0005](adr/0005-runs-trust-text-by-author.md), [0006](adr/0006-relay-between-gemini-and-google.md) and [0007](adr/0007-subscription-runs-on-the-code-owners-mac.md).
 
 - [Settings](#settings)
 - [Setup](#setup)
 - [Working with the factory](#working-with-the-factory)
+- [Runs on the Mac](#runs-on-the-mac)
 - [Emergency procedure](#emergency-procedure)
 
 The factory runs in the workflow **Factory implement** (`.github/workflows/factory-implement.yml`).
@@ -306,7 +307,7 @@ The run explains itself in a comment on the ticket and never tries again by itse
 | Outcome           | Meaning                                                                                                |
 | ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `gave up`         | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
-| `limit reached`   | The agent reached its time or spend limit. The comment says which one                                  |
+| `limit reached`   | The agent reached its time or spend limit, or the quota is used up. The comment says which one         |
 | `error`           | The agent or the run broke, the agent left no valid result, or GitHub did not accept the result        |
 | `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
 | `refused changes` | The agent changed files that only humans may change. See below                                         |
@@ -322,7 +323,7 @@ After `refused changes`, nothing is pushed either. The comment lists the files, 
 Changes to these files are refused, even if a later commit reverts them ([ADR 0004](adr/0004-factory-acts-as-one-github-app.md)). If a feature needs one, change it in a PR of your own first.
 
 - **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`
-- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `.mcp.json`
+- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.agent/`, `.gemini/`, `.mcp.json`
 - **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
 - **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
 - **Packages that build or check the project**: everything in `devDependencies` except `@types/*`, and all packages these need, in `package.json` and `package-lock.json`. Update them in a PR of your own.
@@ -345,6 +346,62 @@ A ticket is small enough if all three are true:
 3. The work **fits one context window** of the agent.
 
 If in doubt, split the ticket and label the parts one after the other. A run refuses a ticket that has sub-issues.
+
+## Runs on the Mac
+
+This second way to build a ticket uses the quota of the code owner's Google subscription. It needs no API key and changes nothing about runs by label. Run all commands on the Mac, outside the Agent Dev Container, in a checkout of `main`. You need the Node version from `package.json`, and Podman or Docker.
+
+### Set it up
+
+1. On the settings page of the GitHub App, create a second private key, as in [step 2 of the setup](#2-create-the-apps-key-and-install-the-app). Save the file outside the repository folder. If the terminal may not read it in Downloads (`EPERM`), move it to your home folder with Finder.
+2. Store it in the keychain, then delete the file:
+
+   ```bash
+   node scripts/factory/github-app.ts <client ID of the App> <file>
+   ```
+
+3. Build the image and check that it protects the login. The check attacks a fake login and costs nothing. Go on only if it says `PASSED`:
+
+   ```bash
+   node scripts/factory/build-image.ts
+   node scripts/factory/check-login.ts
+   ```
+
+4. Sign in with the account that has the subscription. The login stays in a volume that only `agy`'s container gets:
+
+   ```bash
+   node scripts/factory/google-login.ts sign-in
+   ```
+
+Repeat step 3 after each update of `agy` and each change in `.devcontainer/factory/login/`. To sign in again, first end the login with `google-login.ts revoke`.
+
+### Build a ticket
+
+```bash
+node scripts/factory/build-ticket.ts <ticket number>
+```
+
+The command shows the ticket and starts after you confirm. The agent gets exactly the text shown. Use either this command or the label for a ticket, not both.
+
+- The command refuses tickets for the same reasons as a run by label, and says so only in the terminal. It also refuses to start if `scripts/`, `.devcontainer/` or `package-lock.json` differ from `main` on GitHub.
+- A run starts only if the account has no AI credits. `agy` does not say whether it would spend them, so this is the only way to be sure that a run costs nothing.
+- If the quota is used up during a run, the ticket gets the outcome `limit reached`. `google-login.ts check` shows how much is left.
+- The transcript and refused changes stay in `~/.k-bot-factory/runs`. Delete old folders there when you no longer need them.
+- Ctrl-C cancels a run. Until the agent and the checks have ended, nothing is published then. Later, look for a branch or a PR that is already there.
+- If the run warns that the agent may have read the login, [end the login](#if-the-login-may-have-leaked).
+
+### If the login may have leaked
+
+1. Press Ctrl-C if a run is going on.
+2. End the login. This may also sign you out of `agy` elsewhere:
+
+   ```bash
+   node scripts/factory/google-login.ts revoke
+   ```
+
+3. If the command says that the login was **not** revoked, it may still be valid: try again until it works. Google does not list this login among the connected apps. Also change the password of the Google account and check its recent activity, but do not rely on that alone, because it may not end the login.
+
+If the App's key may have leaked, delete it on the settings page of the App.
 
 ## Emergency procedure
 

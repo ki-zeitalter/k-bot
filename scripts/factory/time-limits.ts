@@ -22,6 +22,21 @@ export const checksLimitMs = (): number =>
 /** Stopping containers that have reached a limit, reading the transcript, and the like. */
 const SLACK_MS = 2 * MINUTE;
 
+/** For runs on the code owner's Mac: the longest time that the setting on GitHub allows. */
+export const AGENT_LIMIT_MINUTES = 60;
+
+/**
+ * How long the whole agent stage may take there, so that the agent gets all of that time. The last
+ * minute is for what else comes before the agent, such as the clone for the checks.
+ */
+export const STAGE_LIMIT_MS =
+  INSTALL_LIMIT_MS +
+  AGENT_LIMIT_MINUTES * MINUTE +
+  COLLECT_LIMIT_MS +
+  CHECKS_LIMIT_MS +
+  SLACK_MS +
+  MINUTE;
+
 export type AgentTime = {
   limitMs: number;
   /** Whether the job leaves the agent less time than FACTORY_AGENT_TIME_LIMIT_MINUTES says. */

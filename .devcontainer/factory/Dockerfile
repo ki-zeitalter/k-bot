@@ -22,7 +22,13 @@ RUN bash /usr/local/lib/install-agy/install-agy.sh "$AGY_VERSION" /opt/agy \
 # These replace the files of the Agent Dev Container.
 COPY managed-settings.json /etc/claude-code/managed-settings.json
 COPY entrypoint.sh verify.sh /usr/local/lib/agent-container/
-RUN chmod 0755 /usr/local/lib/agent-container/*.sh
+COPY login /usr/local/lib/agent-container/login
+RUN chmod 0755 /usr/local/lib/agent-container/*.sh /usr/local/lib/agent-container/login/*.sh
+
+# Only for runs with a Google login (ADR 0007): `agy` and the proxies run as users of their own there.
+RUN useradd --uid 61001 --gid "$(id -g dev)" --create-home --shell /usr/sbin/nologin agy \
+    && useradd --uid 61002 --user-group --no-create-home --shell /usr/sbin/nologin agy-proxy \
+    && chmod 0700 /home/agy
 
 # For verify.sh.
 ENV IMAGE_AGY_VERSION=${AGY_VERSION} \

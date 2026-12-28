@@ -7,9 +7,13 @@
 # scripts/factory/container.ts sets it. Without any, the firewall does not start. FIREWALL_RELAY and
 # FIREWALL_INBOUND_PORT are described in firewall.sh. Without the latter, nobody can connect to this
 # container.
+#
+# With LOGIN_HOSTS, the command may have a Google login, and login/start.sh takes over.
 set -uo pipefail
 
 LIB=$(cd -- "$(dirname -- "$0")" && pwd -P)
+
+[[ -z "${LOGIN_HOSTS:-}" ]] || exec "$LIB/login/start.sh" "$@"
 
 # Always replaces the list in the image, which is that of the Agent Dev Container.
 write_allowlist() { tr ' ' '\n' <<< "${FIREWALL_HOSTS:-}" > "$LIB/firewall-allowlist.txt"; }

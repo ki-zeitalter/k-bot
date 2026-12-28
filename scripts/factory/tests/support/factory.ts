@@ -95,6 +95,9 @@ export type ContainerEvent = {
   hosts: string[];
   relay?: string;
   inboundPort?: string;
+  readOnly: string[];
+  loginHosts: string[];
+  loginVolume?: string;
 };
 
 /** A repo on a fake GitHub on which whole factory runs can be started. */
@@ -291,6 +294,13 @@ export async function createFactory() {
     return result();
   }
 
+  /** A checkout of `main` as the code owner has it. */
+  function checkOut(): string {
+    const clone = mkdtempSync(join(root, "local-"));
+    gitIn(clone, "clone", "--quiet", remote, ".");
+    return clone;
+  }
+
   /** Lets GitHub reject every push from now on, as its push protection does with a token. */
   function rejectPushes() {
     writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", {
@@ -298,5 +308,16 @@ export async function createFactory() {
     });
   }
 
-  return { run, push, rejectPushes, git, branches, github };
+  return {
+    root,
+    remote,
+    baseEnv,
+    run,
+    push,
+    checkOut,
+    rejectPushes,
+    git,
+    branches,
+    github,
+  };
 }

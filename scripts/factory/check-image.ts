@@ -1,6 +1,7 @@
 // Checks the factory image before it gets a ticket: that no container starts without the firewall,
 // and from the inside what .devcontainer/factory/verify.sh lists, with the network access of the
-// agent that FACTORY_AGENT names.
+// agent that FACTORY_AGENT names. It does not start a container for a login: there,
+// .devcontainer/factory/login/start.sh checks the protection itself, each time.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { requireEnv } from "./actions.ts";
 import { AGENTS, hostsOf, selectedAgent, usesRelay } from "./agents.ts";
 import {
   CONTAINER_LABEL,
+  ENGINE,
   hostsVariable,
   IMAGE,
   NPM_REGISTRY,
@@ -38,7 +40,7 @@ process.env["FACTORY_SPEND_LIMIT_USD"] = "1000000.01";
 function checkFirewallIsRequired(): void {
   console.log("Starting a container that cannot set up its firewall:");
   const { status, error } = spawnSync(
-    "docker",
+    ENGINE,
     [
       "run",
       "--rm",

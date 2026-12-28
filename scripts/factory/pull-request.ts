@@ -7,6 +7,7 @@ import {
 import type { CommitChanges, TestChange } from "./commit-changes.ts";
 import type { PackageChange, PackageChanges } from "./package-changes.ts";
 import type { DoneResult } from "./result.ts";
+import type { RunSource } from "./run-source.ts";
 import { describeWork, listSection, writtenBy } from "./work-text.ts";
 
 /** Keeps the factory's own lists far below that limit, whatever the agent changed. */
@@ -64,19 +65,19 @@ function describePackages(changes: PackageChanges): string[] {
  */
 export function describePullRequest(options: {
   ticket: number;
-  runUrl: string;
+  source: RunSource;
   /** Says whether the transcript is attached. */
   transcriptNote: string;
   result: DoneResult;
   changes: CommitChanges;
 }): { title: string; body: string } {
-  const { ticket, runUrl, transcriptNote, result, changes } = options;
+  const { ticket, source, transcriptNote, result, changes } = options;
   const reviewer = result.reviewedBySubAgents
     ? "Sub-agents did the self-review."
     : "The agent reviewed its work without sub-agents.";
   const sections = [
     `Closes #${ticket}`,
-    `${writtenBy(runUrl)} ${transcriptNote} ${reviewer}`,
+    `${writtenBy(source)} ${transcriptNote} ${reviewer}`,
     ...listSection("## Packages", describePackages(changes.packages)),
     ...listSection(
       "## Changed and deleted tests",

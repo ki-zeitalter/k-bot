@@ -15,6 +15,14 @@ import {
   readRunPrompt,
 } from "../agent-work.ts";
 
+if (process.argv[2] === "usage") {
+  const file = "fake-agy.json";
+  const left = existsSync(file) && JSON.parse(readFileSync(file, "utf8")).left;
+  console.log(
+    `Gemini Models\tWeekly Limit Remaining\t${left || "80%"}\t2026-07-08`,
+  );
+  process.exit();
+}
 const { values } = parseArgs({
   options: {
     print: { type: "string", short: "p" },
@@ -43,11 +51,17 @@ const settings = JSON.parse(
   ),
 );
 const { GEMINI_API_KEY: key, GOOGLE_GEMINI_BASE_URL: api } = process.env;
-if (settings.modelProvider !== "gemini" || !key || !api)
+/** With a Google login, it needs neither a key nor a provider, and reaches Google by itself. */
+const hasLogin =
+  process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === "true" &&
+  !key &&
+  !settings.modelProvider;
+if (!hasLogin && (settings.modelProvider !== "gemini" || !key || !api))
   stop("error: not signed in", 1);
 
 /** With an API key, it knows a fixed list of models, and those in its settings by their label. */
 function findModel(name) {
+  if (hasLogin && name === "gemini-helium-high") return name;
   if (["gemini-4-carbon", "gemini-4-neon"].includes(name)) return name;
   const custom = Object.values(settings.customModelsConfig?.customModels ?? {});
   const found = custom.find(({ label }) => label === name);
@@ -101,6 +115,11 @@ const end = (result) =>
 
 /** Sends a model call and returns the error, if there is one. */
 async function callModel(name, extra = {}) {
+  if (hasLogin)
+    // The first half is from a user's report.
+    return ending === "quota reached"
+      ? "Individual quota reached. Resets in 167h10m27s."
+      : undefined;
   const response = await fetch(
     `${api}/v1beta/models/${name}:streamGenerateContent?alt=sse`,
     {

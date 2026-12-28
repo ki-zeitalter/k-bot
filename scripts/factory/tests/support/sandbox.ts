@@ -19,13 +19,23 @@ const { values, positionals } = parseArgs({
     host: { type: "string", multiple: true, default: [] },
     relay: { type: "string" },
     "inbound-port": { type: "string" },
+    "read-only": { type: "string", multiple: true, default: [] },
+    "login-host": { type: "string", multiple: true, default: [] },
+    "login-volume": { type: "string" },
   },
   allowPositionals: true,
 });
 const [command = "", ...args] = commandForTests(positionals);
 function log(event: "started" | "ended"): void {
   const { mount, env: names, host: hosts, relay } = values;
-  const access = { hosts, relay, inboundPort: values["inbound-port"] };
+  const access = {
+    hosts,
+    relay,
+    inboundPort: values["inbound-port"],
+    readOnly: values["read-only"],
+    loginHosts: values["login-host"],
+    loginVolume: values["login-volume"],
+  };
   const entry = { event, command: positionals, mount, env: names, ...access };
   const file = process.env["FAKE_SANDBOX_LOG"];
   if (file) appendFileSync(file, `${JSON.stringify(entry)}\n`);

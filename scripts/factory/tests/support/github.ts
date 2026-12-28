@@ -1,3 +1,4 @@
+import { verify, type KeyObject } from "node:crypto";
 import { createServer } from "node:http";
 
 export const REPOSITORY = "ki-zeitalter/k-bot";
@@ -142,6 +143,7 @@ const queries: Record<string, (ticket: Ticket) => unknown[] | object> = {
       state: closed ? "CLOSED" : "OPEN",
       repository: { nameWithOwner: repository ?? REPOSITORY },
     })),
+  Labels: () => [],
   SubIssues: (ticket) =>
     (ticket.subIssues ?? []).map(({ number }) => ({ number })),
 };
@@ -184,6 +186,9 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     faultyAnswers: new Map<string, { page: unknown; errors?: unknown }>(),
     /** Whether GitHub refuses to open PRs. */
     refusesPullRequests: false,
+    /** The key of the App, for its proof; and the permissions of the tokens it got. */
+    appKey: undefined as KeyObject | undefined,
+    appTokens: [] as Record<string, string>[],
     /** Requests that no route below answers. A test helper fails the run if there are any. */
     unknownRequests: [] as string[],
   };
@@ -223,6 +228,8 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       return { status: 200, body: { errors: [{ message: "fake GitHub" }] } };
     }
     let issue = query(ticket);
+    if (operationName === "Labels")
+      issue = (state.labels.get(ticket.number) ?? []).map((name) => ({ name }));
     if (Array.isArray(issue)) issue = { page: asPage(issue, variables.after) };
     return { status: 200, body: { data: { repository: { issue } } } };
   }
@@ -274,6 +281,29 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     ],
   ];
 
+  /** Whether the App proves who it is with its key. */
+  function isApp(proof: string): boolean {
+    const [header, claims, signature = ""] = proof.split(".");
+    return (
+      state.appKey !== undefined &&
+      verify(
+        "RSA-SHA256",
+        Buffer.from(`${header}.${claims}`),
+        state.appKey,
+        Buffer.from(signature, "base64url"),
+      )
+    );
+  }
+
+  function answerApp(url: string, body: string): ReturnType<Handler> {
+    if (url.endsWith("/installation")) return { status: 200, body: { id: 5 } };
+    const { permissions }: { permissions: Record<string, string> } =
+      JSON.parse(body);
+    state.appTokens.push(permissions);
+    const token = permissions["contents"] === "write" ? APP_TOKEN : READ_TOKEN;
+    return { status: 201, body: { token } };
+  }
+
   function respond(
     method: string,
     url: string,
@@ -282,6 +312,14 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
   ): ReturnType<Handler> {
     if (method === "POST" && url === "/graphql") return answerQuery(body);
     const prefix = `/repos/${REPOSITORY}`;
+    if (
+      [`${prefix}/installation`, "/app/installations/5/access_tokens"].includes(
+        url,
+      )
+    )
+      return isApp(token) ? answerApp(url, body) : { status: 401 };
+    // For GitHub's time, which is in the header of every answer.
+    if (method === "GET" && url === prefix) return { status: 200, body: {} };
     const path = url.startsWith(prefix) ? url.slice(prefix.length) : "";
     for (const [routeMethod, pattern, handler] of routes) {
       const match = pattern.exec(path);

@@ -3,12 +3,15 @@
 // in sandbox.ts. The image's entrypoint sets up the firewall before it starts the command.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import {
   CONTAINER_LABEL,
+  ENGINE,
   hostsVariable,
   IMAGE,
+  LOGIN_FOLDER,
   NOT_STARTED,
   SCRIPTS_DIR,
 } from "./image.ts";
@@ -21,6 +24,11 @@ const { values, positionals: command } = parseArgs({
     host: { type: "string", multiple: true, default: [] },
     relay: { type: "string" },
     "inbound-port": { type: "string" },
+    "read-only": { type: "string", multiple: true, default: [] },
+    "login-host": { type: "string", multiple: true, default: [] },
+    "login-volume": { type: "string" },
+    // Not in the contract: for google-login.ts, which a person uses.
+    interactive: { type: "boolean", default: false },
   },
   allowPositionals: true,
 });
@@ -37,10 +45,52 @@ function firewallOption(variable: string, value: string | undefined) {
   return value === undefined ? [] : ["--env", `${variable}=${value}`];
 }
 
+const readOnly = values["read-only"];
+
+/**
+ * The folders between `--mount` and the read-only ones, from the outside in. They are mounts of their
+ * own, although they stay writable, because nobody can move a mount: otherwise, a command could move
+ * the repo away, together with the read-only folder in it, and create another one.
+ */
+function foldersAround(paths: string[]): string[] {
+  const folders = new Set<string>();
+  for (const path of paths)
+    for (
+      let folder = dirname(path);
+      folder.startsWith(`${mount}/`);
+      folder = dirname(folder)
+    )
+      folders.add(folder);
+  return [...folders].toSorted((a, b) => a.length - b.length);
+}
+
+/** The arguments for a container in which `agy` may have a login; see login/start.sh in the image. */
+function loginOptions(): string[] {
+  const { "login-host": hosts, "login-volume": volume } = values;
+  if (hosts.length === 0) return [];
+  const variables = {
+    LOGIN_HOSTS: hosts.join(" "),
+    LOGIN_SHARED: mount,
+    LOGIN_PROXY: `${SCRIPTS_DIR}/factory/login/proxy.ts`,
+    ...(readOnly.length > 0 && { LOGIN_READ_ONLY: readOnly.join(":") }),
+  };
+  return [
+    ...Object.entries(variables).flatMap(([variable, value]) => [
+      "--env",
+      `${variable}=${value}`,
+    ]),
+    // Always a mount, so that `agy` cannot move the folder away; login/start.sh relies on it.
+    "--mount",
+    volume
+      ? `type=volume,source=${volume},target=${LOGIN_FOLDER}`
+      : `type=tmpfs,target=${LOGIN_FOLDER}`,
+  ];
+}
+
 /** Whether the container exists. If docker does not answer, it might. */
 function mayExist(): boolean {
   const { status, stdout } = spawnSync(
-    "docker",
+    ENGINE,
     ["ps", "--all", "--quiet", "--filter", `name=${name}`],
     { encoding: "utf8", timeout: 5000 },
   );
@@ -48,7 +98,7 @@ function mayExist(): boolean {
 }
 
 const client = spawn(
-  "docker",
+  ENGINE,
   [
     "run",
     "--rm",
@@ -60,6 +110,7 @@ const client = spawn(
     "--pull",
     "never",
     "--init",
+    ...(values.interactive ? ["--interactive", "--tty"] : []),
     // For the firewall. The entrypoint drops it before it starts the command.
     "--cap-add",
     "NET_ADMIN",
@@ -72,6 +123,15 @@ const client = spawn(
     `type=bind,source=${mount},target=${mount}`,
     "--mount",
     `type=bind,source=${SCRIPTS_DIR},target=${SCRIPTS_DIR},readonly`,
+    ...foldersAround(readOnly).flatMap((path) => [
+      "--mount",
+      `type=bind,source=${path},target=${path}`,
+    ]),
+    ...readOnly.flatMap((path) => [
+      "--mount",
+      `type=bind,source=${path},target=${path},readonly`,
+    ]),
+    ...loginOptions(),
     "--workdir",
     cwd,
     "--env",
@@ -83,7 +143,7 @@ const client = spawn(
     IMAGE,
     ...command,
   ],
-  { stdio: ["ignore", "inherit", "inherit"] },
+  { stdio: [values.interactive ? "inherit" : "ignore", "inherit", "inherit"] },
 );
 
 const exitCode = new Promise<number>((resolve) => {
@@ -103,7 +163,7 @@ process.once("SIGTERM", () => {
 /** Kills the container; repeats it, because the container may not have been created yet. */
 async function stop(): Promise<void> {
   while (client.pid && client.exitCode === null && client.signalCode === null) {
-    spawnSync("docker", ["kill", name], { stdio: "ignore", timeout: 5000 });
+    spawnSync(ENGINE, ["kill", name], { stdio: "ignore", timeout: 5000 });
     await sleep(250);
   }
 }
@@ -116,7 +176,7 @@ if (process.exitCode === NOT_STARTED)
 async function remove(): Promise<boolean> {
   for (let attempt = 0; attempt < 5; attempt++) {
     if (!mayExist()) return true;
-    spawnSync("docker", ["rm", "--force", name], {
+    spawnSync(ENGINE, ["rm", "--force", name], {
       stdio: "ignore",
       timeout: 5000,
     });

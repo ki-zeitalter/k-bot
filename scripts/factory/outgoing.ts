@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 import type { Git } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import { runFiles, type Run } from "./run-files.ts";
-import { containsModelKey } from "./secrets.ts";
+import { containsCredential } from "./secrets.ts";
 
 /** A file for the Actions run. */
 export type Attachment = { name: string; content: string | Buffer };
@@ -21,13 +21,13 @@ export type Outgoing = {
   attachments: Attachment[];
 };
 
-export function outgoingContainsModelKey(outgoing: Outgoing): boolean {
+export function outgoingContainsCredential(outgoing: Outgoing): boolean {
   const { attachments, ...texts } = outgoing;
   return (
-    containsModelKey(JSON.stringify(texts)) ||
+    containsCredential(JSON.stringify(texts)) ||
     attachments.some(
       ({ name, content }) =>
-        containsModelKey(name) || containsModelKey(content),
+        containsCredential(name) || containsCredential(content),
     )
   );
 }

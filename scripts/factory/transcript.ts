@@ -2,7 +2,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { Attachment } from "./outgoing.ts";
 import { runFiles } from "./run-files.ts";
-import { containsModelKey, hideSpendLimit } from "./secrets.ts";
+import { runSource } from "./run-source.ts";
+import {
+  containsCredential,
+  hideSpendLimit,
+  warnAboutLogin,
+} from "./secrets.ts";
 
 /**
  * Part of the adapter contract: `agents/<name>/transcript.ts` exports this function as
@@ -32,13 +37,21 @@ export function takeTranscript(): { attachments: Attachment[]; note: string } {
   if (!existsSync(file))
     return { attachments: [], note: "There is no transcript of the agent." };
   const content = readFileSync(file);
-  if (containsModelKey(content))
+  if (containsCredential(content)) {
+    warnAboutLogin();
     return {
       attachments: [],
-      note: "The agent's transcript is not attached, because it contains the model key.",
+      note:
+        runSource() === "mac"
+          ? "The agent's transcript is left out, because it contains the login."
+          : "The agent's transcript is not attached, because it contains the model key.",
     };
+  }
   return {
     attachments: [{ name: "transcript.txt", content }],
-    note: "The agent's transcript is attached there.",
+    note:
+      runSource() === "mac"
+        ? "The agent's transcript stays there."
+        : "The agent's transcript is attached there.",
   };
 }

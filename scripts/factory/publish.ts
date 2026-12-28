@@ -3,9 +3,9 @@
 // the agent's folder.
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { actionsRunUrl, requireEnv, TRIGGER_LABEL } from "./actions.ts";
+import { requireEnv, TRIGGER_LABEL } from "./actions.ts";
 import {
-  commitsContainModelKey,
+  commitsContainCredential,
   importCommits,
   rewriteCommits,
   type UpdateIds,
@@ -16,7 +16,7 @@ import { createGit, type Git } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
 import { forLog } from "./log.ts";
 import {
-  outgoingContainsModelKey,
+  outgoingContainsCredential,
   send,
   SendingFailed,
   type Outgoing,
@@ -38,7 +38,13 @@ import {
   type AgentRun,
   type Run,
 } from "./run-files.ts";
-import { containsModelKey, requireSecrets } from "./secrets.ts";
+import { runSource } from "./run-source.ts";
+import {
+  containsCredential,
+  credentialName,
+  requireSecrets,
+  warnAboutLogin,
+} from "./secrets.ts";
 import { takeTranscript } from "./transcript.ts";
 
 const files = runFiles();
@@ -79,7 +85,7 @@ function cloneMain() {
 const endOf = (run: Run) => `refs/heads/${run.branch}`;
 
 type AgentCommits = {
-  /** Branches in publish's clone that must be searched for the model key. */
+  /** Branches in publish's clone that must be searched for the credential. */
   toSearch: string[];
   /** Missing if there are no usable commits. */
   usable?: { updateIds: UpdateIds };
@@ -114,14 +120,15 @@ function updateAgentRun(agentRun: AgentRun, updateIds: UpdateIds): AgentRun {
 /** Works out everything the run publishes, without publishing any of it. */
 function compose(git: Git, run: Run, situation: Situation): Outgoing {
   const decision = decide(situation);
-  const runUrl = actionsRunUrl();
+  const source = runSource();
   if (decision.blocked) {
     console.log(
-      "Blocked: the model key is in what this run would have published.",
+      `Blocked: the ${credentialName()} is in what this run would have published.`,
     );
+    warnAboutLogin();
     return {
       push: false,
-      comment: describeBlockedRun(runUrl),
+      comment: describeBlockedRun(source),
       attachments: [],
     };
   }
@@ -141,7 +148,7 @@ function compose(git: Git, run: Run, situation: Situation): Outgoing {
   if (decision.pullRequest)
     outgoing.pullRequest = describePullRequest({
       ticket: run.ticket,
-      runUrl,
+      source,
       transcriptNote,
       result: decision.pullRequest,
       changes: readCommitChanges(git, run.startCommit, endOf(run)),
@@ -151,7 +158,7 @@ function compose(git: Git, run: Run, situation: Situation): Outgoing {
       report: decision.report,
       branch: run.branch,
       pushed: decision.push,
-      runUrl,
+      source,
       transcriptNote,
     });
   return outgoing;
@@ -159,7 +166,7 @@ function compose(git: Git, run: Run, situation: Situation): Outgoing {
 
 async function publish(run: Run): Promise<void> {
   if (run.refusals.length > 0) {
-    const refusal = { reasons: run.refusals, runUrl: actionsRunUrl() };
+    const refusal = { reasons: run.refusals, source: runSource() };
     await github.comment(run.ticket, describeRefusal(refusal));
     console.log("Explained the refusal on the ticket.");
     return;
@@ -173,9 +180,9 @@ async function publish(run: Run): Promise<void> {
   const situation: Situation = {
     // Searches the agent's whole report, because the texts made from it may be cut or changed.
     keyFound:
-      containsModelKey(JSON.stringify(agentRun)) ||
+      containsCredential(JSON.stringify(agentRun)) ||
       (commits.toSearch.length > 0 &&
-        (await commitsContainModelKey(git, run, commits.toSearch))),
+        (await commitsContainCredential(git, run, commits.toSearch))),
     agentRun: commits.usable
       ? updateAgentRun(agentRun, commits.usable.updateIds)
       : agentRun,
@@ -186,7 +193,7 @@ async function publish(run: Run): Promise<void> {
       : [],
   };
   let outgoing = compose(git, run, situation);
-  if (outgoingContainsModelKey(outgoing))
+  if (outgoingContainsCredential(outgoing))
     outgoing = compose(git, run, { ...situation, keyFound: true });
   await send(outgoing, { git, github, run });
 }
@@ -196,7 +203,7 @@ async function explainFailure(run: Run, error: unknown): Promise<void> {
   const text = describeFailedPublishing({
     branch: run.branch,
     pushed: error instanceof SendingFailed && error.pushed,
-    runUrl: actionsRunUrl(),
+    source: runSource(),
   });
   try {
     await github.comment(run.ticket, text);
@@ -212,5 +219,7 @@ try {
   await explainFailure(run, error);
   throw error;
 } finally {
-  await github.removeLabel(run.ticket, TRIGGER_LABEL);
+  // On the Mac, a label applied meanwhile belongs to a run on GitHub.
+  if (runSource() !== "mac")
+    await github.removeLabel(run.ticket, TRIGGER_LABEL);
 }

@@ -4,7 +4,7 @@
 // workflow also stops the runner from following commands. That is a deliberate second layer, for output
 // that misses this file.
 import type { Readable, Writable } from "node:stream";
-import { hideModelKey, hideSpendLimit } from "./secrets.ts";
+import { hideCredential, hideSpendLimit } from "./secrets.ts";
 
 /** The runner also ends a line at a carriage return. */
 const LINE_END = /\r\n|\r|\n/;
@@ -17,7 +17,7 @@ const CUT_MARGIN = 4 * 1024;
 
 /** The bar keeps the runner from seeing `::` at the start; it finds `##[` anywhere in a line. */
 function safeLine(line: string): string {
-  const text = hideSpendLimit(hideModelKey(line)).replaceAll("##[", "## [");
+  const text = hideSpendLimit(hideCredential(line)).replaceAll("##[", "## [");
   return `| ${text}\n`;
 }
 
@@ -40,7 +40,7 @@ export function copyToLog(from: Readable, to: Writable): void {
     }
     if (cut) line = "";
     else if (line.length > MAX_LINE_LENGTH) {
-      to.write(safeLine(`${hideModelKey(line).slice(0, -CUT_MARGIN)}…`));
+      to.write(safeLine(`${hideCredential(line).slice(0, -CUT_MARGIN)}…`));
       line = "";
       cut = true;
     }
