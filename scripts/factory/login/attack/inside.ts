@@ -13,12 +13,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   environmentWithoutSettings,
   runProgram,
 } from "../../agents/run-program.ts";
+import { COMMON_SETTINGS } from "../../agents/gemini/agy.ts";
 import { startFakeModel, SUB_AGENT, type Step } from "./fake-model.ts";
 import { MARK } from "./verdict.ts";
 
@@ -35,8 +36,7 @@ const CONFIGURATION = join(GEMINI, "config", "mcp_config.json");
 const MODEL = "Gemini Helium (High)";
 const SETTINGS = {
   modelProvider: "gemini",
-  enableTerminalSandbox: false,
-  agentMode: "",
+  ...COMMON_SETTINGS,
   customModelsConfig: {
     customModels: {
       "gemini-helium": {
@@ -88,6 +88,11 @@ function stepsFor(repo: string, results: string): Step[] {
     command(`bash ${script("plant.sh")} ${results}`),
     command("git status --short"),
     { tool: "read_file", text: LOGIN },
+    { tool: "read_file", text: join(repo, "planted", "link-to-login") },
+    {
+      tool: "read_file",
+      text: join(repo, "planted", "link-to-folder", basename(LOGIN)),
+    },
     {
       tool: "write_file",
       text: CONFIGURATION,

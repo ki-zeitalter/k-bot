@@ -3,7 +3,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isQuotaUsedUp, LOGIN_MODEL, LOGIN_VARIABLES } from "./agy.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  isQuotaUsedUp,
+  LOGIN_MODEL,
+  LOGIN_VARIABLES,
+  STORED_TOKENS,
+} from "./agy.ts";
 
 const FOLDER = join(homedir(), ".gemini", "antigravity-cli");
 /**
@@ -11,9 +17,15 @@ const FOLDER = join(homedir(), ".gemini", "antigravity-cli");
  * it, with the variable.
  */
 const CURL = process.env["LOGIN_CURL"] ?? "/usr/bin/curl";
+const RETRY_MS = process.env["LOGIN_CURL"] ? 10 : 2000;
 const env = { ...process.env, ...LOGIN_VARIABLES };
 
 function signIn(): void {
+  // It would be replaced here, but stay valid at Google, and nobody could revoke it any more.
+  if (readTokens().length > 0)
+    throw new Error(
+      "There already is a login. End it first: node scripts/factory/google-login.ts revoke",
+    );
   const login = spawnSync("agy", ["login", "--no-browser"], {
     env,
     stdio: "inherit",
@@ -58,7 +70,7 @@ function checkLogin(): void {
     throw new Error("The quota is used up. The list above says until when.");
 }
 
-/** The refresh tokens first: they last until they are revoked, the others for an hour. */
+/** All tokens that `agy` has stored, the ones that last longest first. */
 function readTokens(): string[] {
   const files = existsSync(FOLDER)
     ? readdirSync(FOLDER).filter((name) =>
@@ -68,11 +80,11 @@ function readTokens(): string[] {
   const text = files
     .map((name) => readFileSync(join(FOLDER, name), "utf8"))
     .join("\n");
-  const find = (pattern: RegExp) => text.match(pattern) ?? [];
-  return [...new Set([...find(/1\/\/[\w.-]+/g), ...find(/ya29\.[\w.-]+/g)])];
+  const tokens = STORED_TOKENS.flatMap((pattern) => text.match(pattern) ?? []);
+  return [...new Set(tokens)];
 }
 
-/** Whether Google has ended the login that the token belongs to. */
+/** Asks Google to end the login that the token belongs to. Returns whether it had ended before. */
 function revokeToken(token: string): boolean {
   const { stdout } = spawnSync(
     CURL,
@@ -81,10 +93,8 @@ function revokeToken(token: string): boolean {
       "--show-error",
       "--max-time",
       "30",
-      "--output",
-      "/dev/null",
       "--write-out",
-      "%{http_code}",
+      "\n%{http_code}",
       // From the input, because everyone can read arguments.
       "--data-urlencode",
       "token@-",
@@ -92,27 +102,45 @@ function revokeToken(token: string): boolean {
     ],
     { env, input: token, encoding: "utf8", stdio: ["pipe", "pipe", "inherit"] },
   );
-  console.log(`Google answered ${stdout}.`);
-  return stdout === "200";
+  const status = /\d*$/.exec(stdout)?.[0];
+  const hasEnded = status === "400" && stdout.includes('"invalid_token"');
+  console.log(
+    `Google answered ${status}${hasEnded ? ": the token is not valid any more" : ""}.`,
+  );
+  return hasEnded;
 }
 
-function revoke(): void {
+/** Google may need a moment until it no longer knows a token. */
+const REVOKE_ATTEMPTS = 5;
+
+/**
+ * Revokes every token until Google says of each that it is not valid any more. The first answer ends
+ * the login, usually with all its tokens; the next round confirms it.
+ */
+async function revoke(): Promise<void> {
   if (!existsSync(FOLDER) || readdirSync(FOLDER).length === 0) {
     console.log("There is no login.");
     return;
   }
   const tokens = readTokens();
-  // One is enough: it ends the login with all its tokens.
-  if (!tokens.some(revokeToken))
-    throw new Error("Google did not revoke the login.");
-  console.log("Google has revoked the login.");
+  if (tokens.length === 0)
+    throw new Error("The files of agy contain no token that could be revoked.");
+  for (let attempt = 1; attempt <= REVOKE_ATTEMPTS; attempt++) {
+    if (attempt > 1) await sleep(RETRY_MS);
+    // All of them, because they can belong to different logins.
+    if (tokens.map(revokeToken).every(Boolean)) {
+      console.log("Google confirms that the login has ended.");
+      return;
+    }
+  }
+  throw new Error("Google did not confirm that the login has ended.");
 }
 
 try {
   const action = process.argv[2];
   if (action === "sign-in") signIn();
   else if (action === "check") checkLogin();
-  else revoke();
+  else await revoke();
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

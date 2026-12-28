@@ -34,14 +34,20 @@ test("a ticket is built with a login, and only agy's container gets it", async (
   expect(agent?.relay).toBeUndefined();
 });
 
-test("nobody can change the folders from which agy starts programs", async () => {
+test("neither the agent nor a package can change the folders from which agy starts programs", async () => {
   const { run } = await runWithLogin();
 
-  const agent = run.containers.find(({ command }) => isAgent(command));
-  expect(agent?.readOnly).toEqual([
-    `${run.agentDir}/repo/.agents`,
-    `${run.agentDir}/repo/.agent`,
-  ]);
+  const isInstall = ({ command, mount }: (typeof run.containers)[number]) =>
+    command.join(" ") === "npm ci" && mount === run.agentDir;
+  const containers = [
+    run.containers.find(({ command }) => isAgent(command)),
+    run.containers.find(isInstall),
+  ];
+  for (const container of containers)
+    expect(container?.readOnly).toEqual([
+      `${run.agentDir}/repo/.agents`,
+      `${run.agentDir}/repo/.agent`,
+    ]);
 });
 
 test.each([

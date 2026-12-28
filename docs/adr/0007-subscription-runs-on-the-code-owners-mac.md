@@ -4,7 +4,7 @@ Runs through the Gemini API cost money per call. The code owner's Google subscri
 
 The relay of [ADR 0006](0006-relay-between-gemini-and-google.md) cannot help here: Google forbids using such a login outside `agy`. The login is therefore inside the agent's container, and it reaches more than a model key does, including the account's Google Cloud projects. Two barriers protect it:
 
-- **Two users.** `agy` runs as a user of its own. Every shell, `git` and any other program that it looks up by its name changes to the user `dev`, who cannot read the login. `.agents/` and `.agent/` are read-only, because `agy` starts programs named there by itself, as the user with the login.
+- **Two users.** `agy` runs as a user of its own. Every shell, `git` and any other program that it looks up by its name changes to the user `dev`, who cannot read the login. `.agents/` and `.agent/` are read-only, because `agy` starts programs named there by itself, as the user with the login. The repo around them is a mount, so that no command can move it away and create other folders.
 - **Two proxies.** Nothing gets out except through a proxy that checks host names. The agent's commands may reach only the npm registry. Only `agy` may use the other one, which allows the few Google hosts it needs. `agy` encrypts a part of its TLS hello, so this proxy sees the host that is asked for, but cannot rule out that another service of Google answers.
 
 ## Considered Options

@@ -9,8 +9,10 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ENGINE, LOGIN_VOLUME, NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
+import { ENGINE, LOGIN_VOLUME, SCRIPTS_DIR } from "./image.ts";
 import { LOGIN_HOSTS } from "./login/hosts.ts";
+import { takeLock } from "./mac-lock.ts";
+import { sandboxArguments } from "./sandbox.ts";
 
 /** Runs login/session.ts as `agy` in a new container, on this terminal. Returns its exit code. */
 function inContainer(action: string, interactive: boolean): number {
@@ -21,20 +23,13 @@ function inContainer(action: string, interactive: boolean): number {
       process.execPath,
       [
         fileURLToPath(new URL("container.ts", import.meta.url)),
-        "--mount",
-        folder,
-        "--cwd",
-        folder,
-        "--host",
-        NPM_REGISTRY,
-        ...LOGIN_HOSTS.flatMap((host) => ["--login-host", host]),
-        "--login-volume",
-        LOGIN_VOLUME,
         ...(interactive ? ["--interactive"] : []),
-        "--",
-        "node",
-        `${SCRIPTS_DIR}/factory/login/session.ts`,
-        action,
+        ...sandboxArguments({
+          mount: folder,
+          cwd: folder,
+          login: { hosts: LOGIN_HOSTS, volume: LOGIN_VOLUME },
+          command: ["node", `${SCRIPTS_DIR}/factory/login/session.ts`, action],
+        }),
       ],
       { stdio: "inherit" },
     );
@@ -60,7 +55,7 @@ function revoke(): number {
   if (inContainer("revoke", false) !== 0) {
     // Without it, nobody could revoke the login any more.
     console.error(
-      `The login was NOT revoked, so it is still stored. Try again. If it has already ended, delete it with: ${ENGINE} volume rm ${LOGIN_VOLUME}`,
+      `The login was NOT revoked, so it is still stored. Try again. If you are sure that it has ended, delete it with: ${ENGINE} volume rm ${LOGIN_VOLUME}`,
     );
     return 1;
   }
@@ -80,4 +75,7 @@ const ACTIONS: Record<string, () => number> = {
 const action = ACTIONS[process.argv[2] ?? ""];
 if (!action || process.argv.length !== 3)
   throw new Error("Usage: google-login.ts sign-in|check|revoke");
+// Two containers must not use the volume at once: each one cleans it when it starts. A run that
+// checks the login has the lock already.
+if (process.env["FACTORY_ON_MAC"] !== "true") takeLock();
 process.exitCode = action();

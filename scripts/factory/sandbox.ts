@@ -35,6 +35,31 @@ type SandboxOptions = {
   timeLimitMs?: number;
 };
 
+const repeated = (name: string, values: string[] = []) =>
+  values.flatMap((value) => [name, value]);
+const optional = (name: string, value?: string | number) =>
+  value ? [name, String(value)] : [];
+
+/** The arguments of the program that starts the container, as described at `startInSandbox`. */
+export function sandboxArguments(options: SandboxOptions): string[] {
+  const { mount, cwd, command } = options;
+  return [
+    "--mount",
+    mount,
+    "--cwd",
+    cwd,
+    ...repeated("--env", options.env),
+    ...repeated("--host", options.hosts ?? [NPM_REGISTRY]),
+    ...optional("--relay", options.relay),
+    ...optional("--inbound-port", options.inboundPort),
+    ...repeated("--read-only", options.readOnly),
+    ...repeated("--login-host", options.login?.hosts),
+    ...optional("--login-volume", options.login?.volume),
+    "--",
+    ...command,
+  ];
+}
+
 /**
  * Starts a command in the factory container. The result is there once the container has stopped. Its
  * output goes to the log, made safe by `log.ts`.
@@ -51,12 +76,14 @@ type SandboxOptions = {
  * - `--host` names a host the command may reach on TCP 443; it reaches no others, apart from
  *   `--relay`, the relay's IPv4 address and port in another container.
  * - `--inbound-port` is the TCP port at which other containers may connect. Without it, none can.
- * - `--read-only` names a folder inside `--mount` that nobody in the container can change.
+ * - `--read-only` names a folder inside `--mount` that nobody in the container can change, nor replace
+ *   by moving away a folder around it.
  * - `--login-host` is for the container in which `agy` works with a Google login (ADR 0007). The
- *   command then runs as the user `agy`, and it alone reaches these hosts. The shells and `git` that
- *   it starts run as `dev` and reach only the hosts of `--host`. `--login-volume` is the volume with
- *   the login, which only `agy` can read.
- * - Every call is a new container; only files in `--mount` last from one to the next.
+ *   command then runs as the user `agy`, and it alone reaches these hosts. The shells, `git` and all
+ *   other programs that it looks up by their names run as `dev` and reach only the hosts of `--host`.
+ *   `--login-volume` is the volume with the login, which only `agy` can read.
+ * - Every call is a new container; only files in `--mount` last from one to the next, and the login
+ *   in its volume.
  * - It ends with the command's exit code, and not with 0 if the container did not start.
  * - On SIGTERM, which it gets at the time limit or from `stop`, it stops the container with
  *   everything in it, and ends once the container has stopped: with 137 if the command was still
@@ -68,39 +95,10 @@ export function startInSandbox(options: SandboxOptions): {
   stop: () => void;
 } {
   const program = requireEnv("FACTORY_SANDBOX");
-  const { mount, cwd, command, timeLimitMs } = options;
-  const env = (options.env ?? []).flatMap((name) => ["--env", name]);
-  const hosts = (options.hosts ?? [NPM_REGISTRY]).flatMap((host) => [
-    "--host",
-    host,
-  ]);
-  const relay = options.relay ? ["--relay", options.relay] : [];
-  const inbound = options.inboundPort
-    ? ["--inbound-port", String(options.inboundPort)]
-    : [];
-  const readOnly = (options.readOnly ?? []).flatMap((path) => [
-    "--read-only",
-    path,
-  ]);
-  const login = (options.login?.hosts ?? []).flatMap((host) => [
-    "--login-host",
-    host,
-  ]);
-  if (options.login?.volume) login.push("--login-volume", options.login.volume);
-  const access = [
-    ...env,
-    ...hosts,
-    ...relay,
-    ...inbound,
-    ...readOnly,
-    ...login,
-  ];
-
-  const child = spawn(
-    program,
-    ["--mount", mount, "--cwd", cwd, ...access, "--", ...command],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
+  const { command, timeLimitMs } = options;
+  const child = spawn(program, sandboxArguments(options), {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   copyToLog(child.stdout, process.stdout);
   copyToLog(child.stderr, process.stderr);
 

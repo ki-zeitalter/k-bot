@@ -25,7 +25,10 @@ const SLACK_MS = 2 * MINUTE;
 /** For runs on the code owner's Mac: the longest time that the setting on GitHub allows. */
 export const AGENT_LIMIT_MINUTES = 60;
 
-/** How long the whole agent stage may take there, so that the agent gets all of that time. */
+/**
+ * How long the whole agent stage may take there, so that the agent gets all of that time. The last
+ * minute is for what else comes before the agent, such as the clone for the checks.
+ */
 export const STAGE_LIMIT_MS =
   INSTALL_LIMIT_MS +
   AGENT_LIMIT_MINUTES * MINUTE +

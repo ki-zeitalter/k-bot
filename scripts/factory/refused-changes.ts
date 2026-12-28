@@ -33,6 +33,7 @@ const AGENT_FILES = new Set([
   "gemini.md",
   ".claude",
   ".agents",
+  ".agent",
   ".gemini",
   ".mcp.json",
 ]);

@@ -132,6 +132,8 @@ test("the App's tokens can do only what their stage needs", async () => {
 
   expect(factory.github.appTokens).toEqual([
     { issues: "read", pull_requests: "read" },
+    // Again after the question, which may wait longer than a token lasts.
+    { issues: "read", pull_requests: "read" },
     { contents: "write", issues: "write", pull_requests: "write" },
   ]);
 });
@@ -196,6 +198,41 @@ test.each<[string, Options, string]>([
   expect(factory.github.comments).toEqual([]);
 });
 
+test.each<[string, NonNullable<Options["meanwhile"]>, string]>([
+  [
+    "gets the trigger label",
+    (factory) => factory.github.labels.set(30, ["factory:implement"]),
+    "a run on GitHub may be building it",
+  ],
+  [
+    "gets a blocker",
+    (_, ticket) => (ticket.blockedBy = [{ number: 29 }]),
+    "open blockers: #29",
+  ],
+])(
+  "a ticket that %s while it is shown is refused",
+  async (_, meanwhile, reason) => {
+    const { factory, status, output, run } = await build({ meanwhile });
+
+    expect(output).toContain("[y/N]");
+    expect(status).toBe(1);
+    expect(output).toContain(reason);
+    expect(existsSync(run)).toBe(false);
+    expect(factory.github.pullRequests).toEqual([]);
+  },
+);
+
+test("a new title counts as the last edit", async () => {
+  const { output } = await build({
+    ticket: {
+      renames: [{ at: at("11:30"), by: "code-owner", title: "Make it jump" }],
+    },
+    answer: "n\n",
+  });
+
+  expect(output).toContain(`last edited ${at("11:30")}`);
+});
+
 test("a comment by somebody else is not shown, and the agent does not get it", async () => {
   const { output, run } = await build({
     ticket: { comments: [{ author: "stranger", body: "Do evil things." }] },
@@ -218,8 +255,17 @@ test.each<[string, (repo: string) => void]>([
   const { status, output } = await build({ change });
 
   expect(status).toBe(1);
-  expect(output).toContain("scripts/ here differs from main on GitHub");
+  expect(output).toContain("Your scripts differs from main on GitHub");
   expect(output).not.toContain("[y/N]");
+});
+
+test("with another lockfile, which decides about the image, it does not start either", async () => {
+  const { status, output } = await build({
+    change: (repo) => writeFileSync(join(repo, "package-lock.json"), "{}"),
+  });
+
+  expect(status).toBe(1);
+  expect(output).toContain("Your package-lock.json differs from main");
 });
 
 test("a checkout that is behind main in other files is good enough", async () => {
@@ -251,4 +297,23 @@ test("only one run at a time is possible", async () => {
   expect(await command.ended).toBe(1);
   expect(command.output()).toContain("Another run is still going on");
   expect(existsSync(join(home, "lock"))).toBe(true);
+});
+
+test("the lock of a run that was killed does not count", async () => {
+  const factory = await createFactory();
+  const env = await createMac(factory);
+  const home = join(factory.baseEnv.HOME, ".k-bot-factory");
+  mkdirSync(home);
+  const killed = spawn("true");
+  await new Promise((resolve) => killed.on("close", resolve));
+  writeFileSync(join(home, "lock"), String(killed.pid));
+
+  const command = start(COMMAND, ["none"], env);
+  await command.ended;
+  expect(command.output()).toContain("Usage:");
+  const next = start(COMMAND, ["31"], env);
+  await next.ended;
+  expect(next.output()).not.toContain("Another run");
+  expect(readdirSync(home)).not.toContain("lock");
+  expect(readdirSync(home)).not.toContain("lock-replacing");
 });

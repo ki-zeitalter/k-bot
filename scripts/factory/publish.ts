@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { requireEnv, TRIGGER_LABEL } from "./actions.ts";
 import {
-  commitsContainModelKey,
+  commitsContainCredential,
   importCommits,
   rewriteCommits,
   type UpdateIds,
@@ -16,7 +16,7 @@ import { createGit, type Git } from "./git.ts";
 import { connectToGitHub } from "./github.ts";
 import { forLog } from "./log.ts";
 import {
-  outgoingContainsModelKey,
+  outgoingContainsCredential,
   send,
   SendingFailed,
   type Outgoing,
@@ -39,7 +39,12 @@ import {
   type Run,
 } from "./run-files.ts";
 import { runSource } from "./run-source.ts";
-import { containsModelKey, requireSecrets } from "./secrets.ts";
+import {
+  containsCredential,
+  credentialName,
+  requireSecrets,
+  warnAboutLogin,
+} from "./secrets.ts";
 import { takeTranscript } from "./transcript.ts";
 
 const files = runFiles();
@@ -80,7 +85,7 @@ function cloneMain() {
 const endOf = (run: Run) => `refs/heads/${run.branch}`;
 
 type AgentCommits = {
-  /** Branches in publish's clone that must be searched for the model key. */
+  /** Branches in publish's clone that must be searched for the credential. */
   toSearch: string[];
   /** Missing if there are no usable commits. */
   usable?: { updateIds: UpdateIds };
@@ -118,8 +123,9 @@ function compose(git: Git, run: Run, situation: Situation): Outgoing {
   const source = runSource();
   if (decision.blocked) {
     console.log(
-      "Blocked: the model key is in what this run would have published.",
+      `Blocked: the ${credentialName()} is in what this run would have published.`,
     );
+    warnAboutLogin();
     return {
       push: false,
       comment: describeBlockedRun(source),
@@ -174,9 +180,9 @@ async function publish(run: Run): Promise<void> {
   const situation: Situation = {
     // Searches the agent's whole report, because the texts made from it may be cut or changed.
     keyFound:
-      containsModelKey(JSON.stringify(agentRun)) ||
+      containsCredential(JSON.stringify(agentRun)) ||
       (commits.toSearch.length > 0 &&
-        (await commitsContainModelKey(git, run, commits.toSearch))),
+        (await commitsContainCredential(git, run, commits.toSearch))),
     agentRun: commits.usable
       ? updateAgentRun(agentRun, commits.usable.updateIds)
       : agentRun,
@@ -187,7 +193,7 @@ async function publish(run: Run): Promise<void> {
       : [],
   };
   let outgoing = compose(git, run, situation);
-  if (outgoingContainsModelKey(outgoing))
+  if (outgoingContainsCredential(outgoing))
     outgoing = compose(git, run, { ...situation, keyFound: true });
   await send(outgoing, { git, github, run });
 }

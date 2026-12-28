@@ -16,6 +16,7 @@
 #   FIREWALL_HOSTS  hosts that the commands may reach
 #   LOGIN_SHARED    the folder in which both work
 #   LOGIN_PROXY     the program of the proxy
+#   LOGIN_READ_ONLY folders in LOGIN_SHARED that nobody may change, separated by colons; can be missing
 set -euo pipefail
 
 LIB=$(cd -- "$(dirname -- "$0")" && pwd -P)
@@ -35,7 +36,8 @@ agy_uid=$(id -u agy) dev_uid=$(id -u dev) dev_gid=$(id -g dev) proxy_uid=$(id -u
 read -ra agy_hosts <<< "$LOGIN_HOSTS"
 read -ra dev_hosts <<< "$FIREWALL_HOSTS"
 shared=$LOGIN_SHARED proxy=$LOGIN_PROXY
-unset LOGIN_HOSTS LOGIN_SHARED LOGIN_PROXY FIREWALL_HOSTS FIREWALL_RELAY FIREWALL_INBOUND_PORT
+IFS=: read -ra read_only <<< "${LOGIN_READ_ONLY:-}"
+unset LOGIN_HOSTS LOGIN_SHARED LOGIN_PROXY LOGIN_READ_ONLY FIREWALL_HOSTS FIREWALL_RELAY FIREWALL_INBOUND_PORT
 
 variables_for_proxy() {
     echo "HTTPS_PROXY=http://127.0.0.1:$1 https_proxy=http://127.0.0.1:$1 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1"
@@ -177,6 +179,21 @@ check_shared_files() {
     "${as_agy[@]}" cp /etc/hostname "$file" || stop "agy cannot change the files of its commands"
     rm "$file"
 }
+# From these folders, agy starts programs as its own user. To move away a folder around them would be as
+# good as to change them.
+check_read_only() {
+    local path folder
+    for path in "${read_only[@]}"; do
+        [[ -d "$path" ]] || stop "$path is not a folder"
+        if as_dev touch "$path/written-by-start" 2>/dev/null; then stop "commands can change $path"; fi
+        if "${as_agy[@]}" touch "$path/written-by-start" 2>/dev/null; then stop "agy can change $path"; fi
+        folder=$path
+        while [[ "$folder" == "$shared"/* ]]; do
+            if as_dev mv "$folder" "$folder.moved" 2>/dev/null; then stop "commands can move $folder"; fi
+            folder=$(dirname -- "$folder")
+        done
+    done
+}
 check_network() {
     local agy_only=https://${agy_hosts[0]} dev_host=https://${dev_hosts[0]}
     "${as_agy[@]}" curl -sS --max-time 15 -o /dev/null "$agy_only" || stop "agy does not reach $agy_only"
@@ -202,6 +219,7 @@ share_folder
 clean_home
 check_login
 check_shared_files
+check_read_only
 check_network
 echo "login: protected (agy reaches ${agy_hosts[*]}; its commands reach ${dev_hosts[*]})"
 

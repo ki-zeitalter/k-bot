@@ -6,7 +6,6 @@
 // takes the place of the label: it approves exactly the text shown.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -16,7 +15,7 @@ import { createGit } from "./git.ts";
 import { createAppToken } from "./github-app.ts";
 import { connectToGitHub, type GitHub } from "./github.ts";
 import { CONTAINER_LABEL, ENGINE } from "./image.ts";
-import { takeLock } from "./mac-lock.ts";
+import { MAC_HOME, takeLock } from "./mac-lock.ts";
 import { branchOf, writeRun } from "./prepared-run.ts";
 import { readAgentRun, runFiles } from "./run-files.ts";
 import { findStateRefusals } from "./ticket-state.ts";
@@ -24,18 +23,9 @@ import { AGENT_LIMIT_MINUTES, STAGE_LIMIT_MS } from "./time-limits.ts";
 import { readTrustedAuthors } from "./trusted-authors.ts";
 import { readTrustedText, type TrustedText } from "./trusted-text.ts";
 
-/** Everything of these runs on this Mac: the lock, and a folder for each run. */
-const HOME = join(homedir(), ".k-bot-factory");
-
 /** Something the code owner has to know or solve; there is no point in a stack trace. */
 class Stop extends Error {}
 
-// Like the variables of GitHub Actions. Only tests set others.
-process.env["GITHUB_REPOSITORY"] = "ki-zeitalter/k-bot";
-process.env["GITHUB_SERVER_URL"] = "https://github.com";
-process.env["GITHUB_API_URL"] =
-  process.env["FACTORY_TEST_API"] ?? "https://api.github.com";
-process.env["GITHUB_GRAPHQL_URL"] = `${process.env["GITHUB_API_URL"]}/graphql`;
 const REMOTE =
   process.env["FACTORY_TEST_REMOTE"] ??
   "https://github.com/ki-zeitalter/k-bot.git";
@@ -45,18 +35,25 @@ const LOCAL_REPO =
 /** Tests replace the container, and then there is no image. */
 const usesImage = process.env["FACTORY_SANDBOX"] === undefined;
 
-/** The settings that are variables on GitHub. */
-Object.assign(process.env, {
-  FACTORY_ON_MAC: "true",
-  FACTORY_AGENT: "gemini-login",
-  FACTORY_AGENT_TIME_LIMIT_MINUTES: String(AGENT_LIMIT_MINUTES),
-  FACTORY_ENGINE: ENGINE,
-});
-process.env["FACTORY_SANDBOX"] ??= fileURLToPath(
-  new URL("container.ts", import.meta.url),
-);
-// A token of the code owner must not be used by accident.
-delete process.env["GITHUB_TOKEN"];
+/** Sets what the scripts of the stages get from GitHub Actions and the workflow otherwise. */
+function setVariables(): void {
+  const api = process.env["FACTORY_TEST_API"] ?? "https://api.github.com";
+  Object.assign(process.env, {
+    GITHUB_REPOSITORY: "ki-zeitalter/k-bot",
+    GITHUB_SERVER_URL: "https://github.com",
+    GITHUB_API_URL: api,
+    GITHUB_GRAPHQL_URL: `${api}/graphql`,
+    FACTORY_ON_MAC: "true",
+    FACTORY_AGENT: "gemini-login",
+    FACTORY_AGENT_TIME_LIMIT_MINUTES: String(AGENT_LIMIT_MINUTES),
+    FACTORY_ENGINE: ENGINE,
+  });
+  process.env["FACTORY_SANDBOX"] ??= fileURLToPath(
+    new URL("container.ts", import.meta.url),
+  );
+  // A token of the code owner must not be used by accident.
+  delete process.env["GITHUB_TOKEN"];
+}
 
 function readTicketNumber(): number {
   const [number, ...others] = process.argv.slice(2);
@@ -92,7 +89,8 @@ function cloneMain(folder: string): void {
 
   const main = createGit(checkout);
   const local = createGit(LOCAL_REPO);
-  for (const path of ["scripts", ".devcontainer"]) {
+  // The lockfile decides which browser the image has.
+  for (const path of ["scripts", ".devcontainer", "package-lock.json"]) {
     const treeOf = (git: typeof main) =>
       git("ls-tree", "HEAD", "--", path) || "missing";
     if (
@@ -100,12 +98,32 @@ function cloneMain(folder: string): void {
       local("status", "--porcelain", "--", path) !== ""
     )
       throw new Stop(
-        `The folder ${path}/ here differs from main on GitHub. Check out main, update it, and try again.`,
+        `Your ${path} differs from main on GitHub. Check out main, update it, and try again.`,
       );
   }
 }
 
 type ShownTicket = { text: TrustedText; refusals: string[] };
+
+/** Reasons not to build the ticket now, whatever its text says. */
+async function findObstacles(
+  github: GitHub,
+  number: number,
+): Promise<string[]> {
+  const refusals = await findStateRefusals(github, number, branchOf(number));
+  if ((await github.labels(number)).includes(TRIGGER_LABEL))
+    refusals.push(
+      `The ticket has the label \`${TRIGGER_LABEL}\`, so a run on GitHub may be building it.`,
+    );
+  return refusals;
+}
+
+function stopIfRefused(refusals: string[]): void {
+  if (refusals.length > 0)
+    throw new Stop(
+      `The factory refuses this ticket:\n\n${refusals.map((reason) => `- ${reason}`).join("\n")}`,
+    );
+}
 
 async function readTicket(
   github: GitHub,
@@ -119,15 +137,18 @@ async function readTicket(
     findTime: () => Promise.resolve(now),
     name: "this run started",
   });
-  const refusals = [
-    ...text.refusals,
-    ...(await findStateRefusals(github, number, branchOf(number))),
-  ];
-  if ((await github.labels(number)).includes(TRIGGER_LABEL))
-    refusals.push(
-      `The ticket has the label \`${TRIGGER_LABEL}\`, so a run on GitHub may be building it.`,
-    );
-  console.log(`Ticket #${number}, last edited ${lastEditedAt ?? createdAt}:\n`);
+  const refusals = [...text.refusals, ...(await findObstacles(github, number))];
+  const renames = (await github.events(number)).filter(
+    ({ type }) => type === "RenamedTitleEvent",
+  );
+  // GitHub gives all times in the same form, so the last one in the alphabet is the latest.
+  const lastEdit = [
+    lastEditedAt ?? createdAt,
+    ...renames.map((event) => event.createdAt),
+  ]
+    .toSorted()
+    .at(-1);
+  console.log(`Ticket #${number}, last edited ${lastEdit}:\n`);
   return { text, refusals };
 }
 
@@ -200,10 +221,14 @@ function removeContainers(): void {
   if (left.length > 0)
     spawnSync(ENGINE, ["rm", "--force", ...left], { stdio: "ignore" });
   if (list().length > 0)
-    throw new Stop("A container cannot be stopped, so nothing is published.");
+    throw new Stop(
+      "A container of the factory cannot be stopped. Nothing is published.",
+    );
 }
 
-/** The agent stage. If the agent fails, publish reports that; if it cannot start, nobody needs to know. */
+/**
+ * The agent stage. If the agent fails, publish reports that; if it cannot start, nobody needs to know.
+ */
 async function letAgentWork(folder: string): Promise<void> {
   if (usesImage) {
     const isReady =
@@ -236,19 +261,20 @@ function keepAwake(): void {
 }
 
 async function buildTicket(ticket: number): Promise<void> {
-  takeLock(join(HOME, "lock"));
+  takeLock();
+  // Those of a run that was killed: its agent may still be at work, with the same login.
+  removeContainers();
   const time = new Date().toISOString().replaceAll(/[:.]/g, "-");
-  const folder = join(HOME, "runs", `${ticket}-${time}`);
+  const folder = join(MAC_HOME, "runs", `${ticket}-${time}`);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   process.env["FACTORY_RUN_DIR"] = join(folder, "run");
   cloneMain(folder);
 
   const shown = await readTicket(await connectForReading(), ticket);
-  if (shown.refusals.length > 0)
-    throw new Stop(
-      `The factory refuses this ticket:\n\n${shown.refusals.map((reason) => `- ${reason}`).join("\n")}`,
-    );
+  stopIfRefused(shown.refusals);
   if (!(await isConfirmed(shown))) throw new Stop("Nothing was started.");
+  // Again and with a new token, because the question may have waited for hours.
+  stopIfRefused(await findObstacles(await connectForReading(), ticket));
   const run = writeRun(ticket, shown.text, []);
 
   keepAwake();
@@ -279,6 +305,7 @@ async function buildTicket(ticket: number): Promise<void> {
 }
 
 try {
+  setVariables();
   await buildTicket(readTicketNumber());
 } catch (error) {
   if (!(error instanceof Stop)) throw error;

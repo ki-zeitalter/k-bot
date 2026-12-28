@@ -23,6 +23,7 @@ import { cloneForChecks, runChecks } from "./checks.ts";
 import { isRegularFileIn } from "./container-files.ts";
 import { LOGIN_VOLUME, NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
 import { forLog } from "./log.ts";
+import { PROGRAM_FOLDERS } from "./login/agy.ts";
 import { LOGIN_HOSTS } from "./login/hosts.ts";
 import { startRelay, type Relay, type RelayEnd } from "./relay/start.ts";
 import { parseResult, resultSchema } from "./result.ts";
@@ -53,11 +54,15 @@ const outputs = {
 
 const isAgentFile = (file: string) => isRegularFileIn(files.agentDir, file);
 
-/** Installs `main`'s dependencies for the agent, before it starts and without its settings. */
+/**
+ * Installs `main`'s dependencies for the agent, before it starts and without its settings. Packages
+ * can run programs then, so the folders of an agent with a login are read-only here, too.
+ */
 async function installDependencies(): Promise<boolean> {
   const result = await runInSandbox({
     mount: files.agentDir,
     cwd: files.repo,
+    readOnly: readOnlyFolders(),
     command: ["npm", "ci"],
     timeLimitMs: INSTALL_LIMIT_MS,
   });
@@ -65,11 +70,12 @@ async function installDependencies(): Promise<boolean> {
 }
 
 /**
- * The folders in the agent's repo from which `agy` starts programs by itself, as the user with the
- * login. Nobody in its container may change them, so they have to exist.
+ * The folders in the agent's repo that must stay as they are in `main`, because `agy` would start
+ * programs from there as the user with the login. They have to exist for that.
  */
-function lockAgentFolders(): string[] {
-  return [".agents", ".agent"].map((name) => {
+function readOnlyFolders(): string[] {
+  if (!usesLogin(selectedAgent())) return [];
+  return PROGRAM_FOLDERS.map((name) => {
     const folder = join(files.repo, name);
     mkdirSync(folder, { recursive: true });
     if (!lstatSync(folder).isDirectory())
@@ -85,9 +91,9 @@ function lockAgentFolders(): string[] {
  *   `agents.ts` lists for the agent, as variables. An agent that uses the relay gets its address as
  *   `--relay http://<address>:<port>`, but neither the model key nor the spend limit.
  * - Out: local commits on `HEAD`; the result file, which the agent writes; the transcript, written
- *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit, or the quota) or
- *   `error`. Between `done` and `gave up`, the result file decides. All of this is written where the
- *   agent could change it, so the texts for GitHub say that the adapter reported it.
+ *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit or
+ *   the quota) or `error`. Between `done` and `gave up`, the result file decides. All of this is
+ *   written where the agent could change it, so the texts for GitHub say that the adapter reported it.
  * - It prints neither the transcript nor costs, because its output goes to the public log.
  * - The time limit is enforced here: it ends the adapter without a warning. So does the end of the
  *   relay, without which the agent cannot go on.
@@ -131,7 +137,7 @@ async function runAgent(
     hosts: [...hostsOf(agent), NPM_REGISTRY],
     ...(relay && { relay: relay.address }),
     ...(usesLogin(agent) && {
-      readOnly: lockAgentFolders(),
+      readOnly: readOnlyFolders(),
       login: { hosts: LOGIN_HOSTS, volume: LOGIN_VOLUME },
     }),
     timeLimitMs: time.limitMs,

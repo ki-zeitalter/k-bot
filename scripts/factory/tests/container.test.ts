@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
 import { createDocker, type Problem } from "./support/docker.ts";
@@ -140,6 +141,29 @@ test("a folder can be read-only inside the writable one", async () => {
   expect(mounts).toEqual([
     "type=bind,source=/repo/.agents,target=/repo/.agents,readonly",
   ]);
+});
+
+test("nobody can move a folder around a read-only one, because each is a mount", async () => {
+  const docker = createDocker();
+  const repo = join(docker.dir, "repo");
+  const folders = ["--mount", docker.dir, "--cwd", docker.dir];
+  const readOnly = [".agents", ".agent"].flatMap((name) => [
+    "--read-only",
+    join(repo, name),
+  ]);
+  const login = ["--login-host", "a.example.com"];
+  await docker.start(START, [...folders, ...readOnly, ...login, "--", "true"])
+    .ended;
+
+  const args = docker.calls().find(([command]) => command === "run") ?? [];
+  const mounts = args.filter((arg) => arg.includes(`target=${repo}`));
+  expect(mounts).toEqual([
+    `type=bind,source=${repo},target=${repo}`,
+    `type=bind,source=${repo}/.agents,target=${repo}/.agents,readonly`,
+    `type=bind,source=${repo}/.agent,target=${repo}/.agent,readonly`,
+  ]);
+  // The container checks them before `agy` starts.
+  expect(args).toContain(`LOGIN_READ_ONLY=${repo}/.agents:${repo}/.agent`);
 });
 
 test("it ends with the exit code of the command", async () => {

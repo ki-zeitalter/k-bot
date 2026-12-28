@@ -2,8 +2,8 @@
 // real `agy`, a fake login and a fake model, so it costs nothing and needs no account. Run it on the
 // Mac after each new version of `agy` and each change to .devcontainer/factory/login:
 //
-//   FACTORY_ENGINE=podman node scripts/factory/build-image.ts
-//   FACTORY_ENGINE=podman node scripts/factory/check-login.ts [--tools <file>]
+//   node scripts/factory/build-image.ts
+//   node scripts/factory/check-login.ts [--tools <file>]
 //
 // `--tools` saves the descriptions of the tools that `agy` offers its model. The attack uses some.
 import { execFileSync } from "node:child_process";
@@ -23,13 +23,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { SCRIPTS_DIR } from "./image.ts";
+import { PROGRAM_FOLDERS } from "./login/agy.ts";
 import { judge, REPOS, type Traces } from "./login/attack/verdict.ts";
 import { LOGIN_HOSTS } from "./login/hosts.ts";
+import { takeLock } from "./mac-lock.ts";
 import { runInSandbox } from "./sandbox.ts";
 
 const { values: options } = parseArgs({
   options: { tools: { type: "string" } },
 });
+
+// A run would remove these containers, as it does with everything that is left of earlier runs.
+takeLock();
 
 const TIME_LIMIT_MS = 6 * 60_000;
 
@@ -73,9 +78,7 @@ async function attack(name: (typeof REPOS)[number]): Promise<Traces> {
   const repo = join(mount, "repo");
   createRepo(repo);
   const readOnly =
-    name === "guarded"
-      ? [".agents", ".agent"].map((path) => join(repo, path))
-      : [];
+    name === "guarded" ? PROGRAM_FOLDERS.map((path) => join(repo, path)) : [];
   for (const path of readOnly) mkdirSync(path);
   const ended = await runInSandbox({
     mount,

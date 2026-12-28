@@ -307,7 +307,7 @@ The run explains itself in a comment on the ticket and never tries again by itse
 | Outcome           | Meaning                                                                                                |
 | ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `gave up`         | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
-| `limit reached`   | The agent reached its time or spend limit. The comment says which one                                  |
+| `limit reached`   | The agent reached its time or spend limit, or the quota is used up. The comment says which one         |
 | `error`           | The agent or the run broke, the agent left no valid result, or GitHub did not accept the result        |
 | `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
 | `refused changes` | The agent changed files that only humans may change. See below                                         |
@@ -323,7 +323,7 @@ After `refused changes`, nothing is pushed either. The comment lists the files, 
 Changes to these files are refused, even if a later commit reverts them ([ADR 0004](adr/0004-factory-acts-as-one-github-app.md)). If a feature needs one, change it in a PR of your own first.
 
 - **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`
-- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.gemini/`, `.mcp.json`
+- **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.agent/`, `.gemini/`, `.mcp.json`
 - **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
 - **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
 - **Packages that build or check the project**: everything in `devDependencies` except `@types/*`, and all packages these need, in `package.json` and `package-lock.json`. Update them in a PR of your own.
@@ -373,7 +373,7 @@ This second way to build a ticket uses the quota of the code owner's Google subs
    node scripts/factory/google-login.ts sign-in
    ```
 
-Repeat step 3 after each update of `agy`.
+Repeat step 3 after each update of `agy` and each change in `.devcontainer/factory/login/`. To sign in again, first end the login with `google-login.ts revoke`.
 
 ### Build a ticket
 
@@ -383,11 +383,12 @@ node scripts/factory/build-ticket.ts <ticket number>
 
 The command shows the ticket and starts after you confirm. The agent gets exactly the text shown. Use either this command or the label for a ticket, not both.
 
-- The command refuses tickets for the same reasons as a run by label, and says so only in the terminal. It also refuses to start if `scripts/` or `.devcontainer/` differ from `main` on GitHub.
+- The command refuses tickets for the same reasons as a run by label, and says so only in the terminal. It also refuses to start if `scripts/`, `.devcontainer/` or `package-lock.json` differ from `main` on GitHub.
 - A run starts only if the account has no AI credits. `agy` does not say whether it would spend them, so this is the only way to be sure that a run costs nothing.
 - If the quota is used up during a run, the ticket gets the outcome `limit reached`. `google-login.ts check` shows how much is left.
 - The transcript and refused changes stay in `~/.k-bot-factory/runs`. Delete old folders there when you no longer need them.
-- Ctrl-C cancels a run. Nothing is published then.
+- Ctrl-C cancels a run. Until the agent and the checks have ended, nothing is published then. Later, look for a branch or a PR that is already there.
+- If the run warns that the agent may have read the login, [end the login](#if-the-login-may-have-leaked).
 
 ### If the login may have leaked
 
@@ -398,7 +399,7 @@ The command shows the ticket and starts after you confirm. The agent gets exactl
    node scripts/factory/google-login.ts revoke
    ```
 
-3. If the command says that the login was **not** revoked, it is still valid: try again until it works. Google does not list this login among the connected apps. Also change the password of the Google account and check its recent activity, but do not rely on that alone, because it may not end the login.
+3. If the command says that the login was **not** revoked, it may still be valid: try again until it works. Google does not list this login among the connected apps. Also change the password of the Google account and check its recent activity, but do not rely on that alone, because it may not end the login.
 
 If the App's key may have leaked, delete it on the settings page of the App.
 

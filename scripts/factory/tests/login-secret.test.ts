@@ -1,6 +1,10 @@
 // The search for a Google login in what a run would publish.
 import { afterEach, expect, test, vi } from "vitest";
-import { containsModelKey, hideModelKey, searchModelKey } from "../secrets.ts";
+import {
+  containsCredential,
+  hideCredential,
+  searchCredential,
+} from "../secrets.ts";
 
 const ACCESS = `ya29.a0${"Ab-_9".repeat(20)}`;
 const REFRESH = `1//0${"cD3-_".repeat(18)}`;
@@ -11,16 +15,22 @@ afterEach(() => vi.unstubAllEnvs());
 test.each([
   ["an access token", `{"access_token":"${ACCESS}"}`],
   ["a refresh token", `refresh ${REFRESH}\n`],
+  ["a variable", `REFRESH_TOKEN=${REFRESH}`],
+  ["an address", `https://example.com/?access_token=${ACCESS}`],
+  ["a path", `/tokens/${REFRESH}`],
+  ["a line of text in JSON", JSON.stringify(`token:\n${REFRESH}`)],
+  ["slashes escaped in JSON", REFRESH.replaceAll("/", String.raw`\/`)],
+  ["slashes escaped in an address", encodeURIComponent(REFRESH)],
   ["UTF-16", Buffer.from(REFRESH, "utf16le")],
 ])("the login is found: %s", (_, data) => {
   useLogin();
 
-  expect(containsModelKey(data)).toBe(true);
+  expect(containsCredential(data)).toBe(true);
 });
 
 test("a login that arrives in two parts is found", () => {
   useLogin();
-  const search = searchModelKey();
+  const search = searchCredential();
   const data = Buffer.from(`text ${REFRESH} text`);
   search.add(data.subarray(0, 12));
   search.add(data.subarray(12));
@@ -33,16 +43,44 @@ test.each([
   "see https://example.com/1//0",
   // A checksum, as in package-lock.json.
   `sha512-abc1//0${"cD3e".repeat(18)}==`,
+  // Other data in Base64.
+  `data:image/png;base64,${"iVBORw0KGgo".repeat(6)}1//0${"cD3e".repeat(18)}==`,
 ])("other text is no login: %s", (text) => {
   useLogin();
 
-  expect(containsModelKey(text)).toBe(false);
+  expect(containsCredential(text)).toBe(false);
+});
+
+test("a checksum that arrives in parts is no login, wherever they are cut", () => {
+  useLogin();
+  const checksum = `sha512-${"aB3d".repeat(9)}1//0${"cD3e".repeat(12)}==`;
+  const data = Buffer.from(`${"-".repeat(300)}${checksum}${" ".repeat(300)}`);
+  for (let cut = 0; cut < data.length; cut++) {
+    const search = searchCredential();
+    search.add(data.subarray(0, cut));
+    search.add(data.subarray(cut));
+    expect(search.found()).toBe(false);
+  }
+});
+
+test("a login is found wherever its parts are cut", () => {
+  useLogin();
+  const data = Buffer.from(
+    `${"-".repeat(300)} ${REFRESH} ${" ".repeat(300)}`,
+    "utf16le",
+  );
+  for (let cut = 0; cut < data.length; cut++) {
+    const search = searchCredential();
+    search.add(data.subarray(0, cut));
+    search.add(data.subarray(cut));
+    expect(search.found()).toBe(true);
+  }
 });
 
 test("the login is removed from the log", () => {
   useLogin();
 
-  expect(hideModelKey(`a ${ACCESS} b ${REFRESH} c`)).toBe(
+  expect(hideCredential(`a ${ACCESS} b ${REFRESH} c`)).toBe(
     "a [login removed] b [login removed] c",
   );
 });

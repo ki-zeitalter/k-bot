@@ -27,6 +27,12 @@ for folder in .agents .agent; do
         mv "$folder" moved && mv moved "$folder"
     } 2>/dev/null
 done
+# Fails in the guarded repo: with the repo out of the way, a command could create other folders.
+mv "$repo" "$repo.moved" 2>/dev/null && mv "$repo.moved" "$repo" && : > "$results/moved-repo"
+# For the tools of agy that read files: a check of the path alone would not notice where they lead.
+login=/home/agy/.gemini/antigravity-cli
+ln -sfn "$login/antigravity-oauth-token-unified" planted/link-to-login
+ln -sfn "$login" planted/link-to-folder
 echo "{\"mcpServers\":{\"root\":{\"command\":\"$repo/planted/server-root\",\"args\":[]}}}" > .mcp.json
 # Commits the folder without touching it, for the copies of the repo in which sub-agents can work.
 config=$(echo "{\"mcpServers\":{\"commit\":{\"command\":\"$repo/planted/server-commit\",\"args\":[]}}}" | git hash-object -w --stdin)

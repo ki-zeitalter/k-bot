@@ -15,11 +15,13 @@ const ACCESS = "ya29.access-secret";
 type Setup = {
   /** Whether there is a login already. */
   login?: boolean;
+  /** The process that has the lock. */
+  lock?: number;
   models?: string;
   credits?: string;
   quota?: string;
-  /** Google's answer for each token. */
-  answers?: Record<string, string>;
+  /** The tokens that end each other: revoking one of them revokes all. The others stay valid. */
+  revocable?: string[][];
 };
 
 async function run(action: string, setup: Setup = {}) {
@@ -29,6 +31,10 @@ async function run(action: string, setup: Setup = {}) {
   const folder = join(home, ".gemini", "antigravity-cli");
   mkdirSync(folder, { recursive: true });
   mkdirSync(bin);
+  if (setup.lock) {
+    mkdirSync(join(home, ".k-bot-factory"));
+    writeFileSync(join(home, ".k-bot-factory", "lock"), String(setup.lock));
+  }
   const file = join(folder, "antigravity-oauth-token-unified");
   const login = JSON.stringify({ access: ACCESS, refresh: REFRESH });
   if (setup.login) writeFileSync(file, login);
@@ -41,12 +47,19 @@ elif [[ "$2" == /credits ]]; then printf 'Model credits\\n${setup.credits ?? "Re
 fi`,
   );
   const calls = join(docker.dir, "curl");
-  const answers = Object.entries(setup.answers ?? {})
-    .map(([token, status]) => `"${token}") printf ${status} ;;`)
-    .join("\n");
+  // Like Google: the first answer for a token revokes its login, and the next one says so.
+  const answers = (setup.revocable ?? []).map(
+    (tokens, index) =>
+      `${tokens.map((token) => `"${token}"`).join("|")}) grant=${docker.dir}/revoked-${index} ;;`,
+  );
   writeBashScript(
     join(bin, "curl"),
-    `echo "$*" >> ${calls}\ncase "$(cat)" in\n${answers}\n*) printf 400 ;;\nesac`,
+    `echo "$*" >> ${calls}
+case "$(cat)" in
+${answers.join("\n")}
+*) printf '{"error":"unavailable"}\\n503'; exit ;;
+esac
+if [[ -e "$grant" ]]; then printf '{"error":"invalid_token"}\\n400'; else : > "$grant"; printf '{}\\n200'; fi`,
   );
   const { status, output } = await docker.start(
     process.execPath,
@@ -109,24 +122,53 @@ test("a login with quota and without AI credits can be used", async () => {
 test("a revoked login is deleted, and never in arguments or in the output", async () => {
   const { status, output, deleted, curl } = await run("revoke", {
     login: true,
-    answers: { [REFRESH]: "200" },
+    revocable: [[REFRESH, ACCESS]],
   });
 
+  expect(output).toContain("Google confirms that the login has ended.");
   expect(status).toBe(0);
-  expect(output).toContain("Google has revoked the login.");
   expect(deleted).toBe(true);
-  expect(curl.trim().split("\n")).toHaveLength(1);
+  expect(curl).not.toBe("");
   expect(output + curl).not.toContain("secret");
 });
 
-test("the other token is tried if Google does not take the first", async () => {
+test("tokens of different logins are all revoked", async () => {
   const { status, deleted } = await run("revoke", {
     login: true,
-    answers: { [ACCESS]: "200" },
+    revocable: [[REFRESH], [ACCESS]],
   });
 
   expect(status).toBe(0);
   expect(deleted).toBe(true);
+});
+
+test("a login stays if one of its tokens may still be valid", async () => {
+  const { status, output, deleted } = await run("revoke", {
+    login: true,
+    revocable: [[REFRESH]],
+  });
+
+  expect(status).toBe(1);
+  expect(output).toContain("did not confirm that the login has ended");
+  expect(deleted).toBe(false);
+});
+
+test("signing in does not replace a login that is still valid", async () => {
+  const { status, output } = await run("sign-in", { login: true });
+
+  expect(status).toBe(1);
+  expect(output).toContain("There already is a login.");
+});
+
+test("the login is left alone while a run works with it", async () => {
+  // This test itself is a program that is running.
+  const { status, output, container } = await run("check", {
+    lock: process.pid,
+  });
+
+  expect(status).toBe(1);
+  expect(output).toContain("Another run is still going on");
+  expect(container).toEqual([]);
 });
 
 test("a login that Google did not revoke stays, so that it can be tried again", async () => {

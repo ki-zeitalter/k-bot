@@ -14,7 +14,8 @@ const hasPodman = () =>
 export const ENGINE =
   process.env["FACTORY_ENGINE"] ?? (hasPodman() ? "podman" : "docker");
 
-/** On every container of the factory, so that the workflow finds those still running. */
+/** On every container of the factory, so that the workflow and `build-ticket.ts` find those still
+ * running. */
 export const CONTAINER_LABEL = "k-bot-factory-container";
 
 /** Exit code if the container did not run its command; also used by docker and the entrypoint. */

@@ -38,7 +38,7 @@ const [upstreamHost, upstreamPort] = options.upstream?.split(":") ?? [];
 const HELLO_LIMIT_MS = 10_000;
 
 /** The client chose the text, so it could be anything. */
-const forLog = (text: string) =>
+const printable = (text: string) =>
   text.replaceAll(/[^\w.:-]/g, "?").slice(0, 100);
 
 function refuse(client: Socket, reason: string, answer = ""): void {
@@ -67,7 +67,7 @@ function checkHello(client: Socket, host: string, start: Buffer): void {
     else if (hello.encrypted && !options["allow-encrypted-hello"])
       refuse(client, `no readable hello for ${host} (encrypted hello)`);
     else if (hello.serverName !== host)
-      refuse(client, `${forLog(hello.serverName)} behind the name ${host}`);
+      refuse(client, `${printable(hello.serverName)} behind the name ${host}`);
     else passOn(client, host, data);
   };
   const add = (part: Buffer) => {
@@ -103,7 +103,7 @@ server.on("connect", (request, client: Socket, start) => {
   const target = request.url ?? "";
   const host = /^(.+):443$/.exec(target)?.[1]?.toLowerCase();
   if (host === undefined || !allowed.has(host)) {
-    refuse(client, forLog(target), FORBIDDEN);
+    refuse(client, printable(target), FORBIDDEN);
     return;
   }
   client.write("HTTP/1.1 200 Connection established\r\n\r\n");

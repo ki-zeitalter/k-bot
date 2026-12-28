@@ -3,6 +3,7 @@
 // in sandbox.ts. The image's entrypoint sets up the firewall before it starts the command.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import {
@@ -44,6 +45,25 @@ function firewallOption(variable: string, value: string | undefined) {
   return value === undefined ? [] : ["--env", `${variable}=${value}`];
 }
 
+const readOnly = values["read-only"];
+
+/**
+ * The folders between `--mount` and the read-only ones, from the outside in. They are mounts of their
+ * own, although they stay writable, because nobody can move a mount: otherwise, a command could move
+ * the repo away, together with the read-only folder in it, and create another one.
+ */
+function foldersAround(paths: string[]): string[] {
+  const folders = new Set<string>();
+  for (const path of paths)
+    for (
+      let folder = dirname(path);
+      folder.startsWith(`${mount}/`);
+      folder = dirname(folder)
+    )
+      folders.add(folder);
+  return [...folders].toSorted((a, b) => a.length - b.length);
+}
+
 /** The arguments for a container in which `agy` may have a login; see login/start.sh in the image. */
 function loginOptions(): string[] {
   const { "login-host": hosts, "login-volume": volume } = values;
@@ -52,6 +72,7 @@ function loginOptions(): string[] {
     LOGIN_HOSTS: hosts.join(" "),
     LOGIN_SHARED: mount,
     LOGIN_PROXY: `${SCRIPTS_DIR}/factory/login/proxy.ts`,
+    ...(readOnly.length > 0 && { LOGIN_READ_ONLY: readOnly.join(":") }),
   };
   return [
     ...Object.entries(variables).flatMap(([variable, value]) => [
@@ -102,7 +123,11 @@ const client = spawn(
     `type=bind,source=${mount},target=${mount}`,
     "--mount",
     `type=bind,source=${SCRIPTS_DIR},target=${SCRIPTS_DIR},readonly`,
-    ...values["read-only"].flatMap((path) => [
+    ...foldersAround(readOnly).flatMap((path) => [
+      "--mount",
+      `type=bind,source=${path},target=${path}`,
+    ]),
+    ...readOnly.flatMap((path) => [
       "--mount",
       `type=bind,source=${path},target=${path},readonly`,
     ]),

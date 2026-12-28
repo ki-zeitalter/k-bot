@@ -1,6 +1,6 @@
-// Adapter of Google's agent CLI, `agy`, with an API key; the contract is at `runAgent` in ../../agent-run.ts. The
-// options and settings are those of the version in .devcontainer/factory/agy-version: check them when
-// you change it.
+// Adapter of Google's agent CLI, `agy`, with an API key; the contract is at `runAgent` in
+// ../../agent-run.ts. The options and settings are those of the version in
+// .devcontainer/factory/agy-version: check them when you change it.
 import { writeFileSync } from "node:fs";
 import { requireEnv } from "../../actions.ts";
 import { readAdapterFiles } from "../adapter-files.ts";

@@ -1,6 +1,13 @@
-// Makes sure that only one run at a time takes place on this Mac.
+// Makes sure that on this Mac only one program at a time works with the Google login or starts and
+// removes containers for it.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+/** Everything of the factory on this Mac: the lock, and a folder for each run. */
+export const MAC_HOME = join(homedir(), ".k-bot-factory");
+
+const LOCK = join(MAC_HOME, "lock");
 
 function isRunning(pid: number): boolean {
   try {
@@ -11,21 +18,46 @@ function isRunning(pid: number): boolean {
   }
 }
 
-/** Creates the lock file, or throws if another run has it. It is removed when this program ends. */
-export function takeLock(file: string): void {
-  mkdirSync(dirname(file), { recursive: true });
-  const take = () => writeFileSync(file, String(process.pid), { flag: "wx" });
+/** Creates a file with this program's process ID, or returns false if the file exists. */
+function create(file: string): boolean {
   try {
-    take();
-  } catch {
-    const pid = Number(readFileSync(file, "utf8"));
-    if (pid > 0 && isRunning(pid))
-      throw new Error(
-        `Another run is still going on (process ${pid}). Only one at a time is possible.`,
-      );
-    // It was left behind, for example when the Mac was switched off.
-    rmSync(file);
-    take();
+    writeFileSync(file, String(process.pid), { flag: "wx" });
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST")
+      return false;
+    throw error;
   }
-  process.on("exit", () => rmSync(file, { force: true }));
+}
+
+/** Fails if the lock belongs to a program that is still running. */
+function requireLeftBehind(): void {
+  const pid = Number(readFileSync(LOCK, "utf8"));
+  if (pid > 0 && isRunning(pid))
+    throw new Error(
+      `Another run is still going on (process ${pid}). Only one at a time is possible.`,
+    );
+}
+
+/** Creates the lock file, or throws if another program has it. It is removed when this one ends. */
+export function takeLock(): void {
+  mkdirSync(MAC_HOME, { recursive: true });
+  if (!create(LOCK)) {
+    requireLeftBehind();
+    // It was left behind, for example when the Mac was switched off. Only one program at a time may
+    // replace it, or else a second one could remove the new lock of the first.
+    const replacing = `${LOCK}-replacing`;
+    if (!create(replacing))
+      throw new Error(
+        `Another run is just starting. If there is none, delete ${replacing}.`,
+      );
+    try {
+      requireLeftBehind();
+      rmSync(LOCK);
+      if (!create(LOCK)) throw new Error("Another run has just started.");
+    } finally {
+      rmSync(replacing);
+    }
+  }
+  process.on("exit", () => rmSync(LOCK, { force: true }));
 }
