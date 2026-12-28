@@ -21,11 +21,12 @@ export interface SimulationState {
   readonly object: Position;
 }
 
-/** The direction to move in on the ground plane (x points right, z towards the viewer) and whether to jump. */
+/** The direction to move in on the ground plane (x points right, z towards the viewer), and whether to jump or reset. */
 export interface SimulationInput {
   readonly x: number;
   readonly z: number;
   readonly jump: boolean;
+  readonly reset: boolean;
 }
 
 export interface Simulation {
@@ -43,6 +44,11 @@ export function createSimulation(): Simulation {
       return state;
     },
     step(input) {
+      if (input.reset) {
+        jumpStep = 0;
+        state = { object: { x: 0, y: 0, z: 0 } };
+        return;
+      }
       // An input longer than 1, such as a diagonal one, must not make the object faster.
       const distance =
         SPEED / STEPS_PER_SECOND / Math.max(1, Math.hypot(input.x, input.z));

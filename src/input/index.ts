@@ -48,7 +48,7 @@ export function createKeyboardInput(target: Window): KeyboardInput {
       const jump = jumpQueued;
       jumpQueued = false;
       // Two keys for the same direction count once.
-      return { x: Math.sign(x), z: Math.sign(z), jump };
+      return { x: Math.sign(x), z: Math.sign(z), jump, reset: false };
     },
   };
 }
