@@ -73,7 +73,7 @@ test.each([
 
   expect(status).not.toBe(0);
   expect(output).toContain(`- ${name}`);
-  expect(output).toContain("docs/software-factory.md");
+  expect(output).toContain("docs/software-factory/configuration.md");
 });
 
 test("an invalid spend limit is not printed, because logs are public", () => {

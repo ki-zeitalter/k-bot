@@ -25,7 +25,7 @@ if (invalid.length > 0) {
 
 ${invalid.map((name) => `- ${name}`).join("\n")}
 
-docs/software-factory.md lists the permitted values and how to set them. If the environment
+docs/software-factory/configuration.md lists the permitted values. If the environment
 "factory" did not exist, GitHub has just created it WITHOUT protection: restrict it to the branch
 main before you add a secret. Then remove the label from the ticket and apply it again.
 
