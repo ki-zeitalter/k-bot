@@ -126,6 +126,54 @@ test("a quick Space tap still counts, while shortcuts and blur drop unused press
   expect((await objectPosition(page)).y).toBe(0);
 });
 
+test("pressing R resets position and jump once, ignoring shortcuts and blur", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(10));
+  const before = await objectPosition(page);
+  expect(before.x).toBeGreaterThan(0);
+  expect(before.y).toBeGreaterThan(0);
+
+  // Shortcuts containing R are ignored.
+  for (const modifier of ["Control", "Meta", "Alt"]) {
+    await page.keyboard.down(modifier);
+    await page.keyboard.press("KeyR");
+    await page.keyboard.up(modifier);
+    await page.evaluate(() => window.testHook!.advance(1));
+    expect((await objectPosition(page)).x).toBeGreaterThan(before.x);
+  }
+
+  // Losing focus drops an unused R press.
+  await page.keyboard.press("KeyR");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await objectPosition(page)).x).toBeGreaterThan(0);
+  expect((await objectPosition(page)).y).toBeGreaterThan(0);
+
+  // Hold movement and press R: the reset step returns to the center and ends the jump.
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("KeyR");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
+
+  // From the next step on, held movement resumes; auto-repeat while R stays held does not reset again.
+  await page.evaluate(() => window.testHook!.advance(10));
+  const resumed = await objectPosition(page);
+  expect(resumed.x).toBeGreaterThan(0);
+  expect(resumed.y).toBe(0);
+  expect(resumed.z).toBe(0);
+
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await objectPosition(page)).x).toBeGreaterThan(resumed.x);
+
+  await page.keyboard.up("KeyR");
+  await page.keyboard.up("ArrowRight");
+});
+
 test("the canvas is not blank", async ({ page }) => {
   await page.goto("/");
   const colors = await page.evaluate(
