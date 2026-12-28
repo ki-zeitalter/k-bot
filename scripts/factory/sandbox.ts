@@ -27,6 +27,10 @@ type SandboxOptions = {
   /** `<IPv4 address>:<port>` */
   relay?: string;
   inboundPort?: number;
+  /** Folders inside `mount` that nobody in the container can change. */
+  readOnly?: string[];
+  /** For the container in which `agy` works with a Google login. */
+  login?: { hosts: string[]; volume?: string };
   command: string[];
   timeLimitMs?: number;
 };
@@ -38,7 +42,8 @@ type SandboxOptions = {
  * FACTORY_SANDBOX is the program that starts the container:
  *
  *     <program> --mount <dir> --cwd <dir> [--env <NAME>]... --host <host>...
- *         [--relay <address>:<port>] [--inbound-port <port>] -- <command> <args>...
+ *         [--relay <address>:<port>] [--inbound-port <port>] [--read-only <dir>]...
+ *         [--login-host <host>... [--login-volume <name>]] -- <command> <args>...
  *
  * - `--mount` is writable inside, under the same path as outside. So is the folder
  *   `scripts/` that this file is in, but read-only. Nothing else from outside is visible.
@@ -46,6 +51,11 @@ type SandboxOptions = {
  * - `--host` names a host the command may reach on TCP 443; it reaches no others, apart from
  *   `--relay`, the relay's IPv4 address and port in another container.
  * - `--inbound-port` is the TCP port at which other containers may connect. Without it, none can.
+ * - `--read-only` names a folder inside `--mount` that nobody in the container can change.
+ * - `--login-host` is for the container in which `agy` works with a Google login (ADR 0007). The
+ *   command then runs as the user `agy`, and it alone reaches these hosts. The shells and `git` that
+ *   it starts run as `dev` and reach only the hosts of `--host`. `--login-volume` is the volume with
+ *   the login, which only `agy` can read.
  * - Every call is a new container; only files in `--mount` last from one to the next.
  * - It ends with the command's exit code, and not with 0 if the container did not start.
  * - On SIGTERM, which it gets at the time limit or from `stop`, it stops the container with
@@ -68,7 +78,23 @@ export function startInSandbox(options: SandboxOptions): {
   const inbound = options.inboundPort
     ? ["--inbound-port", String(options.inboundPort)]
     : [];
-  const access = [...env, ...hosts, ...relay, ...inbound];
+  const readOnly = (options.readOnly ?? []).flatMap((path) => [
+    "--read-only",
+    path,
+  ]);
+  const login = (options.login?.hosts ?? []).flatMap((host) => [
+    "--login-host",
+    host,
+  ]);
+  if (options.login?.volume) login.push("--login-volume", options.login.volume);
+  const access = [
+    ...env,
+    ...hosts,
+    ...relay,
+    ...inbound,
+    ...readOnly,
+    ...login,
+  ];
 
   const child = spawn(
     program,

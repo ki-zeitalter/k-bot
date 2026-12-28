@@ -56,7 +56,8 @@ function checkHello(client: Socket, host: string, start: Buffer): void {
     client.off("data", add);
     client.pause();
     clearTimeout(timer);
-    if (hello === "refused") refuse(client, `no readable hello for ${host}`);
+    if ("refused" in hello)
+      refuse(client, `no readable hello for ${host} (${hello.refused})`);
     else if (hello.serverName !== host)
       refuse(client, `${forLog(hello.serverName)} behind the name ${host}`);
     else passOn(client, host, data);

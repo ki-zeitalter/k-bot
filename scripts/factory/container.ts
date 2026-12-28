@@ -7,8 +7,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import {
   CONTAINER_LABEL,
+  ENGINE,
   hostsVariable,
   IMAGE,
+  LOGIN_FOLDER,
   NOT_STARTED,
   SCRIPTS_DIR,
 } from "./image.ts";
@@ -21,6 +23,9 @@ const { values, positionals: command } = parseArgs({
     host: { type: "string", multiple: true, default: [] },
     relay: { type: "string" },
     "inbound-port": { type: "string" },
+    "read-only": { type: "string", multiple: true, default: [] },
+    "login-host": { type: "string", multiple: true, default: [] },
+    "login-volume": { type: "string" },
   },
   allowPositionals: true,
 });
@@ -37,10 +42,32 @@ function firewallOption(variable: string, value: string | undefined) {
   return value === undefined ? [] : ["--env", `${variable}=${value}`];
 }
 
+/** The arguments for a container in which `agy` may have a login; see login/start.sh in the image. */
+function loginOptions(): string[] {
+  const { "login-host": hosts, "login-volume": volume } = values;
+  if (hosts.length === 0) return [];
+  const variables = {
+    LOGIN_HOSTS: hosts.join(" "),
+    LOGIN_SHARED: mount,
+    LOGIN_PROXY: `${SCRIPTS_DIR}/factory/login/proxy.ts`,
+  };
+  return [
+    ...Object.entries(variables).flatMap(([variable, value]) => [
+      "--env",
+      `${variable}=${value}`,
+    ]),
+    // Always a mount, so that `agy` cannot move the folder away; login/start.sh relies on it.
+    "--mount",
+    volume
+      ? `type=volume,source=${volume},target=${LOGIN_FOLDER}`
+      : `type=tmpfs,target=${LOGIN_FOLDER}`,
+  ];
+}
+
 /** Whether the container exists. If docker does not answer, it might. */
 function mayExist(): boolean {
   const { status, stdout } = spawnSync(
-    "docker",
+    ENGINE,
     ["ps", "--all", "--quiet", "--filter", `name=${name}`],
     { encoding: "utf8", timeout: 5000 },
   );
@@ -48,7 +75,7 @@ function mayExist(): boolean {
 }
 
 const client = spawn(
-  "docker",
+  ENGINE,
   [
     "run",
     "--rm",
@@ -72,6 +99,11 @@ const client = spawn(
     `type=bind,source=${mount},target=${mount}`,
     "--mount",
     `type=bind,source=${SCRIPTS_DIR},target=${SCRIPTS_DIR},readonly`,
+    ...values["read-only"].flatMap((path) => [
+      "--mount",
+      `type=bind,source=${path},target=${path},readonly`,
+    ]),
+    ...loginOptions(),
     "--workdir",
     cwd,
     "--env",
@@ -103,7 +135,7 @@ process.once("SIGTERM", () => {
 /** Kills the container; repeats it, because the container may not have been created yet. */
 async function stop(): Promise<void> {
   while (client.pid && client.exitCode === null && client.signalCode === null) {
-    spawnSync("docker", ["kill", name], { stdio: "ignore", timeout: 5000 });
+    spawnSync(ENGINE, ["kill", name], { stdio: "ignore", timeout: 5000 });
     await sleep(250);
   }
 }
@@ -116,7 +148,7 @@ if (process.exitCode === NOT_STARTED)
 async function remove(): Promise<boolean> {
   for (let attempt = 0; attempt < 5; attempt++) {
     if (!mayExist()) return true;
-    spawnSync("docker", ["rm", "--force", name], {
+    spawnSync(ENGINE, ["rm", "--force", name], {
       stdio: "ignore",
       timeout: 5000,
     });

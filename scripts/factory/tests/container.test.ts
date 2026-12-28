@@ -89,6 +89,59 @@ test("only the containers that ask for it reach the relay or accept connections"
   ]);
 });
 
+/** The mounts and the variables for the login of a container started with these options. */
+async function loginOptionsOf(...options: string[]) {
+  const docker = createDocker();
+  const folders = ["--mount", docker.dir, "--cwd", docker.dir];
+  await docker.start(START, [...folders, ...options, "--", "true"]).ended;
+  const args = docker.calls().find(([command]) => command === "run") ?? [];
+  return {
+    dir: docker.dir,
+    // Without the two that every container has.
+    mounts: args.filter((_, index) => args[index - 1] === "--mount").slice(2),
+    variables: args.filter((arg) => arg.startsWith("LOGIN_")),
+  };
+}
+
+test("a container without a login gets none of its volume, hosts or mounts", async () => {
+  expect(await loginOptionsOf("--login-volume", "login")).toMatchObject({
+    mounts: [],
+    variables: [],
+  });
+});
+
+test("a container with a login gets its volume", async () => {
+  const { dir, mounts, variables } = await loginOptionsOf(
+    "--login-host",
+    "a.example.com",
+    "--login-host",
+    "b.example.com",
+    "--login-volume",
+    "login",
+  );
+
+  expect(mounts).toEqual(["type=volume,source=login,target=/home/agy/.gemini"]);
+  expect(variables).toEqual([
+    "LOGIN_HOSTS=a.example.com b.example.com",
+    `LOGIN_SHARED=${dir}`,
+    `LOGIN_PROXY=${SCRIPTS}/factory/login/proxy.ts`,
+  ]);
+});
+
+test("a login without a volume ends with its container", async () => {
+  const { mounts } = await loginOptionsOf("--login-host", "a.example.com");
+
+  expect(mounts).toEqual(["type=tmpfs,target=/home/agy/.gemini"]);
+});
+
+test("a folder can be read-only inside the writable one", async () => {
+  const { mounts } = await loginOptionsOf("--read-only", "/repo/.agents");
+
+  expect(mounts).toEqual([
+    "type=bind,source=/repo/.agents,target=/repo/.agents,readonly",
+  ]);
+});
+
 test("it ends with the exit code of the command", async () => {
   const { ended } = startContainer(["bash", "-c", "exit 7"]);
 

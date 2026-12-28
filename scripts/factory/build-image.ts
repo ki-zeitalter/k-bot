@@ -1,10 +1,10 @@
 // Builds the factory image from this checkout: the Agent Dev Container's image with pinned
-// versions, and on top of it what is different in the factory. Needs docker and open network.
+// versions, and on top of it what is different in the factory. Needs docker or podman, and open network.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { IMAGE } from "./image.ts";
+import { ENGINE, IMAGE } from "./image.ts";
 
 const BASE_IMAGE = "k-bot-agent-base";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -26,7 +26,7 @@ function playwrightVersion(): string {
 function build(image: string, folder: string, args: Record<string, string>) {
   console.log(`Building ${image} with ${JSON.stringify(args)}`);
   const { status, error } = spawnSync(
-    "docker",
+    ENGINE,
     [
       "build",
       ...Object.entries(args).flatMap(([name, value]) => [

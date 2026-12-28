@@ -27,9 +27,11 @@ function createReader(data: Buffer) {
   return reader;
 }
 
-function readServerName(record: Buffer): string | undefined {
+type Hello = { serverName: string } | { refused: string };
+
+function readRecord(record: Buffer): Hello {
   const message = createReader(record);
-  if (message.number(1) !== CLIENT_HELLO) return undefined;
+  if (message.number(1) !== CLIENT_HELLO) return { refused: "no hello" };
   const hello = createReader(message.part(3));
   // The version and the random number.
   hello.take(2 + 32);
@@ -42,38 +44,37 @@ function readServerName(record: Buffer): string | undefined {
   while (!extensions.isAtEnd()) {
     const type = extensions.number(2);
     const content = extensions.part(2);
-    if (type === ENCRYPTED_CLIENT_HELLO) return undefined;
+    if (type === ENCRYPTED_CLIENT_HELLO) return { refused: "encrypted hello" };
     if (type !== SERVER_NAME) continue;
     const names = createReader(createReader(content).part(2));
     // The type of the name; there is only one, for host names.
     names.number(1);
     const found = names.part(2).toString("latin1").toLowerCase();
     // Nobody would know which of several names counts.
-    if (name !== undefined || !names.isAtEnd()) return undefined;
+    if (name !== undefined || !names.isAtEnd())
+      return { refused: "several names" };
     name = found;
   }
-  return name;
+  return name === undefined ? { refused: "no name" } : { serverName: name };
 }
 
 /**
- * Returns the name of the server, `"incomplete"` if more data is needed, or `"refused"` if this is no
- * hello with exactly one readable name.
+ * Returns the name of the server, `"incomplete"` if more data is needed, or why this is no hello with
+ * exactly one readable name.
  */
-export function readHello(
-  data: Buffer,
-): { serverName: string } | "incomplete" | "refused" {
-  if (data.length > 0 && data[0] !== HANDSHAKE_RECORD) return "refused";
+export function readHello(data: Buffer): Hello | "incomplete" {
+  if (data.length > 0 && data[0] !== HANDSHAKE_RECORD)
+    return { refused: "not TLS" };
   if (data.length < HEADER_LENGTH) return "incomplete";
   const length = data.readUInt16BE(3);
-  if (length > MAX_RECORD_LENGTH) return "refused";
+  if (length > MAX_RECORD_LENGTH) return { refused: "record too long" };
   if (data.length < HEADER_LENGTH + length) return "incomplete";
   try {
-    const serverName = readServerName(
-      data.subarray(HEADER_LENGTH, HEADER_LENGTH + length),
-    );
-    return serverName === undefined ? "refused" : { serverName };
+    return readRecord(data.subarray(HEADER_LENGTH, HEADER_LENGTH + length));
   } catch (error) {
-    if (error instanceof RangeError) return "refused";
+    // Also if the hello goes on in another record.
+    if (error instanceof RangeError)
+      return { refused: `lengths beyond the record of ${length} bytes` };
     throw error;
   }
 }

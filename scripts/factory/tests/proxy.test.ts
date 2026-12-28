@@ -61,6 +61,7 @@ test("a hello with a second, encrypted name is refused", async () => {
   hello.writeUInt16BE(0xfe0d, at);
 
   expect(await proxy.tunnel(`${NPM}:443`, [hello])).toBe("");
+  expect(proxy.output()).toContain(`hello for ${NPM} (encrypted hello)`);
   expect(proxy.arrived).toEqual([]);
 });
 

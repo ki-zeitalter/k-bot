@@ -9,6 +9,7 @@ import { requireEnv } from "./actions.ts";
 import { AGENTS, hostsOf, selectedAgent, usesRelay } from "./agents.ts";
 import {
   CONTAINER_LABEL,
+  ENGINE,
   hostsVariable,
   IMAGE,
   NPM_REGISTRY,
@@ -38,7 +39,7 @@ process.env["FACTORY_SPEND_LIMIT_USD"] = "1000000.01";
 function checkFirewallIsRequired(): void {
   console.log("Starting a container that cannot set up its firewall:");
   const { status, error } = spawnSync(
-    "docker",
+    ENGINE,
     [
       "run",
       "--rm",

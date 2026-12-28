@@ -47,6 +47,11 @@ while [[ "$1" == --* ]]; do shift; done
 exec "$@"`,
   );
   writeBashScript(join(bin, "id"), "echo 1001");
+  mkdirSync(join(dir, "login"));
+  writeBashScript(
+    join(dir, "login", "start.sh"),
+    `echo "login start: $*" >> ${logFile}; exit 9`,
+  );
 
   const { status, stdout, stderr } = spawnSync(
     join(dir, "entrypoint.sh"),
@@ -114,4 +119,13 @@ test("nobody can connect to a container that did not ask for it", () => {
 
   // Unset would open the port of the Agent Dev Container.
   expect(log[1]).toBe("relay '', inbound ''");
+});
+
+test("a container that may have a login is left to the script that protects it", () => {
+  const { status, log } = runEntrypoint(0, ["agy", "--print"], {
+    LOGIN_HOSTS: "a.example.com",
+  });
+
+  expect(status).toBe(9);
+  expect(log).toEqual(["login start: agy --print"]);
 });
