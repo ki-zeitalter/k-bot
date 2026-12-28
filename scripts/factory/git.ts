@@ -14,7 +14,14 @@ const WITHOUT_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 export function createGit(
   cwd: string,
   access?: { url: string; token: string },
+  options: {
+    /** For a repo in a container: on a Mac, it does not belong to the user in there. */
+    ofAnyOwner?: boolean;
+  } = {},
 ) {
+  const settings = options.ofAnyOwner
+    ? [...WITHOUT_HOOKS, "-c", "safe.directory=*"]
+    : WITHOUT_HOOKS;
   const env: NodeJS.ProcessEnv = {};
   // Variables such as GIT_DIR, set when a hook starts the tests, would redirect git.
   for (const [name, value] of Object.entries(process.env))
@@ -36,7 +43,7 @@ export function createGit(
   function raw(args: string[], input: Buffer | string = ""): Buffer {
     const { status, error, stdout, stderr } = spawnSync(
       "git",
-      [...WITHOUT_HOOKS, ...args],
+      [...settings, ...args],
       { cwd, env, input, maxBuffer: 1024 ** 3 },
     );
     // Git's messages can quote names that an agent chose.
@@ -53,7 +60,7 @@ export function createGit(
     onOutput: (part: Buffer) => void,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
-      const child = spawn("git", [...WITHOUT_HOOKS, ...args], {
+      const child = spawn("git", [...settings, ...args], {
         cwd,
         env,
         stdio: ["pipe", "pipe", "ignore"],

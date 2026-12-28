@@ -13,7 +13,7 @@ import { findNewSuppressions } from "./suppressions.ts";
 function main([start, ...others]: string[]): number {
   if (!start || others.length > 0)
     throw new Error("Usage: agent-check.ts <starting commit>");
-  const git = createGit(process.cwd());
+  const git = createGit(process.cwd(), undefined, { ofAnyOwner: true });
   const startCommit = git(
     "rev-parse",
     "--verify",
