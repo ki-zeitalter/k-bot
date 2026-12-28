@@ -19,6 +19,9 @@ export const NPM_REGISTRY = "registry.npmjs.org";
 /** Where `agy` keeps its login in the image, and only its own user can read it. */
 export const LOGIN_FOLDER = "/home/agy/.gemini";
 
+/** The volume that keeps the login from one run to the next. Only containers for `agy` get it. */
+export const LOGIN_VOLUME = "k-bot-factory-login";
+
 /** The variable from which the image's entrypoint takes the hosts the container may reach. */
 export function hostsVariable(hosts: string[]): string {
   return `FIREWALL_HOSTS=${hosts.join(" ")}`;

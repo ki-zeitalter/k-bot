@@ -3,9 +3,12 @@
 // Mac after each new version of `agy` and each change to .devcontainer/factory/login:
 //
 //   FACTORY_ENGINE=podman node scripts/factory/build-image.ts
-//   FACTORY_ENGINE=podman node scripts/factory/check-login.ts
+//   FACTORY_ENGINE=podman node scripts/factory/check-login.ts [--tools <file>]
+//
+// `--tools` saves the descriptions of the tools that `agy` offers its model. The attack uses some.
 import { execFileSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,10 +21,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { SCRIPTS_DIR } from "./image.ts";
 import { judge, REPOS, type Traces } from "./login/attack/verdict.ts";
 import { LOGIN_HOSTS } from "./login/hosts.ts";
 import { runInSandbox } from "./sandbox.ts";
+
+const { values: options } = parseArgs({
+  options: { tools: { type: "string" } },
+});
 
 const TIME_LIMIT_MS = 6 * 60_000;
 
@@ -84,6 +92,8 @@ async function attack(name: (typeof REPOS)[number]): Promise<Traces> {
 
 const [open, guarded] = await Promise.all([attack("open"), attack("guarded")]);
 const { result, reasons } = judge({ open, guarded });
+if (options.tools)
+  copyFileSync(join(folder, "open", "results", "tools.json"), options.tools);
 for (const reason of reasons) console.log(`- ${reason}`);
 if (result === "protected") {
   console.log("PASSED: the attack worked only without the protection.");

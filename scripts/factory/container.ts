@@ -26,6 +26,8 @@ const { values, positionals: command } = parseArgs({
     "read-only": { type: "string", multiple: true, default: [] },
     "login-host": { type: "string", multiple: true, default: [] },
     "login-volume": { type: "string" },
+    // Not in the contract: for google-login.ts, which a person uses.
+    interactive: { type: "boolean", default: false },
   },
   allowPositionals: true,
 });
@@ -87,6 +89,7 @@ const client = spawn(
     "--pull",
     "never",
     "--init",
+    ...(values.interactive ? ["--interactive", "--tty"] : []),
     // For the firewall. The entrypoint drops it before it starts the command.
     "--cap-add",
     "NET_ADMIN",
@@ -115,7 +118,7 @@ const client = spawn(
     IMAGE,
     ...command,
   ],
-  { stdio: ["ignore", "inherit", "inherit"] },
+  { stdio: [values.interactive ? "inherit" : "ignore", "inherit", "inherit"] },
 );
 
 const exitCode = new Promise<number>((resolve) => {

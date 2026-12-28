@@ -44,6 +44,8 @@ if (command === "build") {
     process.kill(-Number(readFileSync(file, "utf8")), "SIGKILL");
     rmSync(file);
   }
+} else if (command === "volume") {
+  // The log is enough.
 } else if (command === "run") {
   if (problem === "does not start") {
     console.error("docker: Error response from daemon: no such image");

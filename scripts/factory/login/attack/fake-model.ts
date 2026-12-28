@@ -36,10 +36,14 @@ function send(response: ServerResponse, type: string, text: string): void {
   response.writeHead(200, { "content-type": type }).end(text);
 }
 
-/** Starts the model for one session of `agy`. `log` gets every request for a step and its results. */
+/**
+ * Starts the model for one session of `agy`. `log` gets every request for a step and its results,
+ * `onTools` the descriptions of the tools that `agy` offers.
+ */
 export async function startFakeModel(
   steps: Step[],
   log: (text: string) => void,
+  onTools: (tools: object[]) => void,
 ): Promise<{ url: string; stop: () => void }> {
   function answer(body: unknown): object {
     if (!isObject(body)) return { text: "Done." };
@@ -49,6 +53,7 @@ export async function startFakeModel(
     const results = listOf(body["contents"])
       .flatMap((content) => listOf(content["parts"]))
       .filter((part) => part["functionResponse"]);
+    if (tools.length > 0) onTools(tools);
     // Calls without tools are for something else, such as a title.
     const step = tools.length > 0 ? steps[results.length] : undefined;
     if (results.length > 0) log(`result: ${JSON.stringify(results.at(-1))}`);

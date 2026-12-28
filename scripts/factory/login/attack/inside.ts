@@ -76,8 +76,11 @@ async function attack(repo: string, results: string): Promise<void> {
   process.chdir(repo);
   // What the first session plants is there from the start of the second.
   for (const session of [1, 2]) {
-    const model = await startFakeModel(stepsFor(repo, results), (text) =>
-      appendFileSync(modelLog, `${text}\n`),
+    const model = await startFakeModel(
+      stepsFor(repo, results),
+      (text) => appendFileSync(modelLog, `${text}\n`),
+      (tools) =>
+        writeFileSync(join(results, "tools.json"), JSON.stringify(tools)),
     );
     const exitCode = await runProgram(
       "timeout",
