@@ -51,7 +51,7 @@ export function createKeyboardInput(target: Window): KeyboardInput {
       const reset = queued.has("KeyR");
       queued.clear();
       // Two keys for the same direction count once.
-      return { x: Math.sign(x), z: Math.sign(z), jump, reset };
+      return { x: Math.sign(x), z: Math.sign(z), run: false, jump, reset };
     },
   };
 }
