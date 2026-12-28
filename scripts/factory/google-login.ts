@@ -2,6 +2,7 @@
 // containers for `agy` get, where only `agy` can read it.
 //
 //   node scripts/factory/google-login.ts sign-in   asks for a login and checks it
+//   node scripts/factory/google-login.ts check     checks it: access, AI credits and quota
 //   node scripts/factory/google-login.ts revoke    ends the login at Google and deletes it here
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -48,7 +49,10 @@ function signIn(): number {
   console.log("Sign in with the account that has Google AI Pro.");
   const status = inContainer("sign-in", true);
   if (status === 0) console.log("The login works and is stored.");
-  else console.error("There is no login that works. The reason is above.");
+  else
+    console.error(
+      "The login cannot be used for runs. The reason is above. If there is a login, it is stored; `revoke` ends it.",
+    );
   return status;
 }
 
@@ -68,8 +72,12 @@ function revoke(): number {
   return status ?? 1;
 }
 
-const ACTIONS: Record<string, () => number> = { "sign-in": signIn, revoke };
+const ACTIONS: Record<string, () => number> = {
+  "sign-in": signIn,
+  check: () => inContainer("check", false),
+  revoke,
+};
 const action = ACTIONS[process.argv[2] ?? ""];
 if (!action || process.argv.length !== 3)
-  throw new Error("Usage: google-login.ts sign-in|revoke");
+  throw new Error("Usage: google-login.ts sign-in|check|revoke");
 process.exitCode = action();

@@ -2,13 +2,18 @@
 // TLS connections to the hosts it is started with, and nothing else. The container has two: one for
 // `agy`, and one for the commands of the agent, which must not reach Google.
 //
-//     node scripts/factory/login/proxy.ts --port <port> --host <name>... [--upstream <address>:<port>]
+//     node scripts/factory/login/proxy.ts --port <port> --host <name>... [--allow-encrypted-hello]
+//         [--upstream <address>:<port>]
 //
 // - It listens only on this machine, and says so on its output once it accepts connections.
 // - Clients use it as an HTTP proxy, with CONNECT. The name they ask for has to be allowed, and the
 //   same name has to be in the TLS connection: hosts share their addresses with other services, and
 //   that name decides which of them answers.
 // - It cannot look into the connections, so it does not notice what is sent to an allowed host.
+// - A hello can have an encrypted part with a second name, which then counts for the server. That is
+//   refused, because it could be the name of anybody at the same provider. `agy` sends such a part to
+//   Google, so its proxy needs `--allow-encrypted-hello`. The connection still goes to an address of the
+//   allowed host, but another service of Google could answer there.
 // - `--upstream` is for a stand-in for all hosts.
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -20,6 +25,7 @@ const { values: options } = parseArgs({
   options: {
     port: { type: "string" },
     host: { type: "string", multiple: true, default: [] },
+    "allow-encrypted-hello": { type: "boolean", default: false },
     upstream: { type: "string" },
   },
 });
@@ -58,6 +64,8 @@ function checkHello(client: Socket, host: string, start: Buffer): void {
     clearTimeout(timer);
     if ("refused" in hello)
       refuse(client, `no readable hello for ${host} (${hello.refused})`);
+    else if (hello.encrypted && !options["allow-encrypted-hello"])
+      refuse(client, `no readable hello for ${host} (encrypted hello)`);
     else if (hello.serverName !== host)
       refuse(client, `${forLog(hello.serverName)} behind the name ${host}`);
     else passOn(client, host, data);

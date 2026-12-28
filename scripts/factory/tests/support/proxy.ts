@@ -48,7 +48,7 @@ export async function clientHello(serverName?: string): Promise<Buffer> {
 }
 
 /** Starts the proxy as the program that it is, with a stand-in for all hosts on the internet. */
-export async function startProxy(hosts: string[]) {
+export async function startProxy(hosts: string[], ...options: string[]) {
   /** What arrived at the stand-in, one entry for each connection. */
   const arrived: Buffer[] = [];
   const upstream = await listen((socket) => {
@@ -69,6 +69,7 @@ export async function startProxy(hosts: string[]) {
       "--upstream",
       `127.0.0.1:${upstream}`,
       ...hosts.flatMap((host) => ["--host", host]),
+      ...options,
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
   );

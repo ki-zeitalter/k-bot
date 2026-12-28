@@ -78,9 +78,11 @@ RULES
 }
 
 start_proxy() {
-    local port=$1 log=$LOG/$1.log host options=()
+    local port=$1 log=$LOG/$1.log arg options=()
     shift
-    for host in "$@"; do options+=(--host "$host"); done
+    for arg in "$@"; do
+        case "$arg" in --*) options+=("$arg") ;; *) options+=(--host "$arg") ;; esac
+    done
     setpriv --reuid="$proxy_uid" --regid="$(id -g agy-proxy)" --clear-groups --inh-caps=-all \
         env -i "PATH=$PATH" node "$proxy" --port "$port" "${options[@]}" > "$log" 2>&1 &
     for _ in $(seq 100); do
@@ -192,7 +194,8 @@ mkdir -p "$LOG"
 # On a Mac, the shared folder does not belong to `dev`, and git would refuse to work in it.
 git config --system --add safe.directory '*'
 start_firewall
-start_proxy "$AGY_PORT" "${agy_hosts[@]}"
+# agy encrypts a part of its hello, and does not work without that. The other proxy refuses it.
+start_proxy "$AGY_PORT" --allow-encrypted-hello "${agy_hosts[@]}"
 start_proxy "$DEV_PORT" "${dev_hosts[@]}"
 replace_programs
 share_folder

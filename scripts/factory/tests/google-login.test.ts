@@ -16,6 +16,8 @@ type Setup = {
   /** Whether there is a login already. */
   login?: boolean;
   models?: string;
+  credits?: string;
+  quota?: string;
   /** Google's answer for each token. */
   answers?: Record<string, string>;
 };
@@ -33,7 +35,10 @@ async function run(action: string, setup: Setup = {}) {
   writeBashScript(
     join(bin, "agy"),
     `[[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" == true ]] || exit 1
-if [[ "$1" == login ]]; then echo '${login}' > ${file}; else echo "${setup.models ?? "gemini-helium-high"}"; fi`,
+if [[ "$1" == login ]]; then echo '${login}' > ${file}; elif [[ "$1" == models ]]; then echo "${setup.models ?? "gemini-helium-high"}"
+elif [[ "$1" == usage ]]; then printf 'Gemini Models\\tWeekly Limit Remaining\\t${setup.quota ?? "100"}%%\\t2027-01-04\\n'
+elif [[ "$2" == /credits ]]; then printf 'Model credits\\n${setup.credits ?? "Remaining credits  0"}\\nUpgrade  https://example.com\\n'
+fi`,
   );
   const calls = join(docker.dir, "curl");
   const answers = Object.entries(setup.answers ?? {})
@@ -78,7 +83,27 @@ test("a login without the model of the subscription is reported", async () => {
   const { status, output } = await run("sign-in", { models: "other" });
 
   expect(status).toBe(1);
-  expect(output).toContain("does not give access to gemini-helium-high");
+  expect(output).toContain("no login that gives access to gemini-helium-high");
+});
+
+test.each<[string, Setup, string]>([
+  ["no login", { models: "error: not signed in" }, "Sign in with"],
+  ["AI credits", { credits: "Remaining credits  1,000" }, "has AI credits"],
+  ["ten credits", { credits: "Remaining credits  10" }, "has AI credits"],
+  ["an unknown answer", { credits: "Credits: none" }, "does not say"],
+  ["no quota", { quota: "0" }, "The quota is used up."],
+])("the login cannot be used with %s", async (_, setup, reason) => {
+  const { status, output } = await run("check", setup);
+
+  expect(status).toBe(1);
+  expect(output).toContain(reason);
+});
+
+test("a login with quota and without AI credits can be used", async () => {
+  const { status, output } = await run("check");
+
+  expect(status).toBe(0);
+  expect(output).toContain("Weekly Limit Remaining");
 });
 
 test("a revoked login is deleted, and never in arguments or in the output", async () => {

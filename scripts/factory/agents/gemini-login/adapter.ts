@@ -3,7 +3,11 @@
 // a login.
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { LOGIN_MODEL, LOGIN_VARIABLES } from "../../login/agy.ts";
+import {
+  isQuotaUsedUp,
+  LOGIN_MODEL,
+  LOGIN_VARIABLES,
+} from "../../login/agy.ts";
 import { readAdapterFiles } from "../adapter-files.ts";
 import {
   COMMON_SETTINGS,
@@ -14,11 +18,10 @@ import {
 } from "../gemini/agy.ts";
 
 /**
- * Whether the quota of the subscription is used up. Nobody has seen this end of a run yet: the text is
- * from a user's report, so the list of `agy usage` counts as well, which has lines such as
- * `Gemini Models<tab>Weekly Limit Remaining<tab>99%<tab><time>`.
+ * Whether `agy` ended because the quota is used up. Nobody has seen this end of a run yet: the text is
+ * from a user's report, so the quota that is left counts as well.
  */
-function isQuotaUsedUp(): boolean {
+function endedByQuota(): boolean {
   if (/quota reached/i.test(String(readLastResult(files)?.["error"])))
     return true;
   const { stdout } = spawnSync("agy", ["usage"], {
@@ -27,7 +30,7 @@ function isQuotaUsedUp(): boolean {
     stdio: ["ignore", "pipe", "ignore"],
     timeout: 60_000,
   });
-  return /^Gemini Models\t.*\t0%/m.test(stdout);
+  return isQuotaUsedUp(stdout ?? "");
 }
 
 const files = readAdapterFiles();
@@ -38,5 +41,5 @@ const outcome = readOutcome(
 );
 writeFileSync(
   files.outcome,
-  outcome === "error" && isQuotaUsedUp() ? "limit reached" : outcome,
+  outcome === "error" && endedByQuota() ? "limit reached" : outcome,
 );

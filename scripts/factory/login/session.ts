@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { LOGIN_MODEL, LOGIN_VARIABLES } from "./agy.ts";
+import { isQuotaUsedUp, LOGIN_MODEL, LOGIN_VARIABLES } from "./agy.ts";
 
 const FOLDER = join(homedir(), ".gemini", "antigravity-cli");
 /**
@@ -19,21 +19,43 @@ function signIn(): void {
     stdio: "inherit",
   });
   if (login.status !== 0) throw new Error("agy did not sign in.");
-  const { stdout } = spawnSync("agy", ["models"], {
+  checkLogin();
+}
+
+/** Asks `agy` something that uses no quota. */
+function ask(...args: string[]): string {
+  const { stdout } = spawnSync("agy", args, {
     env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     timeout: 60_000,
   });
-  if (!stdout.includes(LOGIN_MODEL))
-    throw new Error(`The login does not give access to ${LOGIN_MODEL}.`);
-  // The quota, and whether AI credits could be spent.
-  for (const args of [["usage"], ["-p", "/credits"]])
-    spawnSync("agy", args, {
-      env,
-      stdio: ["ignore", "inherit", "inherit"],
-      timeout: 60_000,
-    });
+  return stdout ?? "";
+}
+
+/** Fails unless a run with this login can work and cannot cost money. */
+function checkLogin(): void {
+  if (!ask("models").includes(LOGIN_MODEL))
+    throw new Error(
+      `There is no login that gives access to ${LOGIN_MODEL}. Sign in with google-login.ts.`,
+    );
+
+  // Once the quota is used up, `agy` could go on with credits. It does not say whether it would, so
+  // the only safe balance is none.
+  const credits = /^Remaining credits\s+(\S+)\s*$/m.exec(
+    ask("-p", "/credits"),
+  )?.[1];
+  if (credits !== "0")
+    throw new Error(
+      credits === undefined
+        ? "agy does not say how many AI credits there are, so a run could cost money."
+        : "The account has AI credits, which a run could spend. Runs are only possible without any.",
+    );
+
+  const usage = ask("usage");
+  console.log(usage.trim());
+  if (isQuotaUsedUp(usage))
+    throw new Error("The quota is used up. The list above says until when.");
 }
 
 /** The refresh tokens first: they last until they are revoked, the others for an hour. */
@@ -87,7 +109,9 @@ function revoke(): void {
 }
 
 try {
-  if (process.argv[2] === "sign-in") signIn();
+  const action = process.argv[2];
+  if (action === "sign-in") signIn();
+  else if (action === "check") checkLogin();
   else revoke();
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

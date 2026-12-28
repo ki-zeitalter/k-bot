@@ -159,12 +159,16 @@ let isCancelled = false;
 /** Runs a script of the factory. Returns whether it succeeded. */
 async function runStage(
   script: string,
-  options: { variables?: Record<string, string>; timeLimitMs?: number } = {},
+  options: {
+    args?: string[];
+    variables?: Record<string, string>;
+    timeLimitMs?: number;
+  } = {},
 ): Promise<boolean> {
   if (isCancelled) return false;
   const child = spawn(
     process.execPath,
-    [fileURLToPath(new URL(script, import.meta.url))],
+    [fileURLToPath(new URL(script, import.meta.url)), ...(options.args ?? [])],
     {
       env: { ...process.env, ...options.variables },
       stdio: ["ignore", "inherit", "inherit"],
@@ -199,21 +203,18 @@ function removeContainers(): void {
     throw new Stop("A container cannot be stopped, so nothing is published.");
 }
 
-/** The agent stage. If it fails, publish reports that. */
+/** The agent stage. If the agent fails, publish reports that; if it cannot start, nobody needs to know. */
 async function letAgentWork(folder: string): Promise<void> {
   if (usesImage) {
-    // TODO(#70): remove once the check of the AI credits is there.
-    throw new Stop(
-      "Real runs are not possible yet: the check that AI credits are off is missing.",
-    );
-  }
-  const image =
-    !usesImage ||
-    ((await runStage("build-image.ts")) &&
+    const isReady =
+      (await runStage("build-image.ts")) &&
       (await runStage("check-image.ts", {
         variables: { RUNNER_TEMP: folder },
-      })));
-  if (!image) return;
+      })) &&
+      (await runStage("google-login.ts", { args: ["check"] }));
+    if (!isReady)
+      throw new Stop("The agent did not start. The reason is above.");
+  }
   await runStage("agent-run.ts", {
     variables: {
       FACTORY_DEADLINE: String(

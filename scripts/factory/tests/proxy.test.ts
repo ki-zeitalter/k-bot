@@ -52,17 +52,34 @@ test("the name inside the TLS connection has to be the same", async () => {
   expect(proxy.arrived).toEqual([]);
 });
 
-test("a hello with a second, encrypted name is refused", async () => {
-  const proxy = await startProxy([NPM]);
-  const hello = await clientHello(NPM);
-  // Turns a harmless extension, the extended master secret, into an encrypted hello.
+/** Turns a harmless extension, the extended master secret, into an encrypted hello. */
+async function encryptedHello(name: string): Promise<Buffer> {
+  const hello = await clientHello(name);
   const at = hello.indexOf(Buffer.from([0x00, 0x17, 0x00, 0x00]));
   expect(at).toBeGreaterThan(0);
   hello.writeUInt16BE(0xfe0d, at);
+  return hello;
+}
 
-  expect(await proxy.tunnel(`${NPM}:443`, [hello])).toBe("");
+test("a hello with a second, encrypted name is refused", async () => {
+  const proxy = await startProxy([NPM]);
+
+  expect(await proxy.tunnel(`${NPM}:443`, [await encryptedHello(NPM)])).toBe(
+    "",
+  );
   expect(proxy.output()).toContain(`hello for ${NPM} (encrypted hello)`);
   expect(proxy.arrived).toEqual([]);
+});
+
+test("with the option for agy it is passed on, but the readable name still counts", async () => {
+  const google = "oauth2.googleapis.com";
+  const proxy = await startProxy([google], "--allow-encrypted-hello");
+
+  const hello = await encryptedHello(google);
+  expect(await proxy.tunnel(`${google}:443`, [hello])).toBe("answer");
+  const other = await encryptedHello("evil.example.com");
+  expect(await proxy.tunnel(`${google}:443`, [other])).toBe("");
+  expect(proxy.arrived).toHaveLength(1);
 });
 
 test("anything but TLS is refused", async () => {

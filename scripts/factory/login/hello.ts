@@ -27,7 +27,13 @@ function createReader(data: Buffer) {
   return reader;
 }
 
-type Hello = { serverName: string } | { refused: string };
+type Hello =
+  | {
+      serverName: string;
+      /** Whether there may be a second name, which nobody on the way can read. */
+      encrypted: boolean;
+    }
+  | { refused: string };
 
 function readRecord(record: Buffer): Hello {
   const message = createReader(record);
@@ -41,10 +47,11 @@ function readRecord(record: Buffer): Hello {
   hello.part(1);
   const extensions = createReader(hello.part(2));
   let name: string | undefined;
+  let encrypted = false;
   while (!extensions.isAtEnd()) {
     const type = extensions.number(2);
     const content = extensions.part(2);
-    if (type === ENCRYPTED_CLIENT_HELLO) return { refused: "encrypted hello" };
+    if (type === ENCRYPTED_CLIENT_HELLO) encrypted = true;
     if (type !== SERVER_NAME) continue;
     const names = createReader(createReader(content).part(2));
     // The type of the name; there is only one, for host names.
@@ -55,7 +62,9 @@ function readRecord(record: Buffer): Hello {
       return { refused: "several names" };
     name = found;
   }
-  return name === undefined ? { refused: "no name" } : { serverName: name };
+  return name === undefined
+    ? { refused: "no name" }
+    : { serverName: name, encrypted };
 }
 
 /**
