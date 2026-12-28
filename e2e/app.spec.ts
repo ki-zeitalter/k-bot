@@ -174,6 +174,54 @@ test("pressing R resets position and jump once, ignoring shortcuts and blur", as
   await page.keyboard.up("ArrowRight");
 });
 
+test("holding Shift with an arrow key runs until Shift is released, with both Shift keys and blur", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+
+  // Shift alone does not move the object.
+  await page.keyboard.down("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(60));
+  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
+
+  // Holding ShiftLeft with ArrowRight runs at 8 units per second.
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect((await objectPosition(page)).x).toBeCloseTo(4);
+
+  // Releasing ShiftLeft while ArrowRight stays held returns to 4 units per second.
+  await page.keyboard.up("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect((await objectPosition(page)).x).toBeCloseTo(6);
+
+  // ShiftRight also runs.
+  await page.keyboard.down("ShiftRight");
+  await page.evaluate(() => window.testHook!.advance(15));
+  expect((await objectPosition(page)).x).toBeCloseTo(8);
+
+  // Holding both Shift keys and releasing one keeps running.
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.down("ArrowLeft");
+  await page.keyboard.down("ShiftLeft");
+  await page.keyboard.up("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect((await objectPosition(page)).x).toBeCloseTo(4);
+
+  // Releasing the other Shift key returns to normal speed.
+  await page.keyboard.up("ShiftRight");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect((await objectPosition(page)).x).toBeCloseTo(2);
+
+  // Losing focus clears Shift as well as movement keys.
+  await page.keyboard.down("ShiftLeft");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.keyboard.down("ArrowLeft");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect((await objectPosition(page)).x).toBeCloseTo(0);
+
+  await page.keyboard.up("ArrowLeft");
+});
+
 test("the canvas is not blank", async ({ page }) => {
   await page.goto("/");
   const colors = await page.evaluate(

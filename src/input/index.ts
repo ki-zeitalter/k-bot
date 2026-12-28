@@ -11,6 +11,7 @@ const DIRECTIONS = new Map<string, { readonly x: number; readonly z: number }>([
   ["KeyD", { x: 1, z: 0 }],
 ]);
 
+const RUN_KEYS = new Set(["ShiftLeft", "ShiftRight"]);
 const ONE_SHOT_KEYS = new Set(["Space", "KeyR"]);
 
 export interface KeyboardInput {
@@ -29,7 +30,8 @@ export function createKeyboardInput(target: Window): KeyboardInput {
       if (!event.repeat) queued.add(event.code);
       return;
     }
-    if (DIRECTIONS.has(event.code)) held.add(event.code);
+    if (DIRECTIONS.has(event.code) || RUN_KEYS.has(event.code))
+      held.add(event.code);
   });
   target.addEventListener("keyup", (event) => held.delete(event.code));
   // The window gets no keyup while it is not focused, and unused Space or R presses must not fire on return.
@@ -42,16 +44,18 @@ export function createKeyboardInput(target: Window): KeyboardInput {
     read() {
       let x = 0;
       let z = 0;
+      let run = false;
       for (const code of held) {
         const direction = DIRECTIONS.get(code);
         x += direction?.x ?? 0;
         z += direction?.z ?? 0;
+        if (RUN_KEYS.has(code)) run = true;
       }
       const jump = queued.has("Space");
       const reset = queued.has("KeyR");
       queued.clear();
       // Two keys for the same direction count once.
-      return { x: Math.sign(x), z: Math.sign(z), run: false, jump, reset };
+      return { x: Math.sign(x), z: Math.sign(z), run, jump, reset };
     },
   };
 }
