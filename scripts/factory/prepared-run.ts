@@ -35,16 +35,18 @@ function writeAgentFiles(run: Run, text: TrustedText): void {
 }
 
 /** Writes the run for the next stages, and the agent's files unless there are refusals. */
-export function writeRun(
-  ticket: number,
-  text: TrustedText,
-  refusals: string[],
-): Run {
+export function writeRun({
+  ticket,
+  text,
+  refusals,
+  label,
+}: Pick<Run, "ticket" | "refusals" | "label"> & { text: TrustedText }): Run {
   const run: Run = {
     ticket,
     branch: branchOf(ticket),
     startCommit: createGit(requireEnv("GITHUB_WORKSPACE"))("rev-parse", "HEAD"),
     refusals,
+    ...(label && { label }),
   };
   if (refusals.length === 0) writeAgentFiles(run, text);
   const file = runFiles().run;

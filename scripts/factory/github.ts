@@ -253,6 +253,24 @@ export function connectToGitHub() {
       return labels.map(({ name }) => name);
     },
 
+    /** The open tickets that have a label, oldest first. The first 100 are enough for a queue. */
+    async ticketsWith(label: string): Promise<number[]> {
+      const query = new URLSearchParams({
+        labels: label,
+        state: "open",
+        sort: "created",
+        direction: "asc",
+        per_page: "100",
+      });
+      const response = await request("GET", `/issues?${query.toString()}`);
+      const issues: { number: number; pull_request?: object }[] = JSON.parse(
+        await response.text(),
+      );
+      return issues
+        .filter((issue) => !issue.pull_request)
+        .map(({ number }) => number);
+    },
+
     /** GitHub's time, in whole seconds like all of its times. */
     async now(): Promise<string> {
       const { headers } = await request("GET", "");

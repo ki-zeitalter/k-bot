@@ -1,8 +1,10 @@
 // What must not become public: the credential of the agent, which is the model key or a Google login,
 // and the spend limit, which a run with a login does not have.
+import { mkdirSync, writeFileSync } from "node:fs";
 import { requireEnv } from "./actions.ts";
 import { AGENTS, usesLogin } from "./agents.ts";
 import { TOKEN_IN_TEXT } from "./login/agy.ts";
+import { LEAK_MARKER, MAC_HOME } from "./mac-lock.ts";
 
 /** What is kept of the data before, to find a token that arrives in two parts. */
 const LOGIN_OVERLAP = 256;
@@ -33,12 +35,14 @@ function modelKey(): string {
 export const credentialName = (): string =>
   runHasLogin() ? "Google login" : "model key";
 
-/** Says what to do if the login was found outside of its container's protected part. */
+/** Says what to do if the login was found where it must not be, and prevents further runs until then. */
 export function warnAboutLogin(): void {
-  if (runHasLogin())
-    console.log(
-      "WARNING: The agent may have read the Google login. End it now: node scripts/factory/google-login.ts revoke",
-    );
+  if (!runHasLogin()) return;
+  console.log(
+    "WARNING: The agent may have read the Google login. End it now: node scripts/factory/google-login.ts revoke",
+  );
+  mkdirSync(MAC_HOME, { recursive: true });
+  writeFileSync(LEAK_MARKER, "");
 }
 
 /** Searches data of any length, given in parts, for the tokens of a login. */

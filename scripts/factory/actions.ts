@@ -1,7 +1,11 @@
 // What a stage learns from GitHub Actions: its environment and the label event.
 import { appendFileSync, readFileSync } from "node:fs";
 
+/** Starts a run on GitHub, with the API key. */
 export const TRIGGER_LABEL = "factory:implement";
+
+/** Starts a run on the code owner's Mac, with their Google subscription (ADR 0007). */
+export const MAC_LABEL = "factory:implement-mac";
 
 /** The parts of an `issues` / `labeled` event that the factory uses. */
 export type LabelEvent = {

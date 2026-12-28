@@ -14,4 +14,4 @@ When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the 
 
 Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
 
-`factory:` labels are not triage labels: they start paid runs, and agents never apply them. See [Software Factory](../software-factory.md).
+`factory:` labels are not triage labels: they start runs that cost money or quota, and agents never apply them. See [Software Factory](../software-factory.md).

@@ -2,7 +2,7 @@
 // (ADR 0005): text that a trusted author wrote and last edited, as it was when the code owner approved
 // it, with the label or, on their Mac, by confirming it (ADR 0007). If it cannot be determined who
 // edited a text, it is not trusted.
-import { readLabelEvent, TRIGGER_LABEL } from "./actions.ts";
+import { MAC_LABEL, readLabelEvent, TRIGGER_LABEL } from "./actions.ts";
 import type {
   GitHub,
   Edit,
@@ -33,6 +33,8 @@ export type Approval = {
   findTime: (events: TicketEvent[]) => Promise<string | undefined>;
   /** Names the approval in a sentence that starts with "before" or "when". */
   name: string;
+  /** When a change of the ticket was not approved; the end of a sentence. */
+  unapprovedChange: string;
 };
 
 export function approvalByLabel(github: GitHub): Approval {
@@ -42,6 +44,38 @@ export function approvalByLabel(github: GitHub): Approval {
     findTime: async (events) =>
       findLabelTime(events, await github.runCreatedAt(), sender.login),
     name: "the label was applied",
+    unapprovedChange: "while the label was applied",
+  };
+}
+
+const lastLabel = (events: TicketEvent[], name: string) =>
+  events.findLast(
+    (event) => event.type === "LabeledEvent" && event.label.name === name,
+  );
+
+/** When MAC_LABEL was last applied, and by whom does not matter. */
+export const macLabelTime = (events: TicketEvent[]): string | undefined =>
+  lastLabel(events, MAC_LABEL)?.createdAt;
+
+/**
+ * For runs on the code owner's Mac by label. There is no event with the text as it was, so `ticket` is
+ * the text of now, and the run is refused if it has changed since the label.
+ */
+export function approvalByMacLabel(
+  number: number,
+  ticket: Ticket,
+  trusted: TrustedAuthors,
+): Approval {
+  return {
+    issue: { number, title: ticket.title, body: ticket.body },
+    findTime: (events) => {
+      const label = lastLabel(events, MAC_LABEL);
+      return Promise.resolve(
+        label && trusted.includes(label.actor) ? label.createdAt : undefined,
+      );
+    },
+    name: `a trusted author applied the label \`${MAC_LABEL}\``,
+    unapprovedChange: "after the label was applied",
   };
 }
 
@@ -184,7 +218,7 @@ export async function readTrustedText(
   ] as const)
     if (!isTrustedVersion(text, versions, approvedAt, trusted))
       refusals.push(
-        `The ticket's ${part} was not last edited by a trusted author, or it changed while ${approval.name}.`,
+        `The ticket's ${part} was not last edited by a trusted author, or it changed ${approval.unapprovedChange}.`,
       );
   const { parent } = ticket;
   if (parent && !isTrustedParent(parent, approvedAt, trusted))

@@ -1,77 +1,62 @@
 // Builds a ticket on the code owner's Mac with their Google subscription (ADR 0007):
 //
-//   node scripts/factory/build-ticket.ts <ticket number>
+//   node scripts/factory/build-ticket.ts <ticket number> [--by-label]
 //
-// Does what the workflow does for the label, in the same three stages. The code owner's confirmation
-// takes the place of the label: it approves exactly the text shown.
+// Does what the workflow does for its label, in the same three stages. The code owner approves the text
+// of the ticket by confirming what is shown here or, with `--by-label`, by the label MAC_LABEL. The
+// second way asks nothing and is for watch-tickets.ts.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { TRIGGER_LABEL } from "./actions.ts";
+import { MAC_LABEL } from "./actions.ts";
 import { createGit } from "./git.ts";
 import { createAppToken } from "./github-app.ts";
-import { connectToGitHub, type GitHub } from "./github.ts";
+import type { GitHub } from "./github.ts";
 import { CONTAINER_LABEL, ENGINE } from "./image.ts";
-import { MAC_HOME, takeLock } from "./mac-lock.ts";
+import { LEAK_MARKER, MAC_HOME, takeLock } from "./mac-lock.ts";
+import {
+  connectAsApp,
+  LOCAL_REPO,
+  REMOTE,
+  setVariables,
+  usesImage,
+} from "./mac.ts";
 import { branchOf, writeRun } from "./prepared-run.ts";
-import { readAgentRun, runFiles } from "./run-files.ts";
+import { describeBrokenRun } from "./report.ts";
+import { readAgentRun, runFiles, type Run } from "./run-files.ts";
+import { runSource } from "./run-source.ts";
 import { findStateRefusals } from "./ticket-state.ts";
-import { AGENT_LIMIT_MINUTES, STAGE_LIMIT_MS } from "./time-limits.ts";
+import { STAGE_LIMIT_MS } from "./time-limits.ts";
 import { readTrustedAuthors } from "./trusted-authors.ts";
-import { readTrustedText, type TrustedText } from "./trusted-text.ts";
+import {
+  approvalByMacLabel,
+  macLabelTime,
+  readTrustedText,
+  type TrustedText,
+} from "./trusted-text.ts";
 
 /** Something the code owner has to know or solve; there is no point in a stack trace. */
 class Stop extends Error {}
 
-const REMOTE =
-  process.env["FACTORY_TEST_REMOTE"] ??
-  "https://github.com/ki-zeitalter/k-bot.git";
-const LOCAL_REPO =
-  process.env["FACTORY_TEST_REPO"] ??
-  fileURLToPath(new URL("../..", import.meta.url));
-/** Tests replace the container, and then there is no image. */
-const usesImage = process.env["FACTORY_SANDBOX"] === undefined;
+/** How the code owner approved the ticket. */
+type Start = { ticket: number; byLabel: boolean };
 
-/** Sets what the scripts of the stages get from GitHub Actions and the workflow otherwise. */
-function setVariables(): void {
-  const api = process.env["FACTORY_TEST_API"] ?? "https://api.github.com";
-  Object.assign(process.env, {
-    GITHUB_REPOSITORY: "ki-zeitalter/k-bot",
-    GITHUB_SERVER_URL: "https://github.com",
-    GITHUB_API_URL: api,
-    GITHUB_GRAPHQL_URL: `${api}/graphql`,
-    FACTORY_ON_MAC: "true",
-    FACTORY_AGENT: "gemini-login",
-    FACTORY_AGENT_TIME_LIMIT_MINUTES: String(AGENT_LIMIT_MINUTES),
-    FACTORY_ENGINE: ENGINE,
-  });
-  process.env["FACTORY_SANDBOX"] ??= fileURLToPath(
-    new URL("container.ts", import.meta.url),
-  );
-  // A token of the code owner must not be used by accident.
-  delete process.env["GITHUB_TOKEN"];
+function readStart(): Start {
+  const [number, option, ...others] = process.argv.slice(2);
+  if (
+    !/^[1-9]\d*$/.test(number ?? "") ||
+    ![undefined, "--by-label"].includes(option) ||
+    others.length > 0
+  )
+    throw new Stop("Usage: build-ticket.ts <ticket number> [--by-label]");
+  return { ticket: Number(number), byLabel: option !== undefined };
 }
 
-function readTicketNumber(): number {
-  const [number, ...others] = process.argv.slice(2);
-  if (!/^[1-9]\d*$/.test(number ?? "") || others.length > 0)
-    throw new Stop("Usage: build-ticket.ts <ticket number>");
-  return Number(number);
-}
-
-/** Connects with a token of the App that can only read. */
-async function connectForReading(): Promise<GitHub> {
-  process.env["GITHUB_TOKEN"] = await createAppToken({
-    issues: "read",
-    pull_requests: "read",
-  });
-  const github = connectToGitHub();
-  delete process.env["GITHUB_TOKEN"];
-  return github;
-}
+const connectForReading = () =>
+  connectAsApp({ issues: "read", pull_requests: "read" });
 
 /** A new clone of `main`, from which the agent starts, too. */
 function cloneMain(folder: string): void {
@@ -105,18 +90,8 @@ function cloneMain(folder: string): void {
 
 type ShownTicket = { text: TrustedText; refusals: string[] };
 
-/** Reasons not to build the ticket now, whatever its text says. */
-async function findObstacles(
-  github: GitHub,
-  number: number,
-): Promise<string[]> {
-  const refusals = await findStateRefusals(github, number, branchOf(number));
-  if ((await github.labels(number)).includes(TRIGGER_LABEL))
-    refusals.push(
-      `The ticket has the label \`${TRIGGER_LABEL}\`, so a run on GitHub may be building it.`,
-    );
-  return refusals;
-}
+const findObstacles = (github: GitHub, ticket: number, label?: string) =>
+  findStateRefusals(github, ticket, branchOf(ticket), label);
 
 function stopIfRefused(refusals: string[]): void {
   if (refusals.length > 0)
@@ -136,6 +111,7 @@ async function readTicket(
     issue: { number, title, body },
     findTime: () => Promise.resolve(now),
     name: "this run started",
+    unapprovedChange: "while this run started",
   });
   const refusals = [...text.refusals, ...(await findObstacles(github, number))];
   const renames = (await github.events(number)).filter(
@@ -229,7 +205,10 @@ function removeContainers(): void {
 /**
  * The agent stage. If the agent fails, publish reports that; if it cannot start, nobody needs to know.
  */
-async function letAgentWork(folder: string): Promise<void> {
+async function letAgentWork(
+  folder: string,
+  onStart: () => void,
+): Promise<void> {
   if (usesImage) {
     const isReady =
       (await runStage("build-image.ts")) &&
@@ -240,6 +219,7 @@ async function letAgentWork(folder: string): Promise<void> {
     if (!isReady)
       throw new Stop("The agent did not start. The reason is above.");
   }
+  onStart();
   await runStage("agent-run.ts", {
     variables: {
       FACTORY_DEADLINE: String(
@@ -260,35 +240,58 @@ function keepAwake(): void {
     .unref();
 }
 
-async function buildTicket(ticket: number): Promise<void> {
-  takeLock();
-  // Those of a run that was killed: its agent may still be at work, with the same login.
-  removeContainers();
+/** Creates the folder of this run, with a clone of `main`. */
+function createFolder(ticket: number): string {
   const time = new Date().toISOString().replaceAll(/[:.]/g, "-");
   const folder = join(MAC_HOME, "runs", `${ticket}-${time}`);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   process.env["FACTORY_RUN_DIR"] = join(folder, "run");
   cloneMain(folder);
+  return folder;
+}
 
+/** Lets the code owner read the ticket and confirm it. */
+async function prepareByConfirmation(ticket: number): Promise<Run> {
   const shown = await readTicket(await connectForReading(), ticket);
   stopIfRefused(shown.refusals);
   if (!(await isConfirmed(shown))) throw new Stop("Nothing was started.");
   // Again and with a new token, because the question may have waited for hours.
   stopIfRefused(await findObstacles(await connectForReading(), ticket));
-  const run = writeRun(ticket, shown.text, []);
+  return writeRun({ ticket, text: shown.text, refusals: [] });
+}
 
-  keepAwake();
-  // The stages get the signal, too, because they belong to the same terminal.
-  process.on("SIGINT", () => {
-    isCancelled = true;
+/** Refusals are for the ticket, because nobody watches the terminal. */
+async function prepareByLabel(github: GitHub, number: number): Promise<Run> {
+  const trusted = readTrustedAuthors();
+  const approval = approvalByMacLabel(
+    number,
+    await github.ticket(number),
+    trusted,
+  );
+  const text = await readTrustedText(github, trusted, approval);
+  const obstacles = await findObstacles(github, number, MAC_LABEL);
+  return writeRun({
+    ticket: number,
+    text,
+    refusals: [...text.refusals, ...obstacles],
+    label: MAC_LABEL,
   });
-  try {
-    await letAgentWork(folder);
-  } finally {
-    removeContainers();
-  }
-  if (isCancelled) throw new Stop("Cancelled. Nothing was published.");
+}
 
+/** Remembers for which label the agent has started, so that no label can start it twice. */
+function rememberStart(ticket: number, labelTime: string) {
+  const file = join(MAC_HOME, "started", String(ticket));
+  return {
+    wasStarted: existsSync(file) && readFileSync(file, "utf8") === labelTime,
+    onStart: (): void => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, labelTime);
+    },
+  };
+}
+
+/** Publishes the run, or the reasons why it was refused. */
+async function publish(): Promise<void> {
   const isPublished = await runStage("publish.ts", {
     variables: {
       GITHUB_TOKEN: await createAppToken({
@@ -298,15 +301,74 @@ async function buildTicket(ticket: number): Promise<void> {
       }),
     },
   });
-  console.log(`Ticket #${run.ticket}: ${readAgentRun().outcome}.`);
-  if (existsSync(runFiles().attachments))
-    console.log(`The transcript is in ${runFiles().attachments}`);
   if (!isPublished) throw new Stop("Publishing failed. The reason is above.");
+}
+
+async function work(
+  run: Run,
+  folder: string,
+  onStart: () => void,
+): Promise<void> {
+  keepAwake();
+  // The stages get the signal, too, because they belong to the same terminal.
+  process.on("SIGINT", () => {
+    isCancelled = true;
+  });
+  try {
+    await letAgentWork(folder, onStart);
+  } finally {
+    removeContainers();
+  }
+  if (isCancelled) throw new Stop("Cancelled. Nothing was published.");
+  try {
+    await publish();
+  } finally {
+    if (existsSync(runFiles().agentRun))
+      console.log(`Ticket #${run.ticket}: ${readAgentRun().outcome}.`);
+    if (existsSync(runFiles().attachments))
+      console.log(`The transcript is in ${runFiles().attachments}`);
+  }
+}
+
+async function buildByLabel(ticket: number): Promise<void> {
+  const github = await connectForReading();
+  const labelTime = macLabelTime(await github.events(ticket));
+  if (!labelTime || !(await github.labels(ticket)).includes(MAC_LABEL))
+    throw new Stop(`Ticket #${ticket} does not have the label ${MAC_LABEL}.`);
+  const { wasStarted, onStart } = rememberStart(ticket, labelTime);
+  if (wasStarted) {
+    const writing = await connectAsApp({ issues: "write" });
+    await writing.comment(ticket, describeBrokenRun(runSource()));
+    await writing.removeLabel(ticket, MAC_LABEL);
+    console.log(`The last run of ticket #${ticket} broke off. Said so there.`);
+    return;
+  }
+  const folder = createFolder(ticket);
+  const run = await prepareByLabel(github, ticket);
+  if (run.refusals.length > 0) await publish();
+  else await work(run, folder, onStart);
+}
+
+async function build({ ticket, byLabel }: Start): Promise<void> {
+  takeLock();
+  if (existsSync(LEAK_MARKER))
+    throw new Stop(
+      "An earlier run found the Google login in its results. End the login with google-login.ts revoke, and sign in again.",
+    );
+  // Those of a run that was killed: its agent may still be at work, with the same login.
+  removeContainers();
+  if (byLabel) return buildByLabel(ticket);
+  const folder = createFolder(ticket);
+  const run = await prepareByConfirmation(ticket);
+  return work(run, folder, () => {});
 }
 
 try {
   setVariables();
-  await buildTicket(readTicketNumber());
+  process.env["FACTORY_SANDBOX"] ??= fileURLToPath(
+    new URL("container.ts", import.meta.url),
+  );
+  await build(readStart());
 } catch (error) {
   if (!(error instanceof Stop)) throw error;
   console.error(`\n${error.message}`);

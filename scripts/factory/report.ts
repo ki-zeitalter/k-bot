@@ -62,6 +62,16 @@ export function describeFailedPublishing(options: {
   return `${sections.join("\n\n")}\n`;
 }
 
+/** The comment about a run that ended before it could publish anything, not even a reason. */
+export function describeBrokenRun(source: RunSource): string {
+  const sections = [
+    "The factory run for this label broke off, for example because the computer was switched off. If it published a result, that is above.",
+    writtenBy(source),
+    describeRetry(source),
+  ];
+  return `${sections.join("\n\n")}\n`;
+}
+
 /**
  * The comment that explains on the ticket why a run opened no PR. The factory's own statements come
  * first, so that nothing in the agent's text can hide them.

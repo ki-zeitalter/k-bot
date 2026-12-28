@@ -1,7 +1,6 @@
 // Whole runs on the code owner's Mac, started with the command. GitHub, `agy`, the container and the
 // programs of macOS are stand-ins.
 import { spawn } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -12,30 +11,11 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { writeBashScript } from "./support/bash-script.ts";
 import { createFactory, type Factory } from "./support/factory.ts";
 import { at, type Ticket } from "./support/github.ts";
+import { createMac, start } from "./support/mac.ts";
 
 const COMMAND = fileURLToPath(new URL("../build-ticket.ts", import.meta.url));
-const APP = fileURLToPath(new URL("../github-app.ts", import.meta.url));
-const SANDBOX = fileURLToPath(new URL("support/sandbox.ts", import.meta.url));
-
-const { privateKey, publicKey } = generateKeyPairSync("rsa", {
-  modulusLength: 2048,
-});
-
-function start(script: string, args: string[], env: Record<string, string>) {
-  const child = spawn(process.execPath, [script, ...args], { env });
-  let output = "";
-  child.stdout.on("data", (chunk) => (output += String(chunk)));
-  child.stderr.on("data", (chunk) => (output += String(chunk)));
-  const ended = new Promise<number>((resolve, reject) => {
-    child.on("error", reject);
-    child.on("close", (status) => resolve(status ?? 1));
-  });
-  return { child, ended, output: () => output };
-}
-
 type Options = {
   ticket?: Partial<Ticket>;
   labels?: string[];
@@ -46,33 +26,6 @@ type Options = {
   answer?: string;
   agy?: { ending: string };
 };
-
-/** The environment of the Mac, with the App's key in its keychain. */
-async function createMac(factory: Factory) {
-  const bin = join(factory.root, "mac-bin");
-  const keychain = join(factory.root, "keychain");
-  mkdirSync(bin);
-  writeBashScript(join(bin, "caffeinate"), "exit 0");
-  writeBashScript(
-    join(bin, "security"),
-    `if [[ "$1" == -i ]]; then read -r line; echo "\${line##* }" > ${keychain}
-else cat ${keychain}; fi`,
-  );
-  const env = {
-    ...factory.baseEnv,
-    PATH: `${bin}:${factory.baseEnv.PATH}`,
-    FACTORY_TEST_API: factory.github.url,
-    FACTORY_TEST_REMOTE: factory.remote,
-    FACTORY_SANDBOX: SANDBOX,
-  };
-  const file = join(factory.root, "app.pem");
-  const key = privateKey.export({ type: "pkcs1", format: "pem" });
-  writeFileSync(file, key);
-  const stored = start(APP, ["Iv23liExample", file], env);
-  expect(await stored.ended).toBe(0);
-  factory.github.appKey = publicKey;
-  return env;
-}
 
 async function build(options: Options = {}) {
   const factory = await createFactory();

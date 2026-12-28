@@ -58,6 +58,8 @@ export type RunOptions = {
   /** The label that was applied, if not the trigger label. */
   label?: string;
   labelledBy?: string;
+  /** What else the ticket has. */
+  otherLabels?: string[];
   /** The branch the workflow has checked out, if not `main`. */
   checkout?: string;
   /** Title or body in the label event, if they differ from the ticket's at that time. */
@@ -169,7 +171,11 @@ export async function createFactory() {
       ...options.ticket,
     };
     github.tickets.set(ticket.number, ticket);
-    github.labels.set(ticket.number, ["ready-for-agent", label]);
+    github.labels.set(ticket.number, [
+      "ready-for-agent",
+      label,
+      ...(options.otherLabels ?? []),
+    ]);
 
     const dir = mkdtempSync(join(root, "run-"));
     const checkout = join(dir, "checkout");
