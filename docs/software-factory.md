@@ -353,7 +353,7 @@ This second way to build a ticket uses the quota of the code owner's Google subs
 
 ### Set it up
 
-1. On the settings page of the GitHub App, create a second private key, as in [step 2 of the setup](#2-create-the-apps-key-and-install-the-app). Save the file outside the repository folder.
+1. On the settings page of the GitHub App, create a second private key, as in [step 2 of the setup](#2-create-the-apps-key-and-install-the-app). Save the file outside the repository folder. If the terminal may not read it in Downloads (`EPERM`), move it to your home folder with Finder.
 2. Store it in the keychain, then delete the file:
 
    ```bash
