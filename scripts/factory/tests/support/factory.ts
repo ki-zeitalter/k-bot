@@ -95,6 +95,9 @@ export type ContainerEvent = {
   hosts: string[];
   relay?: string;
   inboundPort?: string;
+  readOnly: string[];
+  loginHosts: string[];
+  loginVolume?: string;
 };
 
 /** A repo on a fake GitHub on which whole factory runs can be started. */

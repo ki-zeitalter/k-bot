@@ -27,6 +27,13 @@ function signIn(): void {
   });
   if (!stdout.includes(LOGIN_MODEL))
     throw new Error(`The login does not give access to ${LOGIN_MODEL}.`);
+  // The quota, and whether AI credits could be spent.
+  for (const args of [["usage"], ["-p", "/credits"]])
+    spawnSync("agy", args, {
+      env,
+      stdio: ["ignore", "inherit", "inherit"],
+      timeout: 60_000,
+    });
 }
 
 /** The refresh tokens first: they last until they are revoked, the others for an hour. */

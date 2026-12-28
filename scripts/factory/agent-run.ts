@@ -1,15 +1,29 @@
 // Stage 2, the run script: runs the agent in the container, then checks the work and decides the
 // outcome. Needs no access to GitHub. It runs outside the container and must not run git in the
 // agent's repo once the agent has run, because the agent controls its configuration and hooks.
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
-import { hostsOf, secretsOf, selectedAgent, usesRelay } from "./agents.ts";
+import {
+  hostsOf,
+  secretsOf,
+  selectedAgent,
+  usesLogin,
+  usesRelay,
+} from "./agents.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
 import { isRegularFileIn } from "./container-files.ts";
-import { NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
+import { LOGIN_VOLUME, NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
 import { forLog } from "./log.ts";
+import { LOGIN_HOSTS } from "./login/hosts.ts";
 import { startRelay, type Relay, type RelayEnd } from "./relay/start.ts";
 import { parseResult, resultSchema } from "./result.ts";
 import {
@@ -51,13 +65,27 @@ async function installDependencies(): Promise<boolean> {
 }
 
 /**
+ * The folders in the agent's repo from which `agy` starts programs by itself, as the user with the
+ * login. Nobody in its container may change them, so they have to exist.
+ */
+function lockAgentFolders(): string[] {
+  return [".agents", ".agent"].map((name) => {
+    const folder = join(files.repo, name);
+    mkdirSync(folder, { recursive: true });
+    if (!lstatSync(folder).isDirectory())
+      throw new Error(`${name} in the agent's repo is not a folder.`);
+    return folder;
+  });
+}
+
+/**
  * Starts the agent's adapter, `agents/<name>/adapter.ts`, in the agent's repo in the container.
  *
  * - In: the prompt, which also names the schema of the result file, and the settings that
  *   `agents.ts` lists for the agent, as variables. An agent that uses the relay gets its address as
  *   `--relay http://<address>:<port>`, but neither the model key nor the spend limit.
  * - Out: local commits on `HEAD`; the result file, which the agent writes; the transcript, written
- *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit) or
+ *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit, or the quota) or
  *   `error`. Between `done` and `gave up`, the result file decides. All of this is written where the
  *   agent could change it, so the texts for GitHub say that the adapter reported it.
  * - It prints neither the transcript nor costs, because its output goes to the public log.
@@ -102,6 +130,10 @@ async function runAgent(
     env: [...Object.keys(settings), ...secretsOf(agent)],
     hosts: [...hostsOf(agent), NPM_REGISTRY],
     ...(relay && { relay: relay.address }),
+    ...(usesLogin(agent) && {
+      readOnly: lockAgentFolders(),
+      login: { hosts: LOGIN_HOSTS, volume: LOGIN_VOLUME },
+    }),
     timeLimitMs: time.limitMs,
     command: [
       "node",
@@ -183,6 +215,9 @@ async function collectCommits(run: Run): Promise<void> {
     // Creates no file if there are no commits.
     command: [
       "git",
+      // On a Mac, the repo does not belong to the user in the container.
+      "-c",
+      "safe.directory=*",
       "bundle",
       "create",
       "--quiet",
@@ -226,7 +261,9 @@ function readOutcome(ended: SandboxResult["ended"], time: AgentTime): AgentRun {
   if (reported === "limit reached")
     return {
       outcome: reported,
-      reason: "The agent's adapter reported that the spend limit was reached.",
+      reason: usesLogin(selectedAgent())
+        ? "The agent's adapter reported that the quota of the Google subscription is used up. It fills up again by itself after some time."
+        : "The agent's adapter reported that the spend limit was reached.",
     };
   if (reported !== "done" && reported !== "gave up")
     return {

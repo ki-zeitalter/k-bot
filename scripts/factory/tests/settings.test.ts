@@ -47,6 +47,8 @@ test.each([
   ["FACTORY_APP_CLIENT_ID", FAKE, { FACTORY_APP_CLIENT_ID: "" }],
   ["FACTORY_AGENT", FAKE, { FACTORY_AGENT: "" }],
   ["FACTORY_AGENT", FAKE, { FACTORY_AGENT: "constructor" }],
+  // Only for runs on the code owner's Mac.
+  ["FACTORY_AGENT", FAKE, { FACTORY_AGENT: "gemini-login" }],
   ["FACTORY_FAKE_SCENARIO", FAKE, { FACTORY_FAKE_SCENARIO: "../success" }],
   // It exists, but only for the factory's tests.
   ["FACTORY_FAKE_SCENARIO", FAKE, { FACTORY_FAKE_SCENARIO: "gave-up" }],

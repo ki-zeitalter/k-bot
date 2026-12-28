@@ -8,6 +8,11 @@ type Access =
    * gets the relay's address with `--relay`.
    */
   | "relay"
+  /**
+   * With a Google login that is in its container (ADR 0007). Only for runs on the code owner's Mac,
+   * so the settings on GitHub cannot name such an agent.
+   */
+  | "login"
   /** By itself. */
   | {
       /** The settings with the model key and the spend limit, which its adapter gets. */
@@ -46,6 +51,7 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
       access: "relay",
     },
   ],
+  ["gemini-login", { settings: {}, access: "login" }],
   [
     "fake",
     {
@@ -64,14 +70,21 @@ export function usesRelay({ access }: Agent): boolean {
   return access === "relay";
 }
 
-/** The hosts that an agent's container may reach by itself, without the npm registry. */
+export function usesLogin({ access }: Agent): boolean {
+  return access === "login";
+}
+
+/**
+ * The hosts that an agent's container may reach by itself, without the npm registry. Those of an agent
+ * with a login are not among them, because its commands must not reach them.
+ */
 export function hostsOf({ access }: Agent): string[] {
-  return access === "relay" ? [] : access.hosts;
+  return typeof access === "string" ? [] : access.hosts;
 }
 
 /** The secret settings that an agent's adapter gets. */
 export function secretsOf({ access }: Agent): string[] {
-  return access === "relay" ? [] : access.secrets;
+  return typeof access === "string" ? [] : access.secrets;
 }
 
 /** The agent that FACTORY_AGENT names. */

@@ -1,7 +1,7 @@
 // Checks the settings on GitHub before anything else happens, so that a missing one stops the run
 // with a clear message. Never prints a value: logs are public. Whether a key exists comes in as
 // `true` or `false`, because this step does not need the key itself.
-import { AGENTS } from "./agents.ts";
+import { AGENTS, usesLogin } from "./agents.ts";
 
 const COMMON = {
   HAS_APP_PRIVATE_KEY: /^true$/,
@@ -12,7 +12,9 @@ const COMMON = {
   FACTORY_AGENT_TIME_LIMIT_MINUTES: /^([1-9]|[1-5]\d|60)$/,
 };
 
-const agent = AGENTS.get(process.env["FACTORY_AGENT"] ?? "");
+const named = AGENTS.get(process.env["FACTORY_AGENT"] ?? "");
+// A login exists only on the code owner's Mac.
+const agent = named && usesLogin(named) ? undefined : named;
 const invalid = Object.entries({ ...COMMON, ...agent?.settings })
   .filter(([name, pattern]) => !pattern.test(process.env[name] ?? ""))
   .map(([name]) => name.replace(/^HAS_/, "FACTORY_"));
