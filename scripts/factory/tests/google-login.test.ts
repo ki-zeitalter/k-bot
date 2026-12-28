@@ -49,6 +49,7 @@ if [[ "$1" == login ]]; then echo '${login}' > ${file}; else echo "${setup.model
     {
       env: {
         HOME: home,
+        LOGIN_CURL: join(bin, "curl"),
         PATH: `${bin}:${fileURLToPath(new URL("support/docker-bin", import.meta.url))}:${process.env["PATH"]}`,
       },
     },

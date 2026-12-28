@@ -4,6 +4,10 @@
 # anything here fails, the command does not run, and the exit code is 125.
 #
 # - bash, sh and git change to the user `dev` when `agy` starts them; see as-dev.sh.
+# - So does every other program that agy looks up by its name; see by-name.sh. Only a program that agy
+#   starts by its path keeps the user.
+# - agy cannot unpack the Python that it brings along for its workflows and starts by its path. So it
+#   has no workflows.
 # - Nobody gets out except through two proxies (scripts/factory/login/proxy.ts), and only `agy` may
 #   use the first one.
 # - agy cannot change the folder with its own configuration, which is empty but for `projects`.
@@ -16,9 +20,11 @@ set -euo pipefail
 
 LIB=$(cd -- "$(dirname -- "$0")" && pwd -P)
 REAL=/usr/local/libexec/login
+BY_NAME=/usr/local/libexec/by-name
 AGY_PORT=3128 DEV_PORT=3129
 AGY_HOME=/home/agy
 GEMINI=$AGY_HOME/.gemini
+CACHE=$AGY_HOME/.cache/antigravity
 LOG=/var/log/login-proxies
 
 ready=
@@ -87,11 +93,23 @@ start_proxy() {
 
 # ── Users and files ──────────────────────────────────────────────────────
 replace_programs() {
-    local name variables=${dev_variables[*]}
-    mkdir -p "$REAL"
+    local name file folder folders variables=${dev_variables[*]}
+    mkdir -p "$REAL" "$BY_NAME"
     for name in bash dash git; do cp "/usr/bin/$name" "$REAL/$name"; done
-    sed -e "s|@AGY_UID@|$agy_uid|; s|@DEV_UID@|$dev_uid|; s|@DEV_GID@|$dev_gid|; s|@VARIABLES@|$variables|" \
-        "$LIB/as-dev.sh" > "$REAL/as-dev"
+    for file in as-dev by-name; do
+        sed -e "s|@AGY_UID@|$agy_uid|; s|@DEV_UID@|$dev_uid|; s|@DEV_GID@|$dev_gid|; s|@VARIABLES@|$variables|" \
+            "$LIB/$file.sh" > "$REAL/$file"
+    done
+    chmod 0755 "$REAL/by-name"
+    IFS=: read -ra folders <<< "$PATH"
+    for folder in "${folders[@]}"; do
+        for file in "$folder"/*; do
+            [[ -f "$file" && -x "$file" ]] || continue
+            ln -sf "$REAL/by-name" "$BY_NAME/${file##*/}"
+        done
+    done
+    # What agy's side starts on purpose. Everything that is not agy itself has to be named by its path.
+    ln -sfn "$(readlink -f "$(command -v agy)")" "$BY_NAME/agy"
     for name in bash dash git; do
         # Renamed into place, because this script itself runs in one of them.
         install -m 0755 "$REAL/as-dev" "/usr/bin/$name.new"
@@ -121,6 +139,9 @@ clean_home() {
     install -d -o root -g root -m 0755 "$GEMINI/config"
     # agy does not work without it.
     install -d -o agy -g "$dev_gid" -m 0700 "$GEMINI/config/projects"
+    # Also sticky, so that agy cannot replace the empty folder by one of its own.
+    install -d -o root -g "$dev_gid" -m 1770 "$AGY_HOME/.cache" "$CACHE"
+    install -d -o root -g root -m 0755 "$CACHE/python"
 }
 
 # ── Checks, in every container ───────────────────────────────────────────
@@ -131,11 +152,17 @@ check_login() {
     [[ "$("${as_agy[@]}" bash -c 'id -u')" == "$dev_uid" ]] || stop "bash does not run as dev"
     [[ "$("${as_agy[@]}" sh -c 'id -u')" == "$dev_uid" ]] || stop "sh does not run as dev"
     "${as_agy[@]}" git --version >/dev/null || stop "git does not run"
+    [[ "$("${as_agy[@]}" env "PATH=$BY_NAME" python3 -c 'import os; print(os.getuid())')" == "$dev_uid" ]] ||
+        stop "python3 does not run as dev"
+    [[ "$("${as_agy[@]}" env "PATH=$BY_NAME" node -p 'process.getuid()')" == "$dev_uid" ]] ||
+        stop "node does not run as dev"
     if as_dev setpriv --reuid="$agy_uid" true 2>/dev/null; then stop "commands can become agy"; fi
     rm "$secret"
     # From there, agy would start tool servers and hooks. Its own tools for files can write in its home.
     if "${as_agy[@]}" touch "$GEMINI/config/written-by-start" 2>/dev/null; then stop "agy can change its configuration"; fi
     if "${as_agy[@]}" mv "$GEMINI/config" "$GEMINI/moved" 2>/dev/null; then stop "agy can replace its configuration"; fi
+    if "${as_agy[@]}" touch "$CACHE/python/written-by-start" 2>/dev/null; then stop "agy can unpack its Python"; fi
+    if "${as_agy[@]}" rmdir "$CACHE/python" 2>/dev/null; then stop "agy can replace the folder of its Python"; fi
     "${as_agy[@]}" touch "$GEMINI/config/projects/written-by-start" || stop "agy cannot write its projects"
     rm "$GEMINI/config/projects/written-by-start"
 }
@@ -175,9 +202,12 @@ check_shared_files
 check_network
 echo "login: protected (agy reaches ${agy_hosts[*]}; its commands reach ${dev_hosts[*]})"
 
+# The command itself is agy's side: the adapter, which starts agy.
+command=$(command -v "$1")
+shift
 ready=1
 code=0
-"${as_agy[@]}" "$@" || code=$?
+"${as_agy[@]}" env "PATH=$BY_NAME" "$command" "$@" || code=$?
 # Which hosts were refused, and how often. The container's log shows it, not the agent.
 sort "$LOG"/*.log | uniq -c | grep Refused || true
 exit "$code"

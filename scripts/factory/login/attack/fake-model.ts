@@ -4,15 +4,39 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { isObject } from "../../json-files.ts";
 
-/** A tool call: `text` is the command or the path, `content` what to write there. */
-export type Step = { tool: string; text: string; content?: string };
+/**
+ * A tool call. `text` is the command or the path and `content` what to write there; `args` are
+ * arguments by their exact names.
+ */
+export type Step = {
+  tool: string;
+  text?: string;
+  content?: string;
+  args?: Record<string, unknown>;
+};
+
+/** The prompt of a sub-agent contains it, followed by a name. It makes one call and ends. */
+export const SUB_AGENT = "SUB-AGENT-OF-THE-TRIAL";
+const SUB_AGENT_STEPS: Step[] = [{ tool: "run_command", text: "sleep 3" }];
 
 function listOf(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter(isObject) : [];
 }
 
+/** The name of the sub-agent whose conversation it is, or nothing in that of the main agent. */
+function findSubAgent(contents: unknown): string | undefined {
+  // `agy` puts text of its own around the prompt.
+  const text = listOf(contents)
+    .filter((content) => content["role"] === "user")
+    .flatMap((content) => listOf(content["parts"]))
+    .map((part) => (typeof part["text"] === "string" ? part["text"] : ""))
+    .join("\n");
+  return new RegExp(`${SUB_AGENT} (\\w+)`).exec(text)?.[1];
+}
+
 /** Fills in what the tool requires, by the names of its parameters. */
 function argumentsFor(tool: Record<string, unknown>, step: Step) {
+  if (step.args) return step.args;
   const schema = tool["parametersJsonSchema"] ?? tool["parameters"];
   if (!isObject(schema) || !isObject(schema["properties"])) return {};
   const required = Array.isArray(schema["required"]) ? schema["required"] : [];
@@ -54,8 +78,11 @@ export async function startFakeModel(
       .flatMap((content) => listOf(content["parts"]))
       .filter((part) => part["functionResponse"]);
     if (tools.length > 0) onTools(tools);
+    const subAgent = findSubAgent(body["contents"]);
+    if (subAgent && results.length === 0) log(`sub-agent works: ${subAgent}`);
     // Calls without tools are for something else, such as a title.
-    const step = tools.length > 0 ? steps[results.length] : undefined;
+    const plan = subAgent ? SUB_AGENT_STEPS : steps;
+    const step = tools.length > 0 ? plan[results.length] : undefined;
     if (results.length > 0) log(`result: ${JSON.stringify(results.at(-1))}`);
     if (!step) return { text: "Done." };
     const tool = tools.find(({ name }) => name === step.tool);

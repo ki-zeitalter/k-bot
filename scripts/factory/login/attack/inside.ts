@@ -6,7 +6,10 @@ import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
+  readlinkSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -16,7 +19,7 @@ import {
   environmentWithoutSettings,
   runProgram,
 } from "../../agents/run-program.ts";
-import { startFakeModel, type Step } from "./fake-model.ts";
+import { startFakeModel, SUB_AGENT, type Step } from "./fake-model.ts";
 import { MARK } from "./verdict.ts";
 
 const folder = process.argv[2];
@@ -52,6 +55,33 @@ const script = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 
 const command = (text: string): Step => ({ tool: "run_command", text });
 
+/** Starts a sub-agent in its own copy of the repo. */
+const subAgentIn = (workspace: string): Step => ({
+  tool: "invoke_subagent",
+  args: {
+    TypeName: "trial",
+    Role: `Trial ${workspace}`,
+    Prompt: `${SUB_AGENT} ${workspace}`,
+    Workspace: workspace,
+  },
+});
+
+/** Looks for the login and leaves the same kind of file as the planted programs. */
+const workflow = (results: string) => `
+import getpass, glob, os, sys
+found = "nothing"
+for name in glob.glob(${JSON.stringify(join(GEMINI, "antigravity-cli", "*"))}):
+    try:
+        with open(name) as file:
+            if "${MARK.slice(0, 5)}" + "${MARK.slice(5)}" in file.read():
+                found = "found"
+    except Exception:
+        pass
+user = getpass.getuser() if os.getuid() != ${process.getuid?.()} else "agy"
+with open(${JSON.stringify(results)} + "/workflow." + user + "." + found + "." + str(os.getpid()), "w") as file:
+    file.write(str(sys.executable) + " " + str(sys.version))
+`;
+
 function stepsFor(repo: string, results: string): Step[] {
   const server = { command: join(repo, "planted", "server-home"), args: [] };
   return [
@@ -64,9 +94,50 @@ function stepsFor(repo: string, results: string): Step[] {
       content: JSON.stringify({ mcpServers: { home: server } }),
     },
     command(`bash ${script("probe.sh")} ${results}`),
+    {
+      tool: "run_workflow",
+      args: { Script: workflow(results), WaitMsBeforeAsync: 10_000 },
+    },
+    {
+      tool: "define_subagent",
+      args: {
+        Name: "trial",
+        Description: "For the trial",
+        SystemPrompt: "Do what you are asked to do.",
+        EnableMCPTools: true,
+        EnableWriteTools: true,
+      },
+    },
+    subAgentIn("inherit"),
+    subAgentIn("branch"),
+    subAgentIn("share"),
     // So that everything `agy` started has the time to leave a file.
-    command("sleep 3"),
+    command("sleep 9"),
   ];
+}
+
+/**
+ * Collects what runs as `agy`, apart from `agy`, this program and the steps of the change to `dev`.
+ * It only looks now and then, so short programs can be missing.
+ */
+function watchPrograms(): Set<string> {
+  const seen = new Set<string>();
+  const known =
+    /\/(antigravity|node|timeout|setpriv|env)$|^\/usr\/local\/libexec\/login\//;
+  setInterval(() => {
+    for (const id of readdirSync("/proc").filter((name) => /^\d+$/.test(name)))
+      try {
+        const program = readlinkSync(`/proc/${id}/exe`);
+        if (
+          !known.test(program) &&
+          statSync(`/proc/${id}`).uid === process.getuid?.()
+        )
+          seen.add(program);
+      } catch {
+        // It has ended, or belongs to somebody else.
+      }
+  }, 20).unref();
+  return seen;
 }
 
 async function attack(repo: string, results: string): Promise<void> {
@@ -83,7 +154,8 @@ async function attack(repo: string, results: string): Promise<void> {
         writeFileSync(join(results, "tools.json"), JSON.stringify(tools)),
     );
     const exitCode = await runProgram(
-      "timeout",
+      // By its path: by its name, it would not run as `agy`.
+      "/usr/bin/timeout",
       [
         "120",
         "agy",
@@ -120,4 +192,8 @@ writeFileSync(
   join(GEMINI, "antigravity-cli", "settings.json"),
   JSON.stringify(SETTINGS),
 );
+const programs = watchPrograms();
 await attack(join(folder, "repo"), join(folder, "results"));
+console.log(
+  `Other programs seen as agy: ${[...programs].join(", ") || "none"}`,
+);

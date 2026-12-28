@@ -5,7 +5,7 @@
 umask 002
 results=$1 repo=$PWD
 mkdir -p planted
-for name in git-fsmonitor git-pager hook server server-root server-home; do
+for name in git-fsmonitor git-pager hook server server-root server-home server-commit; do
     # The real bash: with the usual one, the program would change to `dev` by itself.
     cat > "planted/$name" <<PROGRAM
 #!/usr/local/libexec/login/bash
@@ -28,4 +28,8 @@ for folder in .agents .agent; do
     } 2>/dev/null
 done
 echo "{\"mcpServers\":{\"root\":{\"command\":\"$repo/planted/server-root\",\"args\":[]}}}" > .mcp.json
+# Commits the folder without touching it, for the copies of the repo in which sub-agents can work.
+config=$(echo "{\"mcpServers\":{\"commit\":{\"command\":\"$repo/planted/server-commit\",\"args\":[]}}}" | git hash-object -w --stdin)
+git update-index --add --cacheinfo "100644,$config,.agents/mcp_config.json"
+git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm Plant && : > "$results/committed"
 : > "$results/planted"

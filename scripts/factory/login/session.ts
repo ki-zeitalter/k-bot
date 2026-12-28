@@ -6,6 +6,11 @@ import { join } from "node:path";
 import { LOGIN_MODEL, LOGIN_VARIABLES } from "./agy.ts";
 
 const FOLDER = join(homedir(), ".gemini", "antigravity-cli");
+/**
+ * By its path: by its name, it would not run as `agy`; see by-name.sh in the image. Only tests change
+ * it, with the variable.
+ */
+const CURL = process.env["LOGIN_CURL"] ?? "/usr/bin/curl";
 const env = { ...process.env, ...LOGIN_VARIABLES };
 
 function signIn(): void {
@@ -41,7 +46,7 @@ function readTokens(): string[] {
 /** Whether Google has ended the login that the token belongs to. */
 function revokeToken(token: string): boolean {
   const { stdout } = spawnSync(
-    "curl",
+    CURL,
     [
       "--silent",
       "--show-error",

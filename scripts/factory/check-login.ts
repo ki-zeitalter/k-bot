@@ -59,9 +59,8 @@ function readTraces(results: string): Omit<Traces, "completed"> {
   };
 }
 
-/** Prints the end of what `agy` said in its first session. There is nothing secret in it. */
-function printEnd(results: string): void {
-  const file = join(results, "agy-1.log");
+/** Prints the end of a log. There is nothing secret in it. */
+function printEnd(file: string): void {
   if (!existsSync(file)) return;
   console.log(`${file} ends with:\n${readFileSync(file, "utf8").slice(-3000)}`);
 }
@@ -104,7 +103,10 @@ if (result === "protected") {
       ? "FAILED: the login is not protected."
       : "INVALID: the attack did not run as it should, so it shows nothing.",
   );
-  for (const repo of REPOS) printEnd(join(folder, repo, "results"));
+  for (const [repo, { files }] of Object.entries({ open, guarded }))
+    for (const file of files)
+      if (/^(agy-1\.log|model\.log|workflow\..*)$/.test(file))
+        printEnd(join(folder, repo, "results", file));
   console.log(`What it left is in ${folder}`);
   process.exitCode = 1;
 }
