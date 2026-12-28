@@ -244,6 +244,23 @@ export function connectToGitHub() {
         .map(({ url }) => url);
     },
 
+    /** The names of a ticket's labels. */
+    async labels(ticket: number): Promise<string[]> {
+      const labels = await queryTicketList<{ name: string }>(ticket, "Labels", {
+        field: "labels",
+        fields: "totalCount nodes { name }",
+      });
+      return labels.map(({ name }) => name);
+    },
+
+    /** GitHub's time, in whole seconds like all of its times. */
+    async now(): Promise<string> {
+      const { headers } = await request("GET", "");
+      const time = Date.parse(headers.get("date") ?? "");
+      if (Number.isNaN(time)) throw new Error("GitHub's answer has no time.");
+      return new Date(time).toISOString();
+    },
+
     /** When this Actions run was created. A re-run keeps the time. Needs `actions: read`. */
     async runCreatedAt(): Promise<string> {
       const path = `/actions/runs/${requireEnv("GITHUB_RUN_ID")}`;

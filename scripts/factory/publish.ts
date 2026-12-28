@@ -3,7 +3,7 @@
 // the agent's folder.
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { actionsRunUrl, requireEnv, TRIGGER_LABEL } from "./actions.ts";
+import { requireEnv, TRIGGER_LABEL } from "./actions.ts";
 import {
   commitsContainModelKey,
   importCommits,
@@ -38,6 +38,7 @@ import {
   type AgentRun,
   type Run,
 } from "./run-files.ts";
+import { runSource } from "./run-source.ts";
 import { containsModelKey, requireSecrets } from "./secrets.ts";
 import { takeTranscript } from "./transcript.ts";
 
@@ -114,14 +115,14 @@ function updateAgentRun(agentRun: AgentRun, updateIds: UpdateIds): AgentRun {
 /** Works out everything the run publishes, without publishing any of it. */
 function compose(git: Git, run: Run, situation: Situation): Outgoing {
   const decision = decide(situation);
-  const runUrl = actionsRunUrl();
+  const source = runSource();
   if (decision.blocked) {
     console.log(
       "Blocked: the model key is in what this run would have published.",
     );
     return {
       push: false,
-      comment: describeBlockedRun(runUrl),
+      comment: describeBlockedRun(source),
       attachments: [],
     };
   }
@@ -141,7 +142,7 @@ function compose(git: Git, run: Run, situation: Situation): Outgoing {
   if (decision.pullRequest)
     outgoing.pullRequest = describePullRequest({
       ticket: run.ticket,
-      runUrl,
+      source,
       transcriptNote,
       result: decision.pullRequest,
       changes: readCommitChanges(git, run.startCommit, endOf(run)),
@@ -151,7 +152,7 @@ function compose(git: Git, run: Run, situation: Situation): Outgoing {
       report: decision.report,
       branch: run.branch,
       pushed: decision.push,
-      runUrl,
+      source,
       transcriptNote,
     });
   return outgoing;
@@ -159,7 +160,7 @@ function compose(git: Git, run: Run, situation: Situation): Outgoing {
 
 async function publish(run: Run): Promise<void> {
   if (run.refusals.length > 0) {
-    const refusal = { reasons: run.refusals, runUrl: actionsRunUrl() };
+    const refusal = { reasons: run.refusals, source: runSource() };
     await github.comment(run.ticket, describeRefusal(refusal));
     console.log("Explained the refusal on the ticket.");
     return;
@@ -196,7 +197,7 @@ async function explainFailure(run: Run, error: unknown): Promise<void> {
   const text = describeFailedPublishing({
     branch: run.branch,
     pushed: error instanceof SendingFailed && error.pushed,
-    runUrl: actionsRunUrl(),
+    source: runSource(),
   });
   try {
     await github.comment(run.ticket, text);
@@ -212,5 +213,7 @@ try {
   await explainFailure(run, error);
   throw error;
 } finally {
-  await github.removeLabel(run.ticket, TRIGGER_LABEL);
+  // On the Mac, a label applied meanwhile belongs to a run on GitHub.
+  if (runSource() !== "mac")
+    await github.removeLabel(run.ticket, TRIGGER_LABEL);
 }

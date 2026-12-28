@@ -6,21 +6,22 @@ import {
 } from "./agent-text.ts";
 import type { Report } from "./decision.ts";
 import { PATCH_NAME } from "./run-files.ts";
+import type { RunSource } from "./run-source.ts";
 import { describeWork, listSection, writtenBy } from "./work-text.ts";
 
 /**
  * The comment about a run that would have published the model key. It gives no reason, and names
  * nothing the agent did.
  */
-export function describeBlockedRun(runUrl: string): string {
-  return `The factory run was blocked.\n\n${writtenBy(runUrl)}\n`;
+export function describeBlockedRun(source: RunSource): string {
+  return `The factory run was blocked.\n\n${writtenBy(source)}\n`;
 }
 
 /** The comment for a ticket that prepare refused. */
 export function describeRefusal(options: {
   /** One full sentence each. */
   reasons: string[];
-  runUrl: string;
+  source: RunSource;
 }): string {
   return `The factory refused this ticket, and the agent did not start:
 
@@ -28,12 +29,12 @@ ${options.reasons.map((reason) => `- ${reason}`).join("\n")}
 
 To try again, solve this, read the whole ticket and apply the label again.
 
-${writtenBy(options.runUrl)}
+${writtenBy(options.source)}
 `;
 }
 
-const RETRY =
-  "The factory does not try again by itself. To start a new run from the current `main`, apply the label again.";
+const describeRetry = (source: RunSource) =>
+  `The factory does not try again by itself. To start a new run from the current \`main\`, ${source === "mac" ? "run the command again or apply the label" : "apply the label again"}.`;
 
 /** What is on the ticket's branch. */
 function describeBranch(branch: string, pushed: boolean): string {
@@ -49,14 +50,14 @@ function describeBranch(branch: string, pushed: boolean): string {
 export function describeFailedPublishing(options: {
   branch: string;
   pushed: boolean;
-  runUrl: string;
+  source: RunSource;
 }): string {
-  const { branch, pushed, runUrl } = options;
+  const { branch, pushed, source } = options;
   const sections = [
     "The factory run ended, but could not publish its result. Outcome: **error**",
-    `${writtenBy(runUrl)} Its log says what went wrong.`,
+    `${writtenBy(source)} ${source === "mac" ? "The terminal there shows" : "Its log says"} what went wrong.`,
     describeBranch(branch, pushed),
-    RETRY,
+    describeRetry(source),
   ];
   return `${sections.join("\n\n")}\n`;
 }
@@ -69,30 +70,30 @@ export function describeUnsuccessfulRun(options: {
   report: Report;
   branch: string;
   pushed: boolean;
-  runUrl: string;
+  source: RunSource;
   /** Says whether the transcript is attached. */
   transcriptNote: string;
 }): string {
-  const { report, branch, pushed, runUrl, transcriptNote } = options;
+  const { report, branch, pushed, source, transcriptNote } = options;
   const sections = [
     `The factory run ended without a PR. Outcome: **${report.outcome}**`,
-    `${writtenBy(runUrl)} ${transcriptNote}`,
+    `${writtenBy(source)} ${transcriptNote}`,
     describeBranch(branch, pushed),
-    RETRY,
-    describeDetails(report),
+    describeRetry(source),
+    describeDetails(report, source),
   ];
   return limitBody(`${sections.join("\n\n")}\n`);
 }
 
 const items = (texts: string[]) => texts.map(agentItem);
 
-function describeDetails(report: Report): string {
+function describeDetails(report: Report, source: RunSource): string {
   if (report.outcome === "refused changes") {
     const lines = report.refusedChanges.map(
       ({ path, reason, subject }) =>
         `- ${agentCode(path)}: ${reason}${subject ? ` (${agentCode(subject)})` : ""}`,
     );
-    return `Only humans may change the files below, but at least one commit does, even if a later one reverts it. The change is attached to the Actions run as \`${PATCH_NAME}\`; read it before you apply anything from it.\n\n${lines.join("\n")}`;
+    return `Only humans may change the files below, but at least one commit does, even if a later one reverts it. The change is ${source === "mac" ? "on the code owner's Mac" : "attached to the Actions run"} as \`${PATCH_NAME}\`; read it before you apply anything from it.\n\n${lines.join("\n")}`;
   }
   if (report.outcome === "failed checks") {
     const lines = report.failedChecks.map(

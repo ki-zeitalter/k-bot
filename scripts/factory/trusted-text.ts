@@ -1,6 +1,6 @@
 // Reads a ticket, its comments and its parent, and decides which text may reach the agent
-// (ADR 0005): text that a trusted author wrote and last edited, as it was when the label was
-// applied. If it cannot be determined who edited a text, it is not trusted.
+// (ADR 0005): text that a trusted author wrote and last edited, as it was when the code owner approved
+// it, with the label or, on their Mac, by confirming it (ADR 0007). If it cannot be determined who edited a text, it is not trusted.
 import { readLabelEvent, TRIGGER_LABEL } from "./actions.ts";
 import type {
   GitHub,
@@ -24,6 +24,25 @@ const isBefore = (a: string, b: string) => Date.parse(a) < Date.parse(b);
  * step; nobody removes the label and applies it again in that time.
  */
 const CLOCK_TOLERANCE_MS = 5000;
+
+/** What the code owner approved, and when. */
+export type Approval = {
+  issue: { number: number; title: string; body: string | null };
+  /** The time, from the ticket's events; missing if it cannot be determined. */
+  findTime: (events: TicketEvent[]) => Promise<string | undefined>;
+  /** Names the approval in a sentence that starts with "before" or "when". */
+  name: string;
+};
+
+export function approvalByLabel(github: GitHub): Approval {
+  const { issue, sender } = readLabelEvent();
+  return {
+    issue,
+    findTime: async (events) =>
+      findLabelTime(events, await github.runCreatedAt(), sender.login),
+    name: "the label was applied",
+  };
+}
 
 /** When the label of this run was applied. The label event does not contain it. */
 function findLabelTime(
@@ -139,22 +158,19 @@ export type TrustedText = {
 export async function readTrustedText(
   github: GitHub,
   trusted: TrustedAuthors,
+  approval: Approval,
 ): Promise<TrustedText> {
-  const { issue, sender } = readLabelEvent();
+  const { issue } = approval;
   const labelledBody = issue.body ?? "";
   // In this order: an edit made in between then shows up in the edits and events.
   const ticket = await github.ticket(issue.number);
   const edits = await github.edits(issue.number);
   const events = await github.events(issue.number);
 
-  const labelledAt = findLabelTime(
-    events,
-    await github.runCreatedAt(),
-    sender.login,
-  );
+  const labelledAt = await approval.findTime(events);
   if (!labelledAt)
     return {
-      refusals: ["It cannot be determined when the label was applied."],
+      refusals: [`It cannot be determined when ${approval.name}.`],
       ticket: "",
     };
 
@@ -167,12 +183,12 @@ export async function readTrustedText(
   ] as const)
     if (!isTrustedVersion(text, versions, labelledAt, trusted))
       refusals.push(
-        `The ticket's ${part} was not last edited by a trusted author, or it changed while the label was applied.`,
+        `The ticket's ${part} was not last edited by a trusted author, or it changed while ${approval.name}.`,
       );
   const { parent } = ticket;
   if (parent && !isTrustedParent(parent, labelledAt, trusted))
     refusals.push(
-      `The parent ticket #${parent.number} was not written and last edited by a trusted author before the label was applied.`,
+      `The parent ticket #${parent.number} was not written and last edited by a trusted author before ${approval.name}.`,
     );
 
   const comments = await github.comments(issue.number);
@@ -180,7 +196,7 @@ export async function readTrustedText(
     isTrustedSinceLabel(comment, labelledAt, trusted),
   );
   console.log(
-    `The agent gets ${trustedComments.length} of ${comments.length} comments; the others are not trusted or changed after the label.`,
+    `The agent gets ${trustedComments.length} of ${comments.length} comments; the others are not trusted or changed later.`,
   );
 
   /** Refuses a text if GitHub may hide a part of it from the human who approved it. */

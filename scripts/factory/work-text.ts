@@ -2,10 +2,13 @@
 // whether it is done or not.
 import { agentItem } from "./agent-text.ts";
 import type { CommonResult } from "./result.ts";
+import type { RunSource } from "./run-source.ts";
 
 /** Says where a PR or comment comes from. */
-export const writtenBy = (runUrl: string): string =>
-  `Written by the factory task \`implement\` in [this Actions run](${runUrl}).`;
+export const writtenBy = (source: RunSource): string =>
+  source === "mac"
+    ? "Written by the factory task `implement` in a run on the code owner's Mac."
+    : `Written by the factory task \`implement\` in [this Actions run](${source.url}).`;
 
 /** A section with a list, or nothing if the list is empty. `heading` includes its level. */
 export function listSection(heading: string, items: string[]): string[] {

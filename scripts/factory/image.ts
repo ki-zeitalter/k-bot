@@ -1,11 +1,18 @@
 // What all scripts that use the factory image have to agree on.
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 /** Built by `build-image.ts` in every run and never published. */
 export const IMAGE = "k-bot-factory";
 
-/** The program that builds images and starts containers: `docker`, or `podman` on the Mac. */
-export const ENGINE = process.env["FACTORY_ENGINE"] ?? "docker";
+/** Whether this is a Mac with Podman, which scripts/agent-container prefers there, too. */
+const hasPodman = () =>
+  process.platform === "darwin" &&
+  spawnSync("podman", ["--version"], { stdio: "ignore" }).status === 0;
+
+/** The program that builds images and starts containers. */
+export const ENGINE =
+  process.env["FACTORY_ENGINE"] ?? (hasPodman() ? "podman" : "docker");
 
 /** On every container of the factory, so that the workflow finds those still running. */
 export const CONTAINER_LABEL = "k-bot-factory-container";
