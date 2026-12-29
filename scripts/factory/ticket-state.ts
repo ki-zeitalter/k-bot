@@ -1,5 +1,10 @@
 // Finds reasons why a ticket should not be built now, whatever its text says.
-import { MAC_LABEL, requireEnv, TRIGGER_LABEL } from "./actions.ts";
+import {
+  INTERACTIVE_LABEL,
+  MAC_LABEL,
+  requireEnv,
+  TRIGGER_LABEL,
+} from "./actions.ts";
 import type { Blocker, GitHub } from "./github.ts";
 
 /** How GitHub links a ticket in a comment. */
@@ -46,7 +51,13 @@ export async function findStateRefusals(
       `The factory already has an open PR for this ticket: ${pullRequests.join(", ")}.`,
     );
 
-  for (const name of await github.labels(ticket)) {
+  const labels = await github.labels(ticket);
+  if (labels.includes(INTERACTIVE_LABEL))
+    refusals.push(
+      `The ticket has the label \`${INTERACTIVE_LABEL}\`: it needs something that the factory's agents may not do. Build it in an interactive session.`,
+    );
+
+  for (const name of labels) {
     const place = PLACES.get(name);
     if (place && name !== label)
       refusals.push(

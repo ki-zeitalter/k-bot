@@ -131,6 +131,23 @@ test("a ticket is not built in both places at once", async () => {
   expect(factory.github.labels.get(30)).toEqual([TRIGGER_LABEL]);
 });
 
+test("a ticket for an interactive session is refused on both routes", async () => {
+  const { factory, comment } = await buildLabelled({}, ({ github }) =>
+    github.labels.set(30, ["interactive-only", MAC_LABEL]),
+  );
+  expect(comment).toContain("`interactive-only`");
+  expect(factory.github.pullRequests).toEqual([]);
+  expect(factory.github.labels.get(30)).toEqual(["interactive-only"]);
+
+  const onGitHub = await createFactory();
+  const { agentDir } = await onGitHub.run({
+    otherLabels: ["interactive-only"],
+  });
+  expect(existsSync(agentDir)).toBe(false);
+  expect(onGitHub.github.comments[0]?.body).toContain("`interactive-only`");
+  expect(onGitHub.github.pullRequests).toEqual([]);
+});
+
 test("a run on GitHub refuses a ticket that the Mac may be building", async () => {
   const factory = await createFactory();
   await factory.run({ otherLabels: [MAC_LABEL] });
