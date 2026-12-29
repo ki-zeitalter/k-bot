@@ -110,7 +110,8 @@ While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` inst
 1. In the repo, open **Issues** > **Labels** > **New label**.
 2. Enter the name `factory:implement` and the description `Starts a factory run that builds this ticket. Applied by the code owner only.`, then click **Create label**.
 3. For runs on the Mac, also create the label `factory:implement-mac` with the description `Builds this ticket on the code owner's Mac. Applied by the code owner only.`.
-4. Create no other `factory:` label, and never name one in an issue template or form: strangers could then apply it.
+4. Create the label `interactive-only` with the description `Needs something the factory's agents may not do. The factory refuses it.`.
+5. Create no other `factory:` label, and never name one in an issue template or form: strangers could then apply it.
 
 ## 6. Set up the rulesets
 

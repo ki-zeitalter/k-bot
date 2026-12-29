@@ -46,9 +46,10 @@ Google asks for an API key for runs that nobody starts by hand. You start each r
 
 1. **Write a ticket** for one behaviour, with acceptance criteria, and say how to test it. [The size rule](#the-size-rule) says how big it may be.
 2. **Read it on GitHub**, and its parent if it has one.
-3. **Apply one of the two labels.** This is your approval.
-4. **Wait for the PR or a comment** by `k-bot-factory`. The label is then gone.
-5. **Review the PR and merge it.** If there is a comment instead, it says what to do.
+3. **Check that the factory may build it.** If it needs a file from [What agents may not change](#what-agents-may-not-change), give it the label `interactive-only` and build it in an interactive session.
+4. **Apply one of the two labels.** This is your approval.
+5. **Wait for the PR or a comment** by `k-bot-factory`. The label is then gone.
+6. **Review the PR and merge it.** If there is a comment instead, it says what to do.
 
 ### Rules for humans
 
@@ -77,6 +78,7 @@ A run also refuses a ticket, before the agent starts, if it
 - **has sub-issues**, open or closed: label those instead
 - **already has an open PR from the factory**: merge or close it first. PRs from forks do not count.
 - **also has the label of the other kind of run**: use only one of `factory:implement` and `factory:implement-mac`.
+- **has the label `interactive-only`**: build it in an interactive session, or remove the label if the factory may build it after all
 
 If GitHub does not fully answer these questions, the run fails and the label stays.
 
