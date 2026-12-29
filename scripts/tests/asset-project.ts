@@ -39,7 +39,7 @@ function createProject() {
   }
 
   async function run(
-    command: "check" | "credits" | "prepare" | "turn",
+    command: "check" | "credits" | "prepare" | "prepare-sound" | "turn",
     ...args: string[]
   ) {
     const script = fileURLToPath(

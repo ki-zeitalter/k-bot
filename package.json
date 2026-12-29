@@ -22,6 +22,7 @@
     "assets:check": "node scripts/assets/check.ts",
     "assets:turn": "node scripts/assets/turn.ts",
     "assets:prepare": "node scripts/assets/prepare.ts",
+    "assets:prepare-sound": "node scripts/assets/prepare-sound.ts",
     "assets:credits": "node scripts/assets/credits.ts",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run assets:check && npm run test && npm run build",
     "check:all": "npm run check && npm run test:e2e"
@@ -37,12 +38,14 @@
     "@types/node": "26.6.12",
     "@types/three": "0.188.0",
     "meshoptimizer": "1.3.0",
+    "mpg123-decoder": "1.0.3",
     "oxlint": "1.99.0",
     "oxlint-tsgolint": "7.1.2000",
     "prettier": "3.10.3",
     "sharp": "0.35.6",
     "typescript": "7.1.2",
     "vite": "8.4.6",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "wasm-media-encoders": "0.7.0"
   }
 }

@@ -9,10 +9,9 @@ import {
   parseNumber,
   refuseToOverwrite,
   runCommand,
-  saveModel,
   UsageError,
 } from "./command.ts";
-import { readModel } from "./model-files.ts";
+import { readModel, writeModel } from "./model-files.ts";
 import { isRigged } from "./model-geometry.ts";
 import { bakeTransforms, transformModel, turnBy } from "./model-transform.ts";
 
@@ -24,7 +23,7 @@ await runCommand(USAGE, async () => {
     allowPositionals: true,
     options: { turn: { type: "string" } },
   });
-  const { input, output } = parseFiles(positionals);
+  const { input, output } = parseFiles(positionals, ".glb");
   if (values.turn === undefined) throw new UsageError("--turn is missing");
   const degrees = parseNumber("turn", values.turn);
 
@@ -39,6 +38,6 @@ await runCommand(USAGE, async () => {
   await bakeTransforms(model);
   // Riggers may not read compressed files.
   model.disposeExtension("EXT_meshopt_compression");
-  await saveModel(output, model);
+  await writeModel(output, model);
   console.log(`${output} written, turned by ${degrees}°`);
 });
