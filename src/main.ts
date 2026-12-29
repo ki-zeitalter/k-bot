@@ -10,7 +10,7 @@ const simulation = createSimulation();
 const clock = createStepClock();
 const input = createKeyboardInput(window);
 const rendering = createRendering(canvas);
-mountCredits(document.body);
+mountCredits(document.body, (open) => input.setEnabled(!open));
 
 let previous: number | undefined;
 let paused = false;

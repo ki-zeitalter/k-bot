@@ -395,3 +395,65 @@ test("credits can be opened and closed from the game and work with no assets", a
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
+
+test("opening and closing credits does not steer the object or leave a key stuck", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+
+  const openButton = page.getByRole("button", { name: "Credits" });
+  const dialog = page.getByRole("dialog", { name: "Credits" });
+
+  // Move away from the center so a stray reset or continued movement is noticeable.
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(10));
+  const beforeCredits = await objectPosition(page);
+  expect(beforeCredits.x).toBeGreaterThan(0);
+
+  // Opening credits while keys are held stops steering immediately.
+  await openButton.click();
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => window.testHook!.advance(60));
+  expect(await objectPosition(page)).toEqual(beforeCredits);
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.up("ShiftLeft");
+
+  // Pressing movement, jump, run and reset keys while credits are open has no effect.
+  await page.keyboard.press("Space");
+  await page.keyboard.press("KeyR");
+  await page.keyboard.down("ArrowUp");
+  await page.keyboard.down("KeyW");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect(await objectPosition(page)).toEqual(beforeCredits);
+
+  // Closing credits while a key was held leaves no key stuck.
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await page.keyboard.up("ArrowUp");
+  await page.keyboard.up("KeyW");
+  await page.evaluate(() => window.testHook!.advance(60));
+  expect(await objectPosition(page)).toEqual(beforeCredits);
+
+  // Afterwards, Space jumps in the game instead of reopening credits.
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect(await dialog.isVisible()).toBe(false);
+  expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect((await objectPosition(page)).y).toBe(0);
+
+  // Opening and closing credits via keyboard Space does not jump either.
+  await openButton.focus();
+  await page.keyboard.press("Space");
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect((await objectPosition(page)).y).toBe(0);
+
+  const closeButton = dialog.getByRole("button", { name: "Close" });
+  await closeButton.focus();
+  await page.keyboard.press("Space");
+  await expect(dialog).toBeHidden();
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect((await objectPosition(page)).y).toBe(0);
+});

@@ -14,12 +14,16 @@ function createElement<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-export function mountCredits(container: HTMLElement): void {
+export function mountCredits(
+  container: HTMLElement,
+  onToggle: (open: boolean) => void,
+): void {
   const trigger = createElement("button", "credits-trigger", "Credits");
   trigger.type = "button";
 
   const dialog = createElement("dialog", "credits-dialog");
   dialog.setAttribute("aria-labelledby", "credits-title");
+  dialog.tabIndex = -1;
 
   const header = createElement("div", "credits-header");
   const title = createElement("h1", undefined, "Credits");
@@ -41,11 +45,21 @@ export function mountCredits(container: HTMLElement): void {
   dialog.append(header, body);
 
   trigger.addEventListener("click", () => {
-    if (!dialog.open) dialog.showModal();
+    if (dialog.open) return;
+    onToggle(true);
+    dialog.showModal();
+    // Focus the dialog rather than Close so Space does not immediately dismiss it.
+    dialog.focus();
   });
   closeButton.addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener("close", () => {
+    onToggle(false);
+    // Keep focus off the trigger button so pressing Space afterwards jumps instead of reopening credits.
+    if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur();
   });
 
   container.append(trigger, dialog);
