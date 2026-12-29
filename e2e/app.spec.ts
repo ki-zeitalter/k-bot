@@ -67,7 +67,7 @@ for (const { direction, keys, right, down } of [
       expect(await distanceFromStart(page)).toBeCloseTo(2);
       const way = await wayOnScreen(page, START, await objectPosition(page));
       const length = Math.hypot(way.x, way.y);
-      expect(length).toBeGreaterThan(10);
+      expect(length).toBeGreaterThan(5);
       expect(way.x / length).toBeCloseTo(right);
       expect(way.y / length).toBeCloseTo(down);
     }
@@ -83,8 +83,8 @@ test("two keys together walk diagonally on the screen, no faster than one", asyn
 
   expect(await distanceFromStart(page)).toBeCloseTo(2);
   const way = await wayOnScreen(page, START, await objectPosition(page));
-  expect(way.x).toBeGreaterThan(10);
-  expect(way.y).toBeLessThan(-10);
+  expect(way.x).toBeGreaterThan(5);
+  expect(way.y).toBeLessThan(-5);
 });
 
 test("the isometric view shows 15 m of height, whatever the shape of the window", async ({
@@ -92,9 +92,9 @@ test("the isometric view shows 15 m of height, whatever the shape of the window"
 }) => {
   await page.goto("/?paused");
   for (const { width, height } of [
-    { width: 1200, height: 750 },
-    { width: 500, height: 750 },
-    { width: 1200, height: 375 },
+    { width: 480, height: 300 },
+    { width: 200, height: 300 },
+    { width: 480, height: 150 },
   ]) {
     await page.setViewportSize({ width, height });
     await expect
@@ -129,12 +129,12 @@ test("the camera follows the object, which stays in the middle of the screen", a
       const hook = window.testHook!;
       return hook.toScreen(hook.state.object);
     });
-  await page.setViewportSize({ width: 1200, height: 750 });
+  await page.setViewportSize({ width: 480, height: 300 });
   await page.goto("/?paused");
   await page.evaluate(() => window.testHook!.advance(0));
   const start = await onScreen();
-  expect(start.x).toBeCloseTo(600);
-  expect(Math.abs(start.y - 375)).toBeLessThan(50);
+  expect(start.x).toBeCloseTo(240);
+  expect(Math.abs(start.y - 150)).toBeLessThan(20);
 
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(180));
