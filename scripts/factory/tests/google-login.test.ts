@@ -41,7 +41,7 @@ async function run(action: string, setup: Setup = {}) {
   writeBashScript(
     join(bin, "agy"),
     `[[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" == true ]] || exit 1
-if [[ "$1" == login ]]; then echo '${login}' > ${file}; elif [[ "$1" == models ]]; then echo "${setup.models ?? "gemini-helium-high"}"
+if [[ "$1" == login ]]; then echo '${login}' > ${file}; elif [[ "$1" == models ]]; then echo "${setup.models ?? "gemini-neon-high"}"
 elif [[ "$1" == usage ]]; then printf 'Gemini Models\\tWeekly Limit Remaining\\t${setup.quota ?? "100"}%%\\t2027-01-04\\n'
 elif [[ "$2" == /credits ]]; then printf 'Model credits\\n${setup.credits ?? "Remaining credits  0"}\\nUpgrade  https://example.com\\n'
 fi`,
@@ -96,7 +96,7 @@ test("a login without the model of the subscription is reported", async () => {
   const { status, output } = await run("sign-in", { models: "other" });
 
   expect(status).toBe(1);
-  expect(output).toContain("no login that gives access to gemini-helium-high");
+  expect(output).toContain("no login that gives access to gemini-neon-high");
 });
 
 test.each<[string, Setup, string]>([
