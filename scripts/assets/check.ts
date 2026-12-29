@@ -3,6 +3,7 @@
 //   node scripts/assets/check.ts
 //
 // Lists all problems and exits with 1 if there are any. docs/assets.md explains the rules.
+import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import {
   ASSETS,
@@ -22,25 +23,34 @@ import {
   readExceptions,
   type Limit,
 } from "./exceptions.ts";
+import { isAllowedForThirdParty } from "./licences.ts";
 
 const MB = 1024 ** 2;
 const MAX_MB = 1;
 const MAX_MB_MUSIC = 2;
 const MANY_MB = 200;
 
-const THIRD_PARTY_LICENCE = /^(CC0|CC BY|CC BY-NC-SA)( \d\.\d)?$/;
-
 /** The image from which a model was generated. */
 const REFERENCE_IMAGE = "reference.webp";
 const isReference = (path: string) => /^reference\./i.test(basename(path));
 
+/** A WebP file starts with "RIFF", its size in 4 bytes, and "WEBP". */
+function isWebP(path: string): boolean {
+  const content = readFileSync(path);
+  return (
+    content.toString("latin1", 0, 4) === "RIFF" &&
+    content.toString("latin1", 8, 12) === "WEBP"
+  );
+}
+
 function findFileProblems({ name, files }: AssetFolder): string[] {
   const problems = files
-    .filter(
-      ({ path }) => isReference(path) && basename(path) !== REFERENCE_IMAGE,
-    )
+    .map(({ path }) => path)
+    .filter(isReference)
+    .filter((path) => basename(path) !== REFERENCE_IMAGE || !isWebP(path))
     .map(
-      ({ path }) => `${path}: the reference image must be ${REFERENCE_IMAGE}`,
+      (path) =>
+        `${path}: the reference image must be a WebP file named ${REFERENCE_IMAGE}`,
     );
   if (files.every(({ path }) => isReference(path)))
     problems.push(`${ASSETS}/${name}: the prepared file is missing`);
@@ -58,7 +68,7 @@ function findSizeProblems({ files, data }: AssetFolder): string[] {
 }
 
 function findLicenceProblems({ name, data }: AssetFolder): string[] {
-  if (data?.origin !== "third-party" || THIRD_PARTY_LICENCE.test(data.licence))
+  if (data?.origin !== "third-party" || isAllowedForThirdParty(data.licence))
     return [];
   return [
     `${ASSETS}/${name}: the licence "${data.licence}" is not allowed for third-party assets, only CC0, CC BY and CC BY-NC-SA`,

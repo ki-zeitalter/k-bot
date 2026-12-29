@@ -147,12 +147,30 @@ describe("the check of asset.json", { concurrent: true }, () => {
   test.for<[string, object | string, string]>([
     ["is not JSON", "{", "not valid JSON"],
     ["is not an object", "[]", "not a JSON object"],
-    ["has an unknown kind", { ...HANDMADE, kind: "video" }, '"kind"'],
+    ["has an unknown kind", { ...HANDMADE, kind: "smell" }, '"kind"'],
     ["has an empty title", { ...HANDMADE, title: " " }, '"title"'],
     [
       "has steps although it is handmade",
       { ...HANDMADE, steps: GENERATED.steps },
       '"steps"',
+    ],
+    [
+      "credits Meshy in other words",
+      { ...GENERATED, creditLine: "Thanks" },
+      '"creditLine" must contain "Model created with Meshy – CC BY 4.0"',
+    ],
+    [
+      "has a link to fal.ai in the settings",
+      {
+        ...GENERATED,
+        steps: [
+          {
+            ...GENERATED.steps[0],
+            settings: { image: "https://v3.fal.media/files/a.png" },
+          },
+        ],
+      },
+      "fal.ai links",
     ],
     ["names a price", { ...HANDMADE, cost: 1 }, '"cost"'],
     [
@@ -179,13 +197,21 @@ describe("the check of asset.json", { concurrent: true }, () => {
 });
 
 const MB = 1024 ** 2;
+/** The start of a WebP file. */
+const WEBP = "RIFF\0\0\0\0WEBP";
 const EXCEPTIONS = "assets/exceptions.json";
 
 describe("the check of files and licences", { concurrent: true }, () => {
-  test.for<[string, object, number]>([
-    ["1 MB", HANDMADE, MB],
-    ["2 MB for music", { ...HANDMADE, kind: "music" }, 2 * MB],
-  ])("fails for a file over %s", async ([limit, data, size], { project }) => {
+  test.for<[string, object, number, string]>([
+    ["1 MB", HANDMADE, MB, "more than 1 MB"],
+    [
+      "2 MB for music",
+      { ...HANDMADE, kind: "music" },
+      2 * MB,
+      "more than 2 MB",
+    ],
+  ])("fails for a file over %s", async (row, { project }) => {
+    const [, data, size, message] = row;
     project.addAsset("thing", data, size);
     expect(await project.run("credits")).toMatchObject({ status: 0 });
     expect(await project.run("check")).toMatchObject({ status: 0 });
@@ -194,12 +220,12 @@ describe("the check of files and licences", { concurrent: true }, () => {
     const { status, output } = await project.run("check");
     expect(status).toBe(1);
     expect(output).toContain("assets/thing/thing.bin");
-    expect(output).toContain(limit.slice(0, 4));
+    expect(output).toContain(message);
   });
 
   test("fails for a large reference image", async ({ project }) => {
     project.addAsset("thing", { ...HANDMADE, kind: "music" });
-    project.write("assets/thing/reference.webp", MB + 1);
+    project.write("assets/thing/reference.webp", WEBP.padEnd(MB + 1));
     const { status, output } = await project.run("check");
     expect(status).toBe(1);
     expect(output).toContain("assets/thing/reference.webp");
@@ -207,7 +233,7 @@ describe("the check of files and licences", { concurrent: true }, () => {
 
   test("fails if the prepared file is missing", async ({ project }) => {
     project.write("assets/thing/asset.json", HANDMADE);
-    project.write("assets/thing/reference.webp", 10);
+    project.write("assets/thing/reference.webp", WEBP);
     const { status, output } = await project.run("check");
     expect(status).toBe(1);
     expect(output).toContain("assets/thing: the prepared file is missing");
@@ -215,9 +241,17 @@ describe("the check of files and licences", { concurrent: true }, () => {
 
   test("fails for a reference image that is not WebP", async ({ project }) => {
     project.addAsset("thing", HANDMADE);
+    project.write("assets/thing/reference.webp", WEBP);
+    await project.run("credits");
+    expect(await project.run("check")).toMatchObject({ status: 0 });
+
+    project.write("assets/thing/reference.webp", "\u0089PNG, renamed");
+    const renamed = await project.run("check");
+    expect(renamed.status).toBe(1);
+    expect(renamed.output).toContain("assets/thing/reference.webp");
+
     project.write("assets/thing/reference.png", 10);
-    const { status, output } = await project.run("check");
-    expect(status).toBe(1);
+    const { output } = await project.run("check");
     expect(output).toContain("assets/thing/reference.png");
   });
 
@@ -331,6 +365,15 @@ describe("the credits file", { concurrent: true }, () => {
       expect(credits).toContain(text);
     // Prompts are for making a similar asset, not for readers.
     expect(credits).not.toContain("A crate");
+  });
+
+  test("does not name who added a third-party asset as its author", async ({
+    project,
+  }) => {
+    project.addAsset("door", { ...THIRD_PARTY, licence: "CC0" });
+    await project.run("credits");
+    expect(project.readCredits()).toContain("Added by: octocat");
+    expect(project.readCredits()).not.toContain("Author");
   });
 
   test("shows texts as they are, not as Markdown", async ({ project }) => {

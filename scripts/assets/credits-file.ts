@@ -31,7 +31,8 @@ function describeAsset(name: string, data: AssetData): string {
   const lines: [string, string | undefined][] = [
     ["Kind", data.kind],
     ["Origin", describeOrigin(data)],
-    ["Author", data.author],
+    // Who made a third-party asset is in its credit line.
+    [data.origin === "third-party" ? "Added by" : "Author", data.author],
     ["Licence", data.licence],
     ["Credit", data.creditLine],
     ["Changes", data.changes],

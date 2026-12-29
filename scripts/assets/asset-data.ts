@@ -1,6 +1,7 @@
 // What `asset.json` says about an asset: where it came from and under which licence.
 // docs/assets.md explains the fields.
 import { isObject, type JsonObject } from "../factory/json-files.ts";
+import { asksForCredit } from "./licences.ts";
 
 export type Step = {
   generator: string;
@@ -105,9 +106,9 @@ function findStepProblems(steps: unknown): string[] {
   });
 }
 
-/** Meshy's terms and all CC BY licences ask for a credit. */
-function needsCredit({ origin, licence, steps }: JsonObject): boolean {
-  if (origin === "third-party") return /^CC BY\b/.test(String(licence));
+const MESHY_CREDIT = "Model created with Meshy – CC BY 4.0";
+
+function usesMeshy(steps: unknown): boolean {
   return (
     Array.isArray(steps) &&
     steps.some(
@@ -120,19 +121,39 @@ function needsCredit({ origin, licence, steps }: JsonObject): boolean {
   );
 }
 
+function findCreditProblems(data: JsonObject): string[] {
+  const { origin, licence, creditLine, steps } = data;
+  if (usesMeshy(steps) && !String(creditLine).includes(MESHY_CREDIT))
+    return [
+      creditLine === undefined
+        ? `"creditLine" is missing, for Meshy: ${MESHY_CREDIT}`
+        : `"creditLine" must contain "${MESHY_CREDIT}"`,
+    ];
+  const needed = origin === "third-party" && asksForCredit(String(licence));
+  return needed && creditLine === undefined ? ['"creditLine" is missing'] : [];
+}
+
+/** They expire, and the file is public. */
+const FAL_LINK = /https?:\/\/([\w-]+\.)*fal\.(ai|media|run)\b/i;
+
 function findProblems(data: JsonObject): string[] {
   const { origin } = data;
   const required = ["title", "kind", "origin", "author", "licence"];
   if (origin === "generated") required.push("steps");
   if (origin === "third-party") required.push("source");
-  if (needsCredit(data)) required.push("creditLine");
 
   const problems = findFieldProblems(data, ASSET_RULES, required);
   if (origin !== "generated" && data["steps"] !== undefined)
     problems.push(`"steps" is only for generated assets`);
   if (origin !== "third-party" && data["source"] !== undefined)
     problems.push(`"source" is only for third-party assets`);
-  return [...problems, ...findStepProblems(data["steps"])];
+  if (FAL_LINK.test(JSON.stringify(data["steps"])))
+    problems.push(`"steps" must not contain fal.ai links`);
+  return [
+    ...problems,
+    ...findCreditProblems(data),
+    ...findStepProblems(data["steps"]),
+  ];
 }
 
 const isAssetData = (data: JsonObject): data is AssetData =>

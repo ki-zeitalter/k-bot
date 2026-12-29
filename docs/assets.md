@@ -33,19 +33,21 @@ After adding, changing or removing an asset, run `npm run assets:credits`. It bu
 }
 ```
 
-| Field        | Content                                                                   | Required                                                                     |
-| ------------ | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `title`      | Name for readers of the credits                                           | always                                                                       |
-| `kind`       | `model`, `texture`, `image`, `sound` or `music`                           | always                                                                       |
-| `origin`     | `generated`, `handmade` or `third-party`                                  | always                                                                       |
-| `author`     | GitHub name of whoever made it or had it generated                        | always                                                                       |
-| `licence`    | Such as `CC BY-NC-SA 4.0`                                                 | always                                                                       |
-| `creditLine` | The credit that the generator or source asks for                          | for Meshy, and for third-party assets under CC BY or CC BY-NC-SA             |
-| `source`     | Link to the original                                                      | for third-party assets, and only there                                       |
-| `changes`    | What was changed afterwards, and by whom                                  | if changed; the check cannot notice that it is missing                       |
-| `steps`      | Per request: `generator`, fal.ai `model` ID, `date`, `prompt`, `settings` | for generated assets, and only there; `prompt` is empty if a step takes none |
+| Field        | Content                                                                                          | Required                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `title`      | Name for readers of the credits                                                                  | always                                                                       |
+| `kind`       | `model`, `texture`, `image`, `sound` or `music`                                                  | always                                                                       |
+| `origin`     | `generated`, `handmade` or `third-party`                                                         | always                                                                       |
+| `author`     | GitHub name of whoever made it or had it generated; for a third-party asset, of whoever added it | always                                                                       |
+| `licence`    | Such as `CC BY-NC-SA 4.0`                                                                        | always                                                                       |
+| `creditLine` | The credit that the generator or source asks for, naming who made a third-party asset            | for Meshy, and for third-party assets under CC BY or CC BY-NC-SA             |
+| `source`     | Link to the original                                                                             | for third-party assets, and only there                                       |
+| `changes`    | What was changed afterwards, and by whom                                                         | if changed; the check cannot notice that it is missing                       |
+| `steps`      | Per request: `generator`, fal.ai `model` ID, `date`, `prompt`, `settings`                        | for generated assets, and only there; `prompt` is empty if a step takes none |
 
-Other fields are refused. Costs, request IDs and fal.ai links do not belong in this public file, also not in `settings`.
+Models made with Meshy need the credit line of the example. Video is not supported yet.
+
+Other fields and links to fal.ai are refused. Costs and request IDs do not belong in this public file either; the check does not find them inside `settings`.
 
 A generated asset that somebody reworked still counts as generated, and `changes` names the person.
 
