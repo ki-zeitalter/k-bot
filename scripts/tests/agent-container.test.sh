@@ -106,7 +106,7 @@ run_firewall init EXAMPLE_REACHABLE=1
 expect "init fails closed when example.com is reachable" test "$STATUS" -ne 0 -a -n "$(grep -F 'example.com is reachable' <<< "$ERR")"
 run_firewall init UNREACHABLE=api.anthropic.com
 expect "init does not depend on Claude's API" test "$STATUS" -eq 0
-ALL_HOSTS="api.anthropic.com claude.ai platform.claude.com console.anthropic.com github.com api.github.com codeload.github.com registry.npmjs.org"
+ALL_HOSTS="api.anthropic.com claude.ai platform.claude.com console.anthropic.com github.com api.github.com codeload.github.com registry.npmjs.org fal.ai queue.fal.run v3.fal.media v3b.fal.media"
 run_firewall init "UNREACHABLE=$ALL_HOSTS"
 expect "init fails closed when no allowlisted host is reachable" test "$STATUS" -ne 0 -a -n "$(grep -F 'no allowlisted host is reachable' <<< "$ERR")"
 run_firewall init
