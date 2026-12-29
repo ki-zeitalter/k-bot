@@ -1,0 +1,109 @@
+# Running the software factory
+
+What to look at while the factory works, what to do if it does not, and how to stop it. [Software Factory](../software-factory.md) explains the daily use.
+
+- [Runs on GitHub](#runs-on-github)
+- [Runs on the Mac](#runs-on-the-mac)
+- [Troubleshooting](#troubleshooting)
+- [Emergency procedure](#emergency-procedure)
+
+## Runs on GitHub
+
+Each run is under **Actions** > **Factory implement**, with its log. The transcript of the agent and a refused change are attached to it. Everybody can read them.
+
+To cancel a run, open it and click **Cancel workflow**. Nothing is published then, and the label stays: remove it by hand before you apply it again.
+
+## Runs on the Mac
+
+A service of macOS looks for open tickets with the label `factory:implement-mac` while you are logged in and the Mac is awake. During a run, it keeps the Mac from falling asleep by itself, but not if you close the lid. It works from its own copy of `main`, so what you have checked out does not matter.
+
+- **A ticket waits with its label** while the Mac is asleep or switched off, and if a run cannot start, for example because the quota is used up. The Mac then shows a message and tries again every half hour. To stop waiting, remove the label.
+- **A run whose agent has started is never repeated by itself.** It removes the label and explains on the ticket why there is no PR.
+
+Run the commands in a checkout of `main`, outside the Agent Dev Container:
+
+| Command                                                | What it does                                                                                                                                      |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node scripts/factory/watch-tickets.ts install`        | Starts the service, also after a restart. Repeat it after changing the version of Node or moving Podman, but not during a run, which it would end |
+| `node scripts/factory/watch-tickets.ts uninstall`      | Ends the service, with a run that is going on                                                                                                     |
+| `node scripts/factory/google-login.ts check`           | Checks the login and shows how much quota is left                                                                                                 |
+| `node scripts/factory/google-login.ts sign-in`         | Signs in, if there is no login                                                                                                                    |
+| `node scripts/factory/google-login.ts revoke`          | Ends the login at Google and deletes it here                                                                                                      |
+| `node scripts/factory/build-ticket.ts <ticket number>` | Builds one ticket without a label, after you have confirmed its text                                                                              |
+
+The files of the factory are in `~/.k-bot-factory`:
+
+| Path                    | Content                                                                                       |
+| ----------------------- | --------------------------------------------------------------------------------------------- |
+| `watch.log`             | What the service does. To follow it: `tail -f ~/.k-bot-factory/watch.log`                     |
+| `logs/`                 | The log of each run that a label started                                                      |
+| `runs/`                 | A folder for each run. `run/attachments/` in it has the transcript and refused changes        |
+| `main/`                 | The service's copy of `main`. Do not work in it: changes are lost                             |
+| `started/`              | For which label a ticket was last started, so that no label starts the agent twice            |
+| `login-may-have-leaked` | Is there only after a run found the login in its results. `google-login.ts revoke` removes it |
+
+Nothing is deleted by itself. Remove old folders in `runs/` and files in `logs/` when you no longer need them.
+
+### Building a ticket by command
+
+`build-ticket.ts` is for a ticket that you want to watch, or if you do not want the service. Use only one way for a ticket: a label or this command. It shows the ticket and starts after you confirm; the agent gets exactly the text shown. If it refuses a ticket, it says so only in the terminal. It refuses to start if `scripts/`, `.devcontainer/` or `package-lock.json` differ from `main` on GitHub.
+
+Ctrl-C cancels the run. Until the agent and the checks have ended, nothing is published then. Later, look for a branch or a PR that is already there.
+
+## Troubleshooting
+
+**On the Mac**, look at the end of `watch.log` first, then at the newest file in `logs/`.
+
+| What you see                                                 | What it means and what to do                                                                                                                                                                                                              |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing happens, and `watch.log` does not mention the ticket | The label is not `factory:implement-mac`, the ticket is closed, or the Mac was asleep. While the service waits, it writes nothing. If no run is going on, run `install` again: `watch.log` must then get a new line "Waiting for tickets" |
+| "could not be built"                                         | The run did not start, or its result could not be published. The log of the run says why. If the ticket still has its label, the Mac tries again every half hour                                                                          |
+| "The quota is used up"                                       | Before the agent has started, the ticket keeps its label and is built later. During a run, the outcome is `limit reached`: apply the label again later. For the paid API, replace the label by `factory:implement`                        |
+| "has AI credits, which a run could spend"                    | Runs are possible only without credits, because `agy` does not say whether it would spend them                                                                                                                                            |
+| "There is no login that gives access"                        | Run `google-login.ts sign-in`. If it says that there already is a login, run `revoke` first                                                                                                                                               |
+| "podman is not running", "does not answer"                   | The service starts Podman's machine by itself. If that fails, try `podman machine start` in a terminal and read its message                                                                                                               |
+| "Another run is still going on"                              | Only one run, sign-in or check at a time is possible. Wait until it has ended                                                                                                                                                             |
+| "The key of the GitHub App could not be read"                | Unlock the keychain and allow `security` to use the item `k-bot-factory-app`. If the item is missing, store the key again: [step 8](setup.md#8-set-up-the-mac)                                                                            |
+| "An earlier run found the Google login in its results"       | See [If the Google login may have leaked](#if-the-google-login-may-have-leaked)                                                                                                                                                           |
+| The ticket says that the run broke off                       | The Mac was switched off or the service ended during the run. Apply the label again                                                                                                                                                       |
+
+**On GitHub**, look at the log of the run under **Actions**.
+
+| What you see                                               | What it means and what to do                                                                                                 |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| No run, or only the trust check                            | The label was applied by somebody who is not in `trusted-authors.json`                                                       |
+| "These settings are missing or invalid"                    | Correct the settings named there: [Configuration](configuration.md#runs-on-github). Then remove the label and apply it again |
+| The label stays although no run is active                  | The run ended before it could publish. Remove the label by hand before you apply it again                                    |
+| `error`, and the transcript says that the model is unknown | `agy` no longer accepts the model. See [`gemini-helium` with a key](setup.md#3-create-the-environment-and-the-model-key)     |
+
+What the outcomes on the ticket mean is in [When a run opens no PR](../software-factory.md#when-a-run-opens-no-pr).
+
+## Emergency procedure
+
+Use it if a key may have leaked, the factory posts or pushes something it should not, or runs start that you did not start. Keep to this order: stop first, clean up last. Assume that anything that was public for a moment has been copied; deleting it does not make a key safe again.
+
+1. **Stop the factory.** On the Mac, run `node scripts/factory/watch-tickets.ts uninstall`. For GitHub, disable the workflow: in the repo, open **Actions**, click **Factory implement** in the left sidebar, open the **...** menu and click **Disable workflow**. This does not stop runs that have already started: open each queued or running one and click **Cancel workflow**.
+2. **Revoke the model key, and on the Mac the login.** For the login, see [below](#if-the-google-login-may-have-leaked). For Gemini, open [API keys](https://aistudio.google.com/api-keys) in AI Studio and delete the factory's key; it can take a few minutes until it stops working. For Claude, open [API keys](https://platform.claude.com/keys/api-keys) in the Console and delete the key `k-bot-factory`. **Disable** also stops it, but can be undone.
+3. **Suspend the App.** Click your profile picture, then **Settings** > **Applications** > **Installed GitHub Apps** > **Configure** next to the App > **Suspend**.
+4. **Delete what was published**: the comment, or the PR's branch after closing the PR. If the text is in a log or an attached file, delete the Actions run: **...** menu next to the run > **Delete workflow run**. Save what you need for the investigation first, outside the repo.
+
+To start again after finding the cause:
+
+1. If the App key may have leaked, create a new one, replace the secret `FACTORY_APP_PRIVATE_KEY`, and delete the old key on the page where you created it ([step 2](setup.md#2-create-the-apps-key-and-install-the-app)). The Mac has a key of its own, see [step 8](setup.md#8-set-up-the-mac).
+2. Create a new model key as in [step 3](setup.md#3-create-the-environment-and-the-model-key) and replace the secret `FACTORY_MODEL_KEY`.
+3. Unsuspend the App on the page where you suspended it.
+4. Open **Factory implement** under **Actions** and click **Enable workflow**.
+5. Remove `factory:implement` and `factory:implement-mac` from tickets that still have them. On the Mac, run `watch-tickets.ts install` again.
+
+### If the Google login may have leaked
+
+1. End a run that is going on: with Ctrl-C, or with `watch-tickets.ts uninstall` if it was started by label.
+2. End the login. This may also sign you out of `agy` elsewhere:
+
+   ```bash
+   node scripts/factory/google-login.ts revoke
+   ```
+
+3. If the command says that the login was **not** revoked, it may still be valid: try again until it works. Google does not list this login among the connected apps. Also change the password of the Google account and check its recent activity, but do not rely on that alone, because it may not end the login.
+
+If the App's key may have leaked, delete it on the settings page of the App.

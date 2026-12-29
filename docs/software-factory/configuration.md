@@ -1,0 +1,87 @@
+# Configuring the software factory
+
+Where each setting is, what it means and how to change it. [Setup](setup.md) says how to create them the first time.
+
+This repo is public. Never write keys or amounts of money into tickets, commits or documentation.
+
+- [Runs on GitHub](#runs-on-github)
+- [Runs on the Mac](#runs-on-the-mac)
+- [Both](#both)
+
+## Runs on GitHub
+
+The names are fixed, because the workflow and scripts use them. All values are set on GitHub and can be changed there at any time, without a PR: secrets under **Settings** > **Environments** > **factory**, variables under **Settings** > **Secrets and variables** > **Actions** > **Variables**.
+
+| Name                               | Type                | Meaning                                          | Permitted values                                                                                                                   |
+| ---------------------------------- | ------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `factory`                          | environment         | Holds the secrets below                          | Usable from the branch `main` only                                                                                                 |
+| `FACTORY_APP_PRIVATE_KEY`          | secret in `factory` | Private key of the GitHub App                    | The whole `.pem` file, including its first and last line                                                                           |
+| `FACTORY_MODEL_KEY`                | secret in `factory` | API key for the agent's model                    | A key used only by the factory, from the vendor of the agent in `FACTORY_AGENT`: Google or Anthropic                               |
+| `FACTORY_SPEND_LIMIT_USD`          | secret in `factory` | Spend limit for one run, in US dollars           | Digits, a point and two decimals, the last one not `0`; no currency sign, spaces or thousands separators                           |
+| `FACTORY_APP_CLIENT_ID`            | repository variable | Identifies the GitHub App; not confidential      | The App's client ID (not its numeric App ID)                                                                                       |
+| `FACTORY_AGENT`                    | repository variable | Agent that does the work                         | `gemini`, `claude` or `fake`                                                                                                       |
+| `FACTORY_MODEL`                    | repository variable | Model the agent uses; the fake agent ignores it  | For `gemini`: `gemini-helium`, the standard, or `gemini-4-carbon`. For `claude`: a full Claude model ID, such as `claude-opus-5-6` |
+| `FACTORY_FAKE_SCENARIO`            | repository variable | What the fake agent does; other agents ignore it | `success`, `failed-checks`, `refused-change` or `calls-relay`                                                                      |
+| `FACTORY_AGENT_TIME_LIMIT_MINUTES` | repository variable | Time after which the agent is stopped            | Whole number from `1` to `60`                                                                                                      |
+
+A run checks these settings first. If one is missing or invalid, it stops, names the setting in its log and leaves the label on the ticket.
+
+### Changing the agent or the model
+
+To change the agent, the model or a limit, change its value on GitHub. It applies to runs that start afterwards. If you change between Gemini and Claude, change `FACTORY_AGENT`, `FACTORY_MODEL` and `FACTORY_MODEL_KEY` together.
+
+### The spend limit
+
+The spend limit is a secret because logs are public and GitHub hides only secrets in them. GitHub hides exact matches of the stored text, which explains its format:
+
+- A short value such as a single digit would be hidden everywhere it occurs and make logs unreadable.
+- A tool may print a value ending in `0` without that digit, so it would no longer match and would be visible.
+
+The spend limit is an estimate and can be exceeded:
+
+- **Gemini**: the relay adds up what each answer used, sub-agents included, with the prices in `scripts/factory/relay/prices.ts`. It compares the sum before each call and lets at most 8 paid calls run at once, so a run can exceed the limit by what 8 calls cost. Each of them can be as large as the model allows, so with a small limit the excess can be larger than the limit itself. A model without a price there is refused as a setting. When Google changes a price, change that file.
+- **Claude**: Claude Code compares its own estimate after each answer of the model. Reviews by sub-agents count, too.
+
+The monthly spend limit is set only at Google or in the Claude Console. GitHub does not know it. In the Console it is certain. Google's cap and prepaid credit react about 10 minutes late, so they limit the damage and are not exact.
+
+### The time limit
+
+The agent can get less time than `FACTORY_AGENT_TIME_LIMIT_MINUTES` says. The agent stage ends 70 minutes after the job began, and the last 19 of them are reserved for saving the commits and running the checks. The agent gets what is left after building the image and installing the dependencies, so a value close to `60` is probably never fully used. The ticket says so if this stopped the agent.
+
+## Runs on the Mac
+
+None of the settings above apply here. There is little to choose, so that a run cannot cost money by mistake:
+
+| What                        | Value                                                                             | Where to change it                                                   |
+| --------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Agent and model             | `agy` with `gemini-helium-high`                                                   | `LOGIN_MODEL` in `scripts/factory/login/agy.ts`, with a PR           |
+| Time limit of the agent     | 60 minutes                                                                        | `AGENT_LIMIT_MINUTES` in `scripts/factory/time-limits.ts`, with a PR |
+| Limit of the costs          | The quota of the subscription. A run starts only if the account has no AI credits | Nowhere: `agy` does not say whether it would spend credits           |
+| How often it looks for work | Every minute; every half hour after a run that could not start                    | `scripts/factory/watch-tickets.ts`, with a PR                        |
+| Container program           | Podman if it is installed, otherwise Docker                                       | The variable `FACTORY_ENGINE`, only for commands you start yourself  |
+| Key of the GitHub App       | In the macOS keychain, as `k-bot-factory-app`                                     | `github-app.ts`, see [setup](setup.md#8-set-up-the-mac)              |
+| Google login                | In the volume `k-bot-factory-login`, which only `agy`'s container gets            | `google-login.ts sign-in`, `check` or `revoke`                       |
+
+To sign in with another account, end the login first with `google-login.ts revoke`.
+
+## Both
+
+These are files in this repo. Agents may not change them, so each change needs a PR of your own.
+
+| What                                            | File                                                                      |
+| ----------------------------------------------- | ------------------------------------------------------------------------- |
+| Whose tickets and labels count                  | `scripts/factory/trusted-authors.json`                                    |
+| What the agent is told to do                    | `scripts/factory/run-prompt.md`                                           |
+| Which files agents may not change               | `scripts/factory/refused-changes.ts`, and `package-rules.ts` for packages |
+| Which hosts an agent on GitHub may reach        | `scripts/factory/agents.ts`                                               |
+| Which hosts `agy` may reach with a Google login | `scripts/factory/login/hosts.ts`                                          |
+| Prices for the spend limit                      | `scripts/factory/relay/prices.ts`                                         |
+
+After a new version of `agy` or a change in `.devcontainer/factory/login/`, check on the Mac that the login is still protected. Go on only if it says `PASSED`:
+
+```bash
+node scripts/factory/build-image.ts
+node scripts/factory/check-login.ts
+```
+
+The factory image adds to the Agent Dev Container's image what is in `.devcontainer/factory/`: a firewall that allows only the hosts each container is started with, Chromium, Google's agent CLI `agy`, and settings that let Claude Code run without permission checks. The version of `agy` is in `agy-version` there, with the SHA-256 of its downloads in `agy-checksums`; if a download does not match, the build fails, whatever the agent. `install-agy.sh` says how to change both. The version of Claude Code is in `claude-code-version`; those of Repowise and Playwright are the project's own.

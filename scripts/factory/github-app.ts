@@ -33,7 +33,7 @@ function readKey(): AppKey {
     stored = security("", "find-generic-password", "-s", KEYCHAIN_ITEM, "-w");
   } catch (error) {
     throw new Error(
-      "The key of the GitHub App could not be read from the keychain. docs/software-factory.md says how to store it.",
+      "The key of the GitHub App could not be read from the keychain. docs/software-factory/setup.md says how to store it.",
       { cause: error },
     );
   }
