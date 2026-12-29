@@ -15,6 +15,9 @@ codeload.github.com
 # npm registry
 registry.npmjs.org
 
+# fal.ai
+fal.ai
+
 # Not allowlisted on purpose: Playwright browser downloads (cdn.playwright.dev redirects to
 # storage.googleapis.com, i.e. all of Google Cloud Storage). `scripts/agent-container browsers`
 # fetches them outside this firewall instead.
