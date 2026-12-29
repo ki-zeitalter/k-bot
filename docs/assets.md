@@ -10,6 +10,37 @@ Put raw originals into `assets-raw/`. Git ignores that folder, and you can delet
 
 After adding, changing or removing an asset, run `npm run assets:credits`. It builds [CREDITS.md](../CREDITS.md) from all `asset.json` files.
 
+## Preparing a model
+
+One command turns a raw model, whether generated, handmade or third-party, into the file for the game:
+
+```sh
+npm run assets:prepare -- assets-raw/crate.glb assets/supply-crate/supply-crate.glb --turn=-90 --height=1.2
+```
+
+It reads GLB and glTF files. The result is one GLB file that stands on the origin, with meshopt compression and WebP textures of at most 1024 pixels.
+
+| Option                      | Meaning                                                                                                      | Without it                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `--turn=<degrees>`          | Turns the model so that it faces +Z. Seen from above, positive angles turn counterclockwise                  | not turned                              |
+| `--height=<metres>`         | Scales the model to this height. Generators often deliver a size of about 1, whatever the model shows        | keeps its size, read as metres          |
+| `--triangles=<budget>`      | Simplifies the model to at most this many triangles                                                          | 15,000 with a skeleton, 5,000 without   |
+| `--idle`, `--walk`, `--run` | The file with the clip of this name. If it has several clips, add the name of one: `--run=moves.glb#Running` | keeps a clip that already has this name |
+
+**The angle** cannot be detected, so look at a picture of the model first. A model that faces +X needs `--turn=-90`, one that faces -X needs `--turn=90`, and one that faces -Z needs `--turn=180`.
+
+**Clips** from several files are combined into one model. Their skeletons must be the same, so clips of another character are refused, even if its joints have the same names. All other clips are left out, and the command names them. This is how an android gets both of its clips:
+
+```sh
+npm run assets:prepare -- assets-raw/walking.glb assets/android/android.glb --walk=assets-raw/walking.glb --run=assets-raw/running.glb
+```
+
+**Before rigging**, a model must already face +Z, because the rigger expects it. This command only turns it, without preparing it. It does not take models that already have a skeleton.
+
+```sh
+npm run assets:turn -- assets-raw/android.glb assets-raw/android-turned.glb --turn=-90
+```
+
 ## `asset.json`
 
 ```json
@@ -60,12 +91,16 @@ A generated asset that somebody reworked still counts as generated, and `changes
 - `CREDITS.md` is out of date
 - a file is over 1 MB, or 2 MB for music (1 MB is 1024 × 1024 bytes)
 - a third-party asset has a licence other than CC0, CC BY or CC BY-NC-SA
+- a model has more than 15,000 triangles, or a texture over 1024 pixels
+- a model is not a GLB file, or does not load
+- a model has clips other than `idle`, `walk` and `run`, or more than 4 joints per vertex
+- a model does not stand on the origin, with the middle of its bottom at most 1 cm away
 
-It warns when all assets together pass 200 MB.
+It warns when a model without a skeleton has more than 5,000 triangles, and when all assets together pass 200 MB.
 
 ## Exceptions
 
-`assets/exceptions.json` lists the exceptions to the last two limits. The code owner decides on them; changes by the factory's agents to this list or to the check in `scripts/assets/` are [refused](software-factory.md#what-agents-may-not-change).
+`assets/exceptions.json` lists the exceptions to the limits for file size, licences, triangles and texture size. The code owner decides on them; changes by the factory's agents to this list or to the check in `scripts/assets/` are [refused](software-factory.md#what-agents-may-not-change).
 
 ```json
 [
@@ -77,4 +112,4 @@ It warns when all assets together pass 200 MB.
 ]
 ```
 
-`asset` is the name of the folder, and `limit` is `file size` or `licence`. All three fields are required.
+`asset` is the name of the folder, and `limit` is `file size`, `licence`, `triangles` or `texture size`. All three fields are required.

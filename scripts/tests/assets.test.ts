@@ -1,18 +1,7 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  truncateSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { describe, expect, test as baseTest } from "vitest";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect } from "vitest";
+import { test } from "./asset-project.ts";
 
 /** A complete `asset.json` for each origin. */
 const GENERATED = {
@@ -48,60 +37,6 @@ const THIRD_PARTY = {
   creditLine: "Metal door by Jo Doe",
   source: "https://example.com/door",
 };
-
-/** A project folder of its own for each test, in which the commands run as real processes. */
-function createProject() {
-  const folder = mkdtempSync(join(tmpdir(), "assets-test-"));
-
-  /** Writes a file: an object as JSON, a number as an empty file of that many bytes. */
-  function write(path: string, content: string | number | object) {
-    const file = join(folder, path);
-    mkdirSync(dirname(file), { recursive: true });
-    if (typeof content === "number") {
-      writeFileSync(file, "");
-      truncateSync(file, content);
-    } else {
-      writeFileSync(
-        file,
-        typeof content === "string" ? content : JSON.stringify(content),
-      );
-    }
-  }
-
-  async function run(command: "check" | "credits") {
-    const script = fileURLToPath(
-      new URL(`../assets/${command}.ts`, import.meta.url),
-    );
-    const child = spawn(process.execPath, [script], { cwd: folder });
-    let output = "";
-    child.stdout.on("data", (data) => (output += String(data)));
-    child.stderr.on("data", (data) => (output += String(data)));
-    await once(child, "close");
-    return { status: child.exitCode, output };
-  }
-
-  return {
-    folder,
-    write,
-    run,
-    addAsset(name: string, data: object, size = 10) {
-      write(`assets/${name}/asset.json`, data);
-      write(`assets/${name}/${name}.bin`, size);
-    },
-    readCredits: () => readFileSync(join(folder, "CREDITS.md"), "utf8"),
-    hasCredits: () => existsSync(join(folder, "CREDITS.md")),
-  };
-}
-
-const test = baseTest.extend<{ project: ReturnType<typeof createProject> }>({
-  project: async ({ onTestFinished }, use) => {
-    const project = createProject();
-    onTestFinished(() => {
-      rmSync(project.folder, { recursive: true, force: true });
-    });
-    await use(project);
-  },
-});
 
 describe("the check of asset.json", { concurrent: true }, () => {
   test("passes with no assets at all", async ({ project }) => {

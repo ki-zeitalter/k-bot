@@ -3,7 +3,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isObject } from "../factory/json-files.ts";
 
-export const LIMITS = ["file size", "licence"] as const;
+export const LIMITS = [
+  "file size",
+  "licence",
+  "triangles",
+  "texture size",
+] as const;
 
 export type Limit = (typeof LIMITS)[number];
 type Exception = { asset: string; limit: Limit; reason: string };

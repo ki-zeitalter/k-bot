@@ -24,6 +24,7 @@ import {
   type Limit,
 } from "./exceptions.ts";
 import { isAllowedForThirdParty } from "./licences.ts";
+import { checkModel, type ModelReport } from "./model-check.ts";
 
 const MB = 1024 ** 2;
 const MAX_MB = 1;
@@ -57,6 +58,16 @@ function findFileProblems({ name, files }: AssetFolder): string[] {
   return problems;
 }
 
+const isModelFile = (path: string) => /\.glb$/i.test(path);
+
+function findFormatProblems({ files, data }: AssetFolder): string[] {
+  if (data?.kind !== "model") return [];
+  return files
+    .map(({ path }) => path)
+    .filter((path) => !isReference(path) && !isModelFile(path))
+    .map((path) => `${path}: a model must be a GLB file`);
+}
+
 function findSizeProblems({ files, data }: AssetFolder): string[] {
   return files.flatMap(({ path, size }) => {
     const max =
@@ -75,10 +86,31 @@ function findLicenceProblems({ name, data }: AssetFolder): string[] {
   ];
 }
 
+const allFolders = readAssetFolders();
+
+/** By the path of the file. */
+const models = new Map<string, ModelReport>();
+for (const { path } of allFolders.flatMap(({ files }) => files))
+  if (isModelFile(path)) models.set(path, await checkModel(path));
+
+/** What the check of the models found in this folder, one line each. */
+function listFromModels(
+  { files }: AssetFolder,
+  select: (report: ModelReport) => string[],
+): string[] {
+  return files.flatMap(({ path }) => {
+    const report = models.get(path);
+    return report ? select(report).map((line) => `${path}: ${line}`) : [];
+  });
+}
+
 /** The hard limits, which only an exception lifts. */
 const LIMIT_CHECKS: Record<Limit, (folder: AssetFolder) => string[]> = {
   "file size": findSizeProblems,
   licence: findLicenceProblems,
+  triangles: (folder) => listFromModels(folder, (model) => model.triangles),
+  "texture size": (folder) =>
+    listFromModels(folder, (model) => model.textureSizes),
 };
 
 function findLimitProblems(folders: AssetFolder[]): string[] {
@@ -107,17 +139,23 @@ function warnAboutTotal(folders: AssetFolder[]) {
     );
 }
 
-const folders = readAssetFolders();
 const problems = [
   ...listStrayFiles([basename(EXCEPTIONS_FILE), "LICENSE"]).map(
     (path) => `${path}: belongs into the folder of an asset`,
   ),
-  ...listDataProblems(folders),
-  ...folders.flatMap(findFileProblems),
-  ...findLimitProblems(folders),
-  ...findCreditsProblems(folders),
+  ...listDataProblems(allFolders),
+  ...allFolders.flatMap(findFileProblems),
+  ...allFolders.flatMap(findFormatProblems),
+  ...allFolders.flatMap((folder) =>
+    listFromModels(folder, (model) => model.problems),
+  ),
+  ...findLimitProblems(allFolders),
+  ...findCreditsProblems(allFolders),
 ];
-warnAboutTotal(folders);
+warnAboutTotal(allFolders);
+for (const folder of allFolders)
+  for (const line of listFromModels(folder, (model) => model.warnings))
+    console.warn(`Warning: ${line}`);
 for (const problem of problems) console.error(problem);
 if (problems.length > 0) process.exitCode = 1;
-else console.log(`Assets checked: ${folders.length}`);
+else console.log(`Assets checked: ${allFolders.length}`);
