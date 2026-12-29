@@ -11,7 +11,7 @@
 #   scripts/agent-container claude     run Claude Code inside the container (args are passed on)
 #   scripts/agent-container shell      open a shell inside the container
 #   scripts/agent-container verify     check that the isolation works
-#   scripts/agent-container down       stop the container (logins and dependencies are kept)
+#   scripts/agent-container down       stop the container (logins, fal.ai key and limits, dependencies are kept)
 #
 # Environment: AGENT_ENGINE=podman|docker (default: podman if installed, else docker).
 #              AGENT_DEV_PORT=<port>     host port for the Vite dev server (default: 5173).
@@ -162,19 +162,25 @@ cmd_setup() {
     echo "Setup done. Next: scripts/agent-container gh-login"
 }
 
-# Without a terminal in the container, the host's terminal would show the secret as it is typed.
-require_hidden_input() {
+# Call it before asking for a secret. The prompt in the container hides the input only once it has
+# started; until then, and without a terminal in the container, the host's terminal would show it.
+hide_input() {
     if [[ -t 0 && ! -t 1 ]]; then
         echo "Interactive login requires terminal stdout; rerun without output redirection." >&2
         exit 1
+    fi
+    if [[ -t 0 ]]; then
+        TERMINAL_SETTINGS=$(stty -g)
+        trap 'stty "$TERMINAL_SETTINGS"' EXIT
+        stty -echo
     fi
 }
 
 cmd_gh_login() {
     require_running
+    hide_input
     echo "Paste your fine-grained PAT for github.com (only repository $GITHUB_REPO;"
     echo "Contents, Issues, Pull requests: read/write; Commit statuses, Actions: read; at most 90 days)."
-    require_hidden_input
     in_container bash -euo pipefail -c '
         read -r -s -p "Token: " token
         echo
@@ -187,7 +193,7 @@ cmd_gh_login() {
 # The fal.ai key and the spending limits live in ~/.config/fal of the container, a volume of their
 # own: `key`, and `limits.json` with {"default": <USD>, "branches": {"<branch>": <USD>}}.
 require_fal_volume() {
-    if ! in_container bash -c '[[ -d ~/.config/fal ]]'; then
+    if ! in_container bash -c '[[ -d ~/.config/fal ]]' < /dev/null; then # the input is for the prompts
         echo "The container has no volume for the fal.ai key yet. Recreate it with: scripts/agent-container up" >&2
         exit 1
     fi
@@ -204,7 +210,7 @@ save_fal_limit() { # save_fal_limit <amount> [branch]; without a branch, the def
     in_container bash -euo pipefail -c '
         cd ~/.config/fal
         umask 077
-        [[ -f limits.json ]] || echo "{\"branches\":{}}" > limits.json
+        [[ -s limits.json ]] || echo "{\"branches\":{}}" > limits.json
         jq --argjson amount "$1" --arg branch "${2:-}" \
             "if \$branch == \"\" then .default = \$amount else .branches[\$branch] = \$amount end" \
             limits.json > limits.json.new
@@ -214,11 +220,11 @@ save_fal_limit() { # save_fal_limit <amount> [branch]; without a branch, the def
 
 cmd_fal_login() {
     require_running
-    require_hidden_input
     require_fal_volume
     local limit=
     read -r -p "Default spending limit per branch in US dollars: " limit || true
     require_amount "$limit"
+    hide_input
     echo "Paste your fal.ai key from https://fal.ai/dashboard/keys (only API permissions, at most 90 days)."
     # Read inside the container, so that the key never is an argument of a process.
     in_container bash -euo pipefail -c '

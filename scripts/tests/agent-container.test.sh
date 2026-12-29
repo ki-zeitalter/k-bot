@@ -203,14 +203,18 @@ expect "keeps a hook that is not ours and warns" \
 
 echo "fal.ai key and limits (scripts/agent-container fal-login, fal-limit)"
 # The fake engine runs `exec ... bash` right here, with a home directory that stands in
-# for the container's. It logs the arguments of every process that the script starts through it.
+# for the container's. Like a real client, it takes all input that `exec -i` is given. It logs the arguments of every process that the script starts through it.
 FAL_HOME=$TMP/fal-home FAL_DIR=$TMP/fal-home/.config/fal FAL_KEY_SAMPLE=1234-abcd:s3cr3t
 mock fake-fal-engine 'printf "%s\n" "$*" >> "$ENGINE_LOG"
 case "$1" in
     inspect) echo true ;;
     exec)
+        [[ "$2" == -i ]] && input=1
         while [[ $# -gt 0 && "$1" != bash ]]; do shift; done
-        [[ $# -eq 0 ]] || HOME=$FAL_HOME exec "$@" ;;
+        [[ $# -eq 0 ]] || HOME=$FAL_HOME "$@"
+        status=$?
+        [[ -z "${input:-}" ]] || cat > /dev/null
+        exit $status ;;
 esac'
 run_fal() { # run_fal <stdin> <args...>
     local input=$1; shift
@@ -221,6 +225,9 @@ run_fal() { # run_fal <stdin> <args...>
     ERR=$(cat "$TMP/stderr")
 }
 limits_are() { [[ "$(jq -cS . "$FAL_DIR/limits.json")" == "$1" ]]; }
+refused_and_unchanged() {
+    [[ "$STATUS" -ne 0 && "$(cat "$FAL_DIR/key")" == "$FAL_KEY_SAMPLE" ]] && limits_are '{"branches":{},"default":5}'
+}
 key_is_secret() { ! has s3cr3t <(printf '%s\n' "$OUT" "$ERR") && ! has s3cr3t "$TMP/engine.log"; }
 
 run_fal "5"$'\n'"$FAL_KEY_SAMPLE"$'\n' fal-login
@@ -235,11 +242,11 @@ expect "fal-login shows the key neither in its output nor in arguments" key_is_s
 for bad in '' 'two words'; do
     run_fal "7"$'\n'"$bad"$'\n' fal-login
     expect "fal-login refuses the key '$bad' and keeps what is stored" \
-        test "$STATUS" -ne 0 -a "$(cat "$FAL_DIR/key" 2>/dev/null)" = "$FAL_KEY_SAMPLE" -a "$(jq .default "$FAL_DIR/limits.json" 2>/dev/null)" = 5
+        refused_and_unchanged
 done
 run_fal "lots"$'\n'"other:key"$'\n' fal-login
 expect "fal-login refuses a limit that is not an amount and keeps what is stored" \
-    test "$STATUS" -ne 0 -a "$(cat "$FAL_DIR/key" 2>/dev/null)" = "$FAL_KEY_SAMPLE" -a "$(jq .default "$FAL_DIR/limits.json" 2>/dev/null)" = 5
+    refused_and_unchanged
 
 run_fal '' fal-limit feature/crate 12.25
 expect "fal-limit sets the limit of one branch" test "$STATUS" -eq 0
@@ -263,6 +270,9 @@ run_fal "8"$'\n'"5678-ef:n3w"$'\n' fal-login
 expect "a new fal-login replaces key and default limit" \
     test "$STATUS" -eq 0 -a "$(cat "$FAL_DIR/key")" = 5678-ef:n3w
 expect "a new fal-login keeps the limits of branches" limits_are '{"branches":{"feature/crate":20,"other":0},"default":8}'
+: > "$FAL_DIR/limits.json"
+run_fal '' fal-limit feature/crate 5
+expect "fal-limit replaces an empty file" limits_are '{"branches":{"feature/crate":5}}'
 rm -rf "$FAL_HOME"
 run_fal '' fal-limit feature/crate 5
 expect "fal-limit says to run up when the container has no volume for the key yet" \
