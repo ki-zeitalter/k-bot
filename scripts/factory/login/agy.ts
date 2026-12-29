@@ -13,7 +13,7 @@ export const isQuotaUsedUp = (usage: string): boolean =>
   /^Gemini Models\s.*\s0%/m.test(usage);
 
 /** The model of runs with a login, as `agy models` lists it. */
-export const LOGIN_MODEL = "gemini-neon-high";
+export const LOGIN_MODEL = "gemini-4-neon-high";
 
 /**
  * The folders in a repo from which `agy` starts programs by itself, such as hooks and tool servers, as
