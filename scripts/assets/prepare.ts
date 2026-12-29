@@ -26,7 +26,6 @@ import {
   parseNumber,
   refuseToOverwrite,
   runCommand,
-  saveModel,
   UsageError,
 } from "./command.ts";
 import {
@@ -36,7 +35,7 @@ import {
   MAX_TRIANGLES,
 } from "./model-check.ts";
 import { combineClips, parseSource } from "./model-clips.ts";
-import { readModel } from "./model-files.ts";
+import { readModel, writeModel } from "./model-files.ts";
 import {
   countTriangles,
   isRigged,
@@ -186,6 +185,6 @@ await runCommand(USAGE, async () => {
     }),
     meshopt({ encoder: MeshoptEncoder, level: "medium" }),
   );
-  await saveModel(output, model);
+  await writeModel(output, model);
   console.log(describeModel(output, model));
 });

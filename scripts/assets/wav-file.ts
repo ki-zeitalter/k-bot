@@ -1,16 +1,36 @@
 import { readFileSync } from "node:fs";
+import type { SoundSamples } from "./sound-samples.ts";
 
-/** Samples from -1 to 1, one array per channel. */
-export type Samples = { sampleRate: number; channels: Float32Array[] };
+/** Reads the number at an offset, from -1 to 1. */
+type NumberReader = (data: Buffer, offset: number) => number;
 
-/** The codes that a WAV file uses for its format. */
-const PCM = 1;
-const FLOAT = 3;
-/** The real code comes later in the header. */
+const readInteger =
+  (bits: number): NumberReader =>
+  (data, offset) =>
+    data.readIntLE(offset, bits / 8) / 2 ** (bits - 1);
+
+/** By the format's code in the file and its bits: 1 means PCM, 3 means floating point. */
+const READERS: Partial<Record<string, NumberReader>> = {
+  // Only 8 bits have no sign.
+  "1/8": (data, offset) => (data.readUInt8(offset) - 128) / 128,
+  "1/16": readInteger(16),
+  "1/24": readInteger(24),
+  "1/32": readInteger(32),
+  "3/32": (data, offset) => data.readFloatLE(offset),
+  "3/64": (data, offset) => data.readDoubleLE(offset),
+};
+
+/** This code says that the real one comes later in the header. */
 const EXTENSIBLE = 0xfffe;
 
 /** The parts of the file by name, the first one of each. */
-function readChunks(file: Buffer): Map<string, Buffer> {
+function readChunks(path: string): Map<string, Buffer> {
+  const file = readFileSync(path);
+  if (
+    file.toString("latin1", 0, 4) !== "RIFF" ||
+    file.toString("latin1", 8, 12) !== "WAVE"
+  )
+    throw new Error(`${path} is not a WAV file`);
   const chunks = new Map<string, Buffer>();
   let offset = 12;
   while (offset + 8 <= file.length) {
@@ -24,45 +44,14 @@ function readChunks(file: Buffer): Map<string, Buffer> {
   return chunks;
 }
 
-/** How to read one sample at an offset. */
-function chooseReader(
-  code: number,
-  bits: number,
-): ((data: Buffer, offset: number) => number) | undefined {
-  if (code === FLOAT && bits === 32)
-    return (data, offset) => data.readFloatLE(offset);
-  if (code === FLOAT && bits === 64)
-    return (data, offset) => data.readDoubleLE(offset);
-  // Only 8 bits have no sign.
-  if (code === PCM && bits === 8)
-    return (data, offset) => (data.readUInt8(offset) - 128) / 128;
-  if (code === PCM && [16, 24, 32].includes(bits))
-    return (data, offset) => data.readIntLE(offset, bits / 8) / 2 ** (bits - 1);
-  return undefined;
-}
-
-export function readWav(path: string): Samples {
-  const file = readFileSync(path);
-  if (
-    file.toString("latin1", 0, 4) !== "RIFF" ||
-    file.toString("latin1", 8, 12) !== "WAVE"
-  )
-    throw new Error(`${path} is not a WAV file`);
-  const chunks = readChunks(file);
-  const format = chunks.get("fmt ");
-  const data = chunks.get("data");
-  if (!format || format.length < 16 || !data)
-    throw new Error(`${path} is damaged: it lacks its format or its samples`);
-
+function parseFormat(path: string, format: Buffer) {
   const count = format.readUInt16LE(2);
   const sampleRate = format.readUInt32LE(4);
   const bits = format.readUInt16LE(14);
-  const shortCode = format.readUInt16LE(0);
-  const code =
-    shortCode === EXTENSIBLE && format.length >= 26
-      ? format.readUInt16LE(24)
-      : shortCode;
-  const read = chooseReader(code, bits);
+  const isExtensible =
+    format.readUInt16LE(0) === EXTENSIBLE && format.length >= 26;
+  const code = format.readUInt16LE(isExtensible ? 24 : 0);
+  const read = READERS[`${code}/${bits}`];
   if (!read)
     throw new Error(
       `${path} has an unsupported format (code ${code}, ${bits} bits), save it as PCM with 16 or 24 bits`,
@@ -70,9 +59,18 @@ export function readWav(path: string): Samples {
   if (count !== 1 && count !== 2)
     throw new Error(`${path} has ${count} channels, only 1 or 2 are supported`);
   if (sampleRate === 0) throw new Error(`${path} has a sample rate of 0`);
+  return { count, sampleRate, bytes: bits / 8, read };
+}
 
-  const bytes = bits / 8;
+export function readWav(path: string): SoundSamples {
+  const chunks = readChunks(path);
+  const format = chunks.get("fmt ");
+  const data = chunks.get("data");
+  if (!format || format.length < 16 || !data)
+    throw new Error(`${path} is damaged: it lacks its format or its samples`);
+  const { count, sampleRate, bytes, read } = parseFormat(path, format);
   const length = Math.floor(data.length / (bytes * count));
+  if (length === 0) throw new Error(`${path} contains no samples`);
   return {
     sampleRate,
     channels: Array.from({ length: count }, (_channel, channel) =>

@@ -1,7 +1,8 @@
 // What can be measured about a sound, for agents, who cannot hear it.
-import type { Samples } from "./wav-file.ts";
+import { lengthOf, type SoundSamples } from "./sound-samples.ts";
 
 const toDecibels = (amplitude: number) => 20 * Math.log10(amplitude);
+const powerToDecibels = (power: number) => 10 * Math.log10(power);
 
 /** Quieter than this, a sound counts as silence. */
 const SILENCE = 10 ** (-60 / 20);
@@ -23,7 +24,7 @@ function measurePower(channels: Float32Array[], start: number, end: number) {
   return mean(powers);
 }
 
-export function measurePeak({ channels }: Samples): number {
+export function measurePeak({ channels }: SoundSamples): number {
   let peak = 0;
   for (const channel of channels)
     for (const value of channel) peak = Math.max(peak, Math.abs(value));
@@ -69,23 +70,27 @@ function applyFilter(samples: Float32Array, { b, a }: Filter): Float32Array {
   });
 }
 
-const toLoudness = (power: number) => -0.691 + 10 * Math.log10(power);
+const toLoudness = (power: number) => -0.691 + powerToDecibels(power);
 
-/** The integrated loudness of ITU-R BS.1770 in LUFS. Pauses do not count. */
-export function measureLoudness({ sampleRate, channels }: Samples): number {
+/** The integrated loudness of ITU-R BS.1770 in LUFS. Pauses do not count. Missing if all is quiet. */
+export function measureLoudness(sound: SoundSamples): number | undefined {
+  const { sampleRate, channels } = sound;
   const filters = createLoudnessFilters(sampleRate);
   const heard = channels.map((channel) => filters.reduce(applyFilter, channel));
-  const length = heard[0]?.length ?? 0;
-  // The standard measures blocks of 0.4 s. A shorter sound is one block.
+  // The standard measures blocks of 0.4 s, one every 0.1 s. A shorter sound is one block.
+  const length = lengthOf(sound);
   const block = Math.min(length, Math.round(0.4 * sampleRate));
-  const step = Math.round(0.1 * sampleRate);
-  const powers: number[] = [];
-  for (let start = 0; start + block <= length; start += step)
-    powers.push(
-      // The standard adds up the channels.
-      measurePower(heard, start, start + block) * channels.length,
-    );
-  const audible = powers.filter((power) => toLoudness(power) > -70);
+  const distance = Math.round(0.1 * sampleRate);
+  const starts: number[] = [];
+  for (let start = 0; start < length - block; start += distance)
+    starts.push(start);
+  // The standard leaves out a rest at the end, but a short sound may have its loudest part there.
+  starts.push(length - block);
+  const audible = starts
+    // The standard adds up the channels.
+    .map((start) => measurePower(heard, start, start + block) * channels.length)
+    .filter((power) => toLoudness(power) > -70);
+  if (audible.length === 0) return undefined;
   const gate = toLoudness(mean(audible)) - 10;
   return toLoudness(mean(audible.filter((power) => toLoudness(power) > gate)));
 }
@@ -93,7 +98,7 @@ export function measureLoudness({ sampleRate, channels }: Samples): number {
 const isAudible = (value: number) => Math.abs(value) > SILENCE;
 
 /** The first and the last sample that are not silent. Missing if all are. */
-function findAudible({ channels }: Samples) {
+function findAudible({ channels }: SoundSamples) {
   const starts = channels
     .map((channel) => channel.findIndex(isAudible))
     .filter((index) => index >= 0);
@@ -107,36 +112,55 @@ function findAudible({ channels }: Samples) {
 }
 
 /** Seconds of silence at both ends. Missing if there is nothing else. */
-export function measureSilence(sound: Samples) {
+export function measureSilence(sound: SoundSamples) {
   const audible = findAudible(sound);
   if (!audible) return undefined;
-  const length = sound.channels[0]?.length ?? 0;
   return {
     start: audible.first / sound.sampleRate,
-    end: (length - 1 - audible.last) / sound.sampleRate,
+    end: (lengthOf(sound) - 1 - audible.last) / sound.sampleRate,
   };
 }
 
-/** A fade-out ends at least this much below the level of the whole sound, in dB. */
+/** This much below the level of the whole sound, in dB, a part of it seems to be over. */
 const FADED = 20;
 
+/** The level of the sound without the silence around it, in dB. */
+function measureLevel(sound: SoundSamples): number {
+  const { first, last } = findAudible(sound) ?? { first: 0, last: 0 };
+  return powerToDecibels(measurePower(sound.channels, first, last + 1));
+}
+
+/** The levels of all parts of this length, in dB. Silence has the same level everywhere. */
+function measureLevels(sound: SoundSamples, seconds: number): number[] {
+  const length = Math.round(seconds * sound.sampleRate);
+  const count = Math.max(1, Math.floor(lengthOf(sound) / length));
+  return Array.from({ length: count }, (_level, index) => {
+    const start = index * length;
+    const power = measurePower(sound.channels, start, start + length);
+    return powerToDecibels(Math.max(power, SILENCE ** 2));
+  });
+}
+
 /** Where the sound becomes quieter for the last time, if it ends quietly, in seconds. */
-export function findFadeOut(sound: Samples) {
+export function findFadeOut(sound: SoundSamples) {
   const { sampleRate, channels } = sound;
   const audible = findAudible(sound);
   if (!audible) return undefined;
   const end = audible.last + 1;
-  const measure = (from: number, to: number) =>
-    10 * Math.log10(measurePower(channels, from, to));
-  const level = measure(audible.first, end);
   // Long enough for a whole period of a low hum.
-  const step = Math.round(0.02 * sampleRate);
-  if (measure(end - step, end) > level - FADED) return undefined;
-  let start = end - step;
-  while (start > audible.first && measure(start - step, start) < level - 3)
-    start -= step;
-  // Every sound that stops at once takes a moment.
-  if (end - start < 0.1 * sampleRate) return undefined;
+  const part = Math.round(0.02 * sampleRate);
+  const measure = (from: number) =>
+    powerToDecibels(measurePower(channels, from, from + part));
+  const level = measureLevel(sound);
+  if (measure(end - part) > level - FADED) return undefined;
+  let start = end - part;
+  let faded = start;
+  while (start > audible.first && measure(start - part) < level - 3) {
+    start -= part;
+    if (measure(start) < level - FADED) faded = start;
+  }
+  // A sound that stops at once takes a moment, too, and may leave a faint noise.
+  if (faded - start < 0.05 * sampleRate) return undefined;
   return { start: start / sampleRate, end: end / sampleRate };
 }
 
@@ -170,34 +194,56 @@ function hasClick(channel: Float32Array, sampleRate: number): boolean {
   return atSeam > 2 * usual && atSeam > 0.01 * peak;
 }
 
-/** Shorter pauses are only a wave that starts at 0. */
-const SHORT_PAUSE = 0.01;
+/** Lengths of the pauses, in seconds: at the seam of a loop, and the longest one elsewhere. */
+function measurePauses(sound: SoundSamples) {
+  const seconds = 0.01;
+  const level = measureLevel(sound);
+  const levels = measureLevels(sound, seconds);
+  const isPause = (part: number) =>
+    part < level - FADED || part <= toDecibels(SILENCE);
+  const first = levels.findIndex((part) => !isPause(part));
+  const last = levels.findLastIndex((part) => !isPause(part));
+  let longest = 0;
+  let current = 0;
+  for (const part of levels.slice(first, last + 1)) {
+    current = isPause(part) ? current + 1 : 0;
+    longest = Math.max(longest, current);
+  }
+  return {
+    atSeam: (first + levels.length - 1 - last) * seconds,
+    elsewhere: longest * seconds,
+  };
+}
 
-/** Largest difference in level, in dB, that a loop may have between its end and its start. */
-const MAX_STEP = 3;
+/** How much louder the start of a loop is than its end, and the largest such change elsewhere, in dB. */
+function measureChanges(sound: SoundSamples) {
+  const levels = measureLevels(sound, 0.05);
+  const changes = levels
+    .slice(1)
+    .map((level, index) => Math.abs(level - (levels[index] ?? level)));
+  return {
+    atSeam: (levels[0] ?? 0) - (levels.at(-1) ?? 0),
+    elsewhere: Math.max(0, ...changes),
+  };
+}
 
-/** What a player would notice when the sound starts again after its end. */
-export function findLoopProblems(sound: Samples): string[] {
-  const { sampleRate, channels } = sound;
-  const silence = measureSilence(sound);
-  const pause = silence ? silence.start + silence.end : 0;
+/**
+ * What a player would notice when the sound starts again after its end. A rhythm has pauses and
+ * sudden changes everywhere, so only what is worse than in the rest of the sound counts.
+ */
+export function findLoopProblems(sound: SoundSamples): string[] {
+  const pauses = measurePauses(sound);
   // The rest says nothing about a sound that has a pause there.
-  if (pause > SHORT_PAUSE) return [`a pause of ${pause.toFixed(2)} s`];
+  if (pauses.atSeam > pauses.elsewhere + 0.02)
+    return [`a pause of ${pauses.atSeam.toFixed(2)} s`];
 
   const problems: string[] = [];
-  const length = channels[0]?.length ?? 0;
-  const part = Math.min(Math.round(0.25 * sampleRate), length);
-  const step =
-    10 *
-    Math.log10(
-      measurePower(channels, length - part, length) /
-        measurePower(channels, 0, part),
-    );
-  if (Math.abs(step) > MAX_STEP)
+  const changes = measureChanges(sound);
+  if (Math.abs(changes.atSeam) > changes.elsewhere + 3)
     problems.push(
-      `the end is ${Math.abs(step).toFixed(1)} dB ${step < 0 ? "quieter" : "louder"} than the start`,
+      `the end is ${Math.abs(changes.atSeam).toFixed(1)} dB ${changes.atSeam > 0 ? "quieter" : "louder"} than the start`,
     );
-  if (channels.some((channel) => hasClick(channel, sampleRate)))
+  if (sound.channels.some((channel) => hasClick(channel, sound.sampleRate)))
     problems.push("a click");
   return problems;
 }

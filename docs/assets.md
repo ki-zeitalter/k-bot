@@ -53,19 +53,19 @@ It reads WAV files with one or two channels. Have the generator deliver WAV, too
 
 The MP3 has 128 kbit/s, or less if it would otherwise pass the limit of 1 MB. `--music` allows 2 MB, for assets of the kind `music`. A sound that is still too large at 64 kbit/s is refused.
 
-The report describes the finished MP3:
+The report describes the finished MP3, only the loop is judged in the raw sound:
 
-| Line     | Meaning                                                                                                                                                                                 |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Length   | With silence                                                                                                                                                                            |
-| Loudness | How loud it seems to people, in LUFS (ITU-R BS.1770), and its highest peak. At a peak of about 0 dB, it may be distorted                                                                |
-| Silence  | At the start and the end: everything below -60 dB                                                                                                                                       |
-| Fade-out | From where on the sound only gets quieter, if its end is at least 20 dB below its average level. A sound that dies away by itself counts, too                                           |
-| Loop     | Whether end and start fit together: no pause over 0.01 s, at most 3 dB between the last and the first 0.25 s, and no click where they meet. Unimportant for a sound that is played once |
+| Line     | Meaning                                                                                                                                                                                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Length   | With silence                                                                                                                                                                                                                                                              |
+| Loudness | How loud it seems to people, in LUFS (ITU-R BS.1770), and its highest peak. At a peak of about 0 dB, it may be distorted                                                                                                                                                  |
+| Silence  | At the start and the end: everything below -60 dB                                                                                                                                                                                                                         |
+| Fade-out | From where on the sound only gets quieter, if its end is at least 20 dB below its average level. A sound that dies away by itself counts, too                                                                                                                             |
+| Loop     | Whether end and start fit together: no pause, no sudden change in level and no click where they meet, unless the rest of the sound has the same, as a rhythm does. More than 20 dB below the average level counts as a pause. Unimportant for a sound that is played once |
 
 A loop that fits by these measures can still sound wrong, for example if its melody breaks off.
 
-The MP3 has no gap of its own: MP3 adds silence at both ends, and the command writes into the file how much of it a player must cut off.
+The MP3 has no gap of its own: MP3 adds silence at both ends, and the command writes into the file how much of it a player must cut off. A sound that fits as a loop is encoded as one, so that it still fits afterwards.
 
 ## `asset.json`
 

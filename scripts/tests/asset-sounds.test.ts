@@ -17,6 +17,9 @@ async function playMp3(path: string) {
   return { channels: channelData.slice(0, isMono ? 1 : 2), sampleRate };
 }
 
+/** Unlike a sine, it is loudest where a loop starts again. */
+const loudAtSeam = (time: number) => 0.5 * Math.cos(2 * Math.PI * 50 * time);
+
 describe("preparing a sound", { concurrent: true }, () => {
   test.for<[string, SoundOptions, number]>([
     ["mono", {}, 44_100],
@@ -53,6 +56,21 @@ describe("preparing a sound", { concurrent: true }, () => {
     },
   );
 
+  test("keeps a loop exact where its end meets its start", async ({
+    project,
+  }) => {
+    project.write("raw/hum.wav", createWav({ wave: loudAtSeam }));
+    await project.run("prepare-sound", "raw/hum.wav", "hum.mp3");
+    const { channels, sampleRate } = await playMp3(project.path("hum.mp3"));
+    for (const samples of channels) {
+      expect(samples).toHaveLength(sampleRate);
+      const errors = samples.map((value, index) =>
+        Math.abs(value - loudAtSeam(index / sampleRate)),
+      );
+      expect(Math.max(...errors)).toBeLessThan(0.05);
+    }
+  });
+
   test.for<[string, number, string[], number]>([
     ["lowers the quality of a long sound", 100, [], 80],
     ["allows more for music", 100, ["--music"], 128],
@@ -88,7 +106,7 @@ describe("preparing a sound", { concurrent: true }, () => {
   test.for<[string, string | Buffer, string, string]>([
     ["is not a WAV file", "ID3", "hum.mp3", "raw/hum.wav is not a WAV file"],
     ["lacks its samples", createWav().subarray(0, 40), "hum.mp3", "damaged"],
-    ["is empty", createWav({ seconds: 0 }), "hum.mp3", "silent"],
+    ["is empty", createWav({ seconds: 0 }), "hum.mp3", "no samples"],
     ["is silent", createWav({ wave: () => 0 }), "hum.mp3", "silent"],
     [
       "has more than two channels",
@@ -119,9 +137,22 @@ const between =
   (start: number, end: number, wave: (time: number) => number) =>
   (time: number) => (time >= start && time < end ? wave(time) : 0);
 
+/** The volume of a soft beat, by the time since its start. */
+const beat = (time: number) => Math.min(1, time / 0.02) * Math.exp(-8 * time);
+
 /** Gets quieter from 1 s on, until it ends after 3 s. */
 const fadingTone = (time: number) =>
   tone(440)(time) * Math.min(1, (3 - time) / 2);
+
+/** After 2 s, it has half the amplitude, which is 6 dB less. */
+const toneToHalfVolume = (time: number) => tone(440)(time) * (1 - time / 4);
+
+/** Two soft beats per second. */
+const rhythm = (time: number) => tone(80, 0.8)(time) * beat(time % 0.5);
+
+/** Stops after 0.5 s and leaves a faint noise. */
+const toneBeforeNoise = (time: number) =>
+  between(0, 0.5, tone(440))(time) + tone(3000, 0.005)(time);
 
 describe("the report on a sound", { concurrent: true }, () => {
   /** The lines of the report by their names. */
@@ -200,7 +231,17 @@ describe("the report on a sound", { concurrent: true }, () => {
       /^from ([\d.]+) s to 3\.00 s$/.exec(found["Fade-out"] ?? "") ?? [];
     expect(Number(start)).toBeGreaterThan(1);
     expect(Number(start)).toBeLessThan(2);
-    expect(found["Loop"]).toMatch(/^does not fit: the end is .+ dB quieter/);
+    expect(found["Loop"]).toMatch(/^does not fit: a pause of 0\.[12]\d s$/);
+  });
+
+  report("compares the levels of end and start", async ({ describeSound }) => {
+    expect(
+      await describeSound({ seconds: 2, wave: toneToHalfVolume }),
+    ).toMatchObject({
+      Loop: expect.stringMatching(
+        /^does not fit: the end is [56]\.\d dB quieter than the start/,
+      ),
+    });
   });
 
   report.for<[string, SoundOptions]>([
@@ -208,6 +249,7 @@ describe("the report on a sound", { concurrent: true }, () => {
     ["high tone", { wave: tone(5000) }],
     ["quiet tone", { wave: tone(100, 0.02) }],
     ["tone on two channels", { wave: tone(440), channels: 2 }],
+    ["short tone", { wave: tone(440), seconds: 0.05 }],
   ])("accepts a %s as a loop", async ([, options], { describeSound }) => {
     expect(await describeSound(options)).toMatchObject({ Loop: "fits" });
   });
@@ -221,6 +263,55 @@ describe("the report on a sound", { concurrent: true }, () => {
     async ([, options], { describeSound }) => {
       expect(await describeSound(options)).toMatchObject({
         Loop: "does not fit: a click",
+      });
+    },
+  );
+
+  report("measures a sound at the very end", async ({ describeSound }) => {
+    const wave = between(0.41, 0.48, tone(997));
+    const { Loudness } = await describeSound({ seconds: 0.48, wave });
+    expect(Loudness).toMatch(/^-\d+\.\d LUFS/);
+  });
+
+  report.for<[string, SoundOptions, string]>([
+    [
+      "fades in and out",
+      {
+        seconds: 4,
+        wave: (time) => tone(440)(time) * Math.min(1, time, 4 - time),
+      },
+      "a pause",
+    ],
+    [
+      "has only faint noise at both ends",
+      {
+        seconds: 2,
+        wave: (time) =>
+          between(0.5, 1.5, tone(440))(time) + tone(3000, 0.002)(time),
+      },
+      "a pause of 1.00 s",
+    ],
+  ])(
+    "finds the gap in a loop that %s",
+    async ([, options, problem], { describeSound }) => {
+      const { Loop } = await describeSound(options);
+      expect(Loop).toContain(`does not fit: ${problem}`);
+    },
+  );
+
+  report("accepts a rhythm as a loop", async ({ describeSound }) => {
+    expect(await describeSound({ seconds: 2, wave: rhythm })).toMatchObject({
+      Loop: "fits",
+    });
+  });
+
+  report(
+    "does not take faint noise after a sound for a fade-out",
+    async ({ describeSound }) => {
+      expect(
+        await describeSound({ seconds: 3, wave: toneBeforeNoise }),
+      ).toMatchObject({
+        "Fade-out": "none",
       });
     },
   );

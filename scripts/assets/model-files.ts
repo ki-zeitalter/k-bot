@@ -1,5 +1,6 @@
 // Reads and writes models as glTF files.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { Logger, NodeIO, type Document } from "@gltf-transform/core";
 import {
   ALL_EXTENSIONS,
@@ -73,5 +74,6 @@ export async function readFinishedModel(path: string): Promise<Document> {
 
 export async function writeModel(path: string, model: Document) {
   const io = await createIO();
+  mkdirSync(dirname(path), { recursive: true });
   await io.write(path, model);
 }

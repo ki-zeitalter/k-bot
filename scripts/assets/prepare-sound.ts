@@ -17,15 +17,20 @@ import {
   measurePeak,
   measureSilence,
 } from "./sound-measures.ts";
-import { readWav, type Samples } from "./wav-file.ts";
+import { lengthOf, type SoundSamples } from "./sound-samples.ts";
+import { readWav } from "./wav-file.ts";
 
 const USAGE =
   "npm run assets:prepare-sound -- <raw.wav> <prepared.mp3> [--music]";
 
 /** In the best quality that the limit allows. */
-async function encodeWithin(megabytes: number, sound: Samples) {
+async function encodeWithin(
+  megabytes: number,
+  sound: SoundSamples,
+  isLoop: boolean,
+) {
   for (const bitrate of BITRATES) {
-    const mp3 = await encodeMp3(sound, bitrate);
+    const mp3 = await encodeMp3(sound, { bitrate, isLoop });
     if (mp3.length <= megabytes * MB) return { mp3, bitrate };
   }
   throw new Error(
@@ -47,16 +52,14 @@ function describeSilence({ start, end }: { start: number; end: number }) {
   );
 }
 
-function describeSound(sound: Samples): string[] {
-  const { sampleRate, channels } = sound;
+function describeSound(sound: SoundSamples, loopProblems: string[]): string[] {
   const silence = measureSilence(sound);
   if (!silence) throw new Error("The sound is silent.");
-  const length = (channels[0]?.length ?? 0) / sampleRate;
+  const loudness = measureLoudness(sound);
   const fade = findFadeOut(sound);
-  const loopProblems = findLoopProblems(sound);
   return [
-    `- Length: ${length.toFixed(2)} s`,
-    `- Loudness: ${measureLoudness(sound).toFixed(1)} LUFS, peak ${measurePeak(sound).toFixed(1)} dB`,
+    `- Length: ${(lengthOf(sound) / sound.sampleRate).toFixed(2)} s`,
+    `- Loudness: ${loudness?.toFixed(1) ?? "below -70"} LUFS, peak ${measurePeak(sound).toFixed(1)} dB`,
     `- Silence: ${describeSilence(silence)}`,
     `- Fade-out: ${fade ? `from ${fade.start.toFixed(2)} s to ${fade.end.toFixed(2)} s` : "none"}`,
     `- Loop: ${loopProblems.length > 0 ? `does not fit: ${loopProblems.join(", ")}` : "fits"}`,
@@ -73,13 +76,16 @@ await runCommand(USAGE, async () => {
 
   const raw = readWav(input);
   if (!measureSilence(raw)) throw new Error(`${input} is silent`);
+  // Encoding blurs the seam of a loop that does not fit, so only the raw sound shows it clearly.
+  const loopProblems = findLoopProblems(raw);
   const { mp3, bitrate } = await encodeWithin(
     maxMegabytes(values.music ? "music" : "sound"),
     raw,
+    loopProblems.length === 0,
   );
-  // Encoding changes a sound, so the report is about the result.
+  // Encoding changes a sound, so the rest of the report is about the result.
   const sound = await decodeMp3(mp3);
-  const report = describeSound(sound);
+  const report = describeSound(sound, loopProblems);
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, mp3);
   console.log(

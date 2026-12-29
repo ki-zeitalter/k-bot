@@ -1,8 +1,5 @@
 // What the commands that prepare an asset have in common.
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import type { Document } from "@gltf-transform/core";
-import { writeModel } from "./model-files.ts";
+import { resolve } from "node:path";
 
 /** The caller got the arguments wrong. */
 export class UsageError extends Error {}
@@ -48,9 +45,4 @@ export function parseNumber(option: string, value: string): number {
   if (value.trim() === "" || !Number.isFinite(number))
     throw new UsageError(`--${option} must be a number, not "${value}"`);
   return number;
-}
-
-export async function saveModel(path: string, model: Document) {
-  mkdirSync(dirname(path), { recursive: true });
-  await writeModel(path, model);
 }
