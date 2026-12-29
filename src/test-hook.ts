@@ -1,4 +1,4 @@
-import type { SimulationState } from "./simulation/index.ts";
+import type { Position, SimulationState } from "./simulation/index.ts";
 
 /**
  * Lets browser tests and agents observe and control the running app.
@@ -10,6 +10,8 @@ export interface TestHook {
   pause(): void;
   /** Advances by exactly this many Simulation Steps while paused, using the keys held down now, and draws. */
   advance(steps: number): void;
+  /** Where the camera shows a position of the Simulation, in CSS pixels from the top left of the window. */
+  toScreen(position: Position): { x: number; y: number };
 }
 
 declare global {

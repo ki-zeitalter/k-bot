@@ -1,5 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { build } from "vite";
+import type { Position } from "../src/simulation/index.ts";
 import { serveBuild, TEST_BUILD } from "./serve.ts";
 
 const test = base.extend<{ consoleErrors: void }, { appUrl: string }>({
@@ -31,6 +32,120 @@ const test = base.extend<{ consoleErrors: void }, { appUrl: string }>({
 const objectPosition = (page: Page) =>
   page.evaluate(() => window.testHook!.state.object);
 
+const START = { x: 0, y: 0, z: 0 };
+
+/** How far the object is from the center, in meters along the ground. */
+async function distanceFromStart(page: Page) {
+  const { x, z } = await objectPosition(page);
+  return Math.hypot(x, z);
+}
+
+/** The way on the screen from one position to another, in CSS pixels; x points right and y down. */
+async function wayOnScreen(page: Page, from: Position, to: Position) {
+  const [start, end] = await page.evaluate(
+    (positions) => positions.map((p) => window.testHook!.toScreen(p)),
+    [from, to],
+  );
+  return { x: end!.x - start!.x, y: end!.y - start!.y };
+}
+
+for (const { direction, keys, right, down } of [
+  { direction: "up", keys: ["ArrowUp", "KeyW"], right: 0, down: -1 },
+  { direction: "down", keys: ["ArrowDown", "KeyS"], right: 0, down: 1 },
+  { direction: "left", keys: ["ArrowLeft", "KeyA"], right: -1, down: 0 },
+  { direction: "right", keys: ["ArrowRight", "KeyD"], right: 1, down: 0 },
+])
+  test(`${keys.join(" and ")} walk ${direction} on the screen at 2 m/s`, async ({
+    page,
+  }) => {
+    for (const key of keys) {
+      await page.goto("/?paused");
+      await page.keyboard.down(key);
+      await page.evaluate(() => window.testHook!.advance(60));
+      await page.keyboard.up(key);
+
+      expect(await distanceFromStart(page)).toBeCloseTo(2);
+      const way = await wayOnScreen(page, START, await objectPosition(page));
+      const length = Math.hypot(way.x, way.y);
+      expect(length).toBeGreaterThan(10);
+      expect(way.x / length).toBeCloseTo(right);
+      expect(way.y / length).toBeCloseTo(down);
+    }
+  });
+
+test("two keys together walk diagonally on the screen, no faster than one", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+  await page.keyboard.down("ArrowUp");
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(60));
+
+  expect(await distanceFromStart(page)).toBeCloseTo(2);
+  const way = await wayOnScreen(page, START, await objectPosition(page));
+  expect(way.x).toBeGreaterThan(10);
+  expect(way.y).toBeLessThan(-10);
+});
+
+test("the isometric view shows 15 m of height, whatever the shape of the window", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+  for (const { width, height } of [
+    { width: 1200, height: 750 },
+    { width: 500, height: 750 },
+    { width: 1200, height: 375 },
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const { width, height } = document
+            .querySelector("canvas")!
+            .getBoundingClientRect();
+          return { width, height };
+        }),
+      )
+      .toEqual({ width, height });
+
+    const meter = height / 15;
+    // Across the view, 5 m along both axes of the ground are 7.07 m on the screen.
+    const across = await wayOnScreen(page, START, { x: 5, y: 0, z: -5 });
+    expect(Math.abs(across.x / meter - 7.07)).toBeLessThan(0.1);
+    expect(across.y).toBeCloseTo(0);
+    // Seen from 35.3° above, the same way into the depth looks 0.577 times as long, and heights 0.816 times.
+    const away = await wayOnScreen(page, START, { x: -5, y: 0, z: -5 });
+    expect(away.x).toBeCloseTo(0);
+    expect(Math.abs(away.y / meter + 4.08)).toBeLessThan(0.1);
+    const up = await wayOnScreen(page, START, { x: 0, y: 5, z: 0 });
+    expect(up.x).toBeCloseTo(0);
+    expect(Math.abs(up.y / meter + 4.08)).toBeLessThan(0.1);
+  }
+});
+
+test("the camera follows the object, which stays in the middle of the screen", async ({
+  page,
+}) => {
+  const onScreen = () =>
+    page.evaluate(() => {
+      const { state, toScreen } = window.testHook!;
+      return toScreen(state.object);
+    });
+  await page.setViewportSize({ width: 1200, height: 750 });
+  await page.goto("/?paused");
+  await page.evaluate(() => window.testHook!.advance(0));
+  const start = await onScreen();
+  expect(start.x).toBeCloseTo(600);
+  expect(Math.abs(start.y - 375)).toBeLessThan(50);
+
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(180));
+  expect(await distanceFromStart(page)).toBeCloseTo(6);
+  const moved = await onScreen();
+  expect(moved.x).toBeCloseTo(start.x);
+  expect(moved.y).toBeCloseTo(start.y);
+});
+
 test("holding an arrow key moves the object until the key is released", async ({
   page,
 }) => {
@@ -44,7 +159,6 @@ test("holding an arrow key moves the object until the key is released", async ({
   await page.keyboard.up("ArrowRight");
 
   const released = await objectPosition(page);
-  expect(released.z).toBe(0);
   await page.waitForTimeout(200);
   expect(await objectPosition(page)).toEqual(released);
 });
@@ -59,7 +173,7 @@ test("while paused, only the requested Simulation Steps are advanced", async ({
   expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
 
   await page.evaluate(() => window.testHook!.advance(60));
-  expect((await objectPosition(page)).x).toBeCloseTo(4);
+  expect(await distanceFromStart(page)).toBeCloseTo(2);
 });
 
 test("opened with ?paused, the Simulation waits at its initial state", async ({
@@ -164,7 +278,6 @@ test("pressing R resets position and jump once, ignoring shortcuts and blur", as
   const resumed = await objectPosition(page);
   expect(resumed.x).toBeGreaterThan(0);
   expect(resumed.y).toBe(0);
-  expect(resumed.z).toBe(0);
 
   await page.waitForTimeout(600);
   await page.evaluate(() => window.testHook!.advance(1));
@@ -184,20 +297,20 @@ test("holding Shift with an arrow key runs until Shift is released, with both Sh
   await page.evaluate(() => window.testHook!.advance(60));
   expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
 
-  // Holding ShiftLeft with ArrowRight runs at 8 units per second.
+  // Holding ShiftLeft with ArrowRight runs at 5 m/s.
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(30));
-  expect((await objectPosition(page)).x).toBeCloseTo(4);
+  expect(await distanceFromStart(page)).toBeCloseTo(2.5);
 
-  // Releasing ShiftLeft while ArrowRight stays held returns to 4 units per second.
+  // Releasing ShiftLeft while ArrowRight stays held returns to 2 m/s.
   await page.keyboard.up("ShiftLeft");
   await page.evaluate(() => window.testHook!.advance(30));
-  expect((await objectPosition(page)).x).toBeCloseTo(6);
+  expect(await distanceFromStart(page)).toBeCloseTo(3.5);
 
   // ShiftRight also runs.
   await page.keyboard.down("ShiftRight");
   await page.evaluate(() => window.testHook!.advance(15));
-  expect((await objectPosition(page)).x).toBeCloseTo(8);
+  expect(await distanceFromStart(page)).toBeCloseTo(4.75);
 
   // Holding both Shift keys and releasing one keeps running.
   await page.keyboard.up("ArrowRight");
@@ -205,19 +318,19 @@ test("holding Shift with an arrow key runs until Shift is released, with both Sh
   await page.keyboard.down("ShiftLeft");
   await page.keyboard.up("ShiftLeft");
   await page.evaluate(() => window.testHook!.advance(30));
-  expect((await objectPosition(page)).x).toBeCloseTo(4);
+  expect(await distanceFromStart(page)).toBeCloseTo(2.25);
 
   // Releasing the other Shift key returns to normal speed.
   await page.keyboard.up("ShiftRight");
   await page.evaluate(() => window.testHook!.advance(30));
-  expect((await objectPosition(page)).x).toBeCloseTo(2);
+  expect(await distanceFromStart(page)).toBeCloseTo(1.25);
 
   // Losing focus clears Shift as well as movement keys.
   await page.keyboard.down("ShiftLeft");
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await page.keyboard.down("ArrowLeft");
   await page.evaluate(() => window.testHook!.advance(30));
-  expect((await objectPosition(page)).x).toBeCloseTo(0);
+  expect(await distanceFromStart(page)).toBeCloseTo(0.25);
 
   await page.keyboard.up("ArrowLeft");
 });
