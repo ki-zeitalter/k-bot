@@ -50,7 +50,7 @@ scripts/agent-container down     # stop; volumes remain
 
 Run `setup` again after `package-lock.json` changes; after a Playwright upgrade, `scripts/agent-container browsers` is enough. Do not start Claude Code from an IDE plugin on the host and assume it is containerized; a SessionStart hook warns when it runs outside.
 
-**Watching the game:** start the dev server inside the container bound to all interfaces, e.g. `npm run dev -- --host`, and open <http://localhost:5173> on the host. Set `AGENT_DEV_PORT` before `up` to use another host port.
+**Watching the game:** start the dev server inside the container with `npm run dev` and open <http://localhost:5173> on the host. Set `AGENT_DEV_PORT` before `up` to use another host port. A dev server started directly on the host uses <http://localhost:5174> instead, because the running container occupies 5173 there.
 
 **Browser tests:** `npm run test:e2e` builds the app with its test hook and runs the Playwright tests headless inside the container; `npm run check:all` runs them after all other checks. `npx playwright test` alone tests the last test build, which may be outdated. `npm run screenshot -- --steps 60` saves `screenshots/app.png` after 60 Simulation Steps. None of them needs the dev server or its port. Chromium renders WebGL2 in software (SwiftShader), so three.js scenes work, slower than on a GPU; keep performance measurements on the host. Only Chromium is installed.
 
