@@ -29,6 +29,13 @@ function isUiControl(target: EventTarget | null): boolean {
   );
 }
 
+/** Shortcuts (macOS drops keyup with Cmd) and keys on UI controls do not steer the object. */
+function isIgnoredKey(event: KeyboardEvent): boolean {
+  return (
+    event.ctrlKey || event.metaKey || event.altKey || isUiControl(event.target)
+  );
+}
+
 export function createKeyboardInput(target: Window): KeyboardInput {
   const held = new Set<string>();
   const queued = new Set<string>();
@@ -40,11 +47,7 @@ export function createKeyboardInput(target: Window): KeyboardInput {
   }
 
   target.addEventListener("keydown", (event) => {
-    if (!enabled) return;
-    // Leave browser shortcuts alone. macOS also reports no keyup for keys pressed with Cmd.
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    // Keys pressed on buttons, links or dialogs control that UI instead of steering the object.
-    if (isUiControl(event.target)) return;
+    if (!enabled || isIgnoredKey(event)) return;
     if (ONE_SHOT_KEYS.has(event.code)) {
       if (!event.repeat) queued.add(event.code);
       return;
