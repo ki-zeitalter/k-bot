@@ -17,6 +17,9 @@ registry.npmjs.org
 
 # fal.ai
 fal.ai
+queue.fal.run
+v3.fal.media
+v3b.fal.media
 
 # Not allowlisted on purpose: Playwright browser downloads (cdn.playwright.dev redirects to
 # storage.googleapis.com, i.e. all of Google Cloud Storage). `scripts/agent-container browsers`
