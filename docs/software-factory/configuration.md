@@ -54,7 +54,7 @@ None of the settings above apply here. There is little to choose, so that a run 
 
 | What                        | Value                                                                             | Where to change it                                                   |
 | --------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Agent and model             | `agy` with `gemini-helium-high`                                                   | `LOGIN_MODEL` in `scripts/factory/login/agy.ts`, with a PR           |
+| Agent and model             | `agy` with `gemini-neon-high`                                                     | `LOGIN_MODEL` in `scripts/factory/login/agy.ts`, with a PR           |
 | Time limit of the agent     | 60 minutes                                                                        | `AGENT_LIMIT_MINUTES` in `scripts/factory/time-limits.ts`, with a PR |
 | Limit of the costs          | The quota of the subscription. A run starts only if the account has no AI credits | Nowhere: `agy` does not say whether it would spend credits           |
 | How often it looks for work | Every minute; every half hour after a run that could not start                    | `scripts/factory/watch-tickets.ts`, with a PR                        |
