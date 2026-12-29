@@ -367,3 +367,31 @@ test("the normal build does not contain the test hook", async ({
     await app.close();
   }
 });
+
+test("credits can be opened and closed from the game and work with no assets", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const openButton = page.getByRole("button", { name: "Credits" });
+  await expect(openButton).toBeVisible();
+  await openButton.click();
+
+  const dialog = page.getByRole("dialog", { name: "Credits" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(/unofficial/i);
+  await expect(dialog).toContainText("Martha Wells");
+  await expect(dialog).toContainText(/publishers/i);
+  await expect(dialog).toContainText("Apple");
+  await expect(dialog).toContainText(/AI-generated/i);
+  await expect(dialog).toContainText(/no assets/i);
+
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(openButton).toBeVisible();
+
+  await openButton.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
