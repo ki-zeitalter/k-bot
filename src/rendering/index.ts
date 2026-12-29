@@ -1,75 +1,111 @@
 import {
+  ACESFilmicToneMapping,
   BoxGeometry,
-  Color,
-  DirectionalLight,
-  GridHelper,
-  HemisphereLight,
+  HalfFloatType,
   Mesh,
   MeshStandardMaterial,
-  PerspectiveCamera,
-  PlaneGeometry,
-  Scene,
+  OrthographicCamera,
+  PCFShadowMap,
+  Vector2,
+  Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from "three";
-import { GROUND_EXTENT, type SimulationState } from "../simulation/index.ts";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import {
+  GROUND_EXTENT,
+  type Position,
+  type SimulationState,
+} from "../simulation/index.ts";
+import { createNightScene } from "./night-scene.ts";
 
 const OBJECT_SIZE = 1;
 // The object's center can reach the edge, so the ground is drawn a little larger.
 const GROUND_SIZE = 2 * GROUND_EXTENT + OBJECT_SIZE;
 
+/** How many meters fit between the top and the bottom of the screen. */
+const VIEW_HEIGHT = 15;
+/** The camera looks at this height above the object's place on the ground, so jumps show as jumps. */
+const AIM_HEIGHT = 0.8;
+/** Along each axis. An orthographic view looks the same from any distance; this one is outside the scene. */
+const CAMERA_OFFSET = 30;
+
 export interface Rendering {
   draw(state: SimulationState): void;
+  /** Where the camera shows a position, in CSS pixels from the top left of the window. */
+  toScreen(position: Position): { x: number; y: number };
 }
 
 export function createRendering(canvas: HTMLCanvasElement): Rendering {
-  const renderer = new WebGLRenderer({ canvas, antialias: true });
+  const renderer = new WebGLRenderer({ canvas });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.25;
 
-  const camera = new PerspectiveCamera(50);
-  camera.position.set(0, 14, 18);
-  camera.lookAt(0, 0, 0);
-
-  const ground = new Mesh(
-    new PlaneGeometry(GROUND_SIZE, GROUND_SIZE),
-    new MeshStandardMaterial({ color: 0x4d7c4a }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  const grid = new GridHelper(GROUND_SIZE, GROUND_SIZE, 0x2f4f2d, 0x3f663c);
-  grid.position.y = 0.01;
-
+  const scene = createNightScene(renderer, GROUND_SIZE);
   const object = new Mesh(
     new BoxGeometry(OBJECT_SIZE, OBJECT_SIZE, OBJECT_SIZE),
     new MeshStandardMaterial({ color: 0xe07a3f }),
   );
-  object.position.y = OBJECT_SIZE / 2;
+  object.castShadow = true;
+  object.receiveShadow = true;
+  scene.add(object);
 
-  const sun = new DirectionalLight(0xffffff, 2);
-  sun.position.set(5, 10, 7);
+  const camera = new OrthographicCamera();
+  camera.far = 100;
 
-  const scene = new Scene();
-  scene.background = new Color(0x9fc5e8);
-  scene.add(
-    ground,
-    grid,
-    object,
-    sun,
-    new HemisphereLight(0xffffff, 0x4d7c4a, 1.5),
-  );
+  // The scene is drawn into this target instead of the canvas, so smoothing edges is set here.
+  const target = new WebGLRenderTarget(1, 1, {
+    type: HalfFloatType,
+    samples: 4,
+  });
+  const composer = new EffectComposer(renderer, target);
+  composer.addPass(new RenderPass(scene, camera));
+  // Only what is brighter than white glows.
+  composer.addPass(new UnrealBloomPass(new Vector2(1, 1), 0.35, 0.5, 1));
+  composer.addPass(new OutputPass());
 
   function fitToWindow() {
+    const { innerWidth: width, innerHeight: height } = window;
     renderer.setPixelRatio(window.devicePixelRatio);
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    camera.aspect = window.innerWidth / window.innerHeight;
+    renderer.setSize(width, height);
+    composer.setPixelRatio(window.devicePixelRatio);
+    composer.setSize(width, height);
+
+    camera.top = VIEW_HEIGHT / 2;
+    camera.bottom = -camera.top;
+    camera.right = camera.top * (width / height);
+    camera.left = -camera.right;
     camera.updateProjectionMatrix();
   }
   fitToWindow();
   window.addEventListener("resize", fitToWindow);
 
+  function follow({ x, z }: Position) {
+    // The same offset along all three axes gives the classic isometric angle: 35.3° down, turned by 45°.
+    camera.position.set(x, AIM_HEIGHT, z).addScalar(CAMERA_OFFSET);
+    camera.lookAt(x, AIM_HEIGHT, z);
+    camera.updateMatrixWorld();
+  }
+  follow({ x: 0, y: 0, z: 0 });
+
   return {
     draw(state) {
-      object.position.x = state.object.x;
-      object.position.y = OBJECT_SIZE / 2 + state.object.y;
-      object.position.z = state.object.z;
-      renderer.render(scene, camera);
+      const { x, y, z } = state.object;
+      object.position.set(x, OBJECT_SIZE / 2 + y, z);
+      follow(state.object);
+      composer.render();
+    },
+    toScreen({ x, y, z }) {
+      const projected = new Vector3(x, y, z).project(camera);
+      return {
+        x: ((1 + projected.x) / 2) * window.innerWidth,
+        y: ((1 - projected.y) / 2) * window.innerHeight,
+      };
     },
   };
 }

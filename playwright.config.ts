@@ -9,6 +9,8 @@ export default defineConfig({
   testDir: "e2e",
   // Software rendering is slow, and one browser at a time is enough for a few tests.
   workers: 1,
+  // Every key press waits for a frame, and software rendering takes about ten times as long for one at 1280x720.
+  use: { viewport: { width: 320, height: 180 } },
   forbidOnly: Boolean(process.env["CI"]),
   reporter: reportDir
     ? [["list"], ["json", { outputFile: `${reportDir}/playwright.json` }]]

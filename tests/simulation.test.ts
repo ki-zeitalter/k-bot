@@ -15,18 +15,18 @@ function advance(
   for (let i = 0; i < steps; i++) simulation.step(input);
 }
 
-test("the object moves in the input direction, 4 units in 60 Simulation Steps", () => {
+test("the object moves in the input direction, 2 m in 60 Simulation Steps", () => {
   const simulation = createSimulation();
   advance(simulation, 60);
-  expect(simulation.state.object.x).toBeCloseTo(4);
+  expect(simulation.state.object.x).toBeCloseTo(2);
   expect(simulation.state.object.y).toBe(0);
   expect(simulation.state.object.z).toBe(0);
 });
 
-test("running moves the object 8 units in 60 Simulation Steps, and stopping run returns to 4", () => {
+test("running moves the object 5 m in 60 Simulation Steps, and stopping run returns to 2", () => {
   const simulation = createSimulation();
   advance(simulation, 60, RUN_RIGHT);
-  expect(simulation.state.object.x).toBeCloseTo(8);
+  expect(simulation.state.object.x).toBeCloseTo(5);
   expect(simulation.state.object.y).toBe(0);
   expect(simulation.state.object.z).toBe(0);
 
@@ -37,7 +37,7 @@ test("running moves the object 8 units in 60 Simulation Steps, and stopping run 
     reset: false,
     run: false,
   });
-  expect(simulation.state.object.x).toBeCloseTo(4);
+  expect(simulation.state.object.x).toBeCloseTo(3);
 });
 
 test("running without a direction does not move the object", () => {
@@ -55,8 +55,8 @@ test("running diagonally is not faster than running straight", () => {
     reset: false,
     run: true,
   });
-  expect(simulation.state.object.x).toBeCloseTo(5.657, 3);
-  expect(simulation.state.object.z).toBeCloseTo(-5.657, 3);
+  expect(simulation.state.object.x).toBeCloseTo(3.536, 3);
+  expect(simulation.state.object.z).toBeCloseTo(-3.536, 3);
 });
 
 test("running stops at the edge of the ground on the ground and in the air", () => {
@@ -81,7 +81,7 @@ test("running stops at the edge of the ground on the ground and in the air", () 
   expect(simulation.state.object).toEqual({ x: 10, y: 0, z: -10 });
 });
 
-test("running during a jump moves twice as far with the same height and duration", () => {
+test("running during a jump moves 2.5 times as far with the same height and duration", () => {
   const simulation = createSimulation();
   const heights: number[] = [];
   simulation.step({ x: 1, z: 0, jump: true, reset: false, run: true });
@@ -94,7 +94,7 @@ test("running during a jump moves twice as far with the same height and duration
   expect(Math.abs(Math.max(...heights) - 1.5)).toBeLessThanOrEqual(0.05);
   expect(heights[35]).toBe(0);
   expect(heights.slice(0, 35).every((y) => y > 0)).toBe(true);
-  expect(simulation.state.object.x).toBeCloseTo(4.8);
+  expect(simulation.state.object.x).toBeCloseTo(3);
   expect(simulation.state.object.y).toBe(0);
   expect(simulation.state.object.z).toBe(0);
 });
@@ -108,8 +108,8 @@ test("moving diagonally is not faster than moving straight", () => {
     reset: false,
     run: false,
   });
-  expect(simulation.state.object.x).toBeCloseTo(2.828, 3);
-  expect(simulation.state.object.z).toBeCloseTo(-2.828, 3);
+  expect(simulation.state.object.x).toBeCloseTo(Math.SQRT2, 3);
+  expect(simulation.state.object.z).toBeCloseTo(-Math.SQRT2, 3);
 });
 
 test("the object stops at the edge of the ground, 10 units from the center", () => {
@@ -200,7 +200,7 @@ test("the object steers in the air just as on the ground", () => {
     run: false,
   });
   expect(simulation.state.object.y).toBe(0);
-  expect(simulation.state.object.x).toBeCloseTo(2.4);
+  expect(simulation.state.object.x).toBeCloseTo(1.2);
   expect(simulation.state.object.z).toBe(0);
 });
 
@@ -272,7 +272,7 @@ test("reset during a jump ends the jump and returns the object to the center", (
 test("reset ignores movement and jump requests on its Simulation Step, then held movement resumes", () => {
   const simulation = createSimulation();
   advance(simulation, 60, RIGHT);
-  expect(simulation.state.object.x).toBeCloseTo(4);
+  expect(simulation.state.object.x).toBeCloseTo(2);
 
   simulation.step({ x: 1, z: -1, jump: true, reset: true, run: false });
   expect(simulation.state.object).toEqual({ x: 0, y: 0, z: 0 });
@@ -283,7 +283,7 @@ test("reset ignores movement and jump requests on its Simulation Step, then held
   expect(simulation.state.object.y).toBe(0);
   expect(simulation.state.object.z).toBe(0);
   advance(simulation, 59, RIGHT);
-  expect(simulation.state.object.x).toBeCloseTo(4);
+  expect(simulation.state.object.x).toBeCloseTo(2);
   expect(simulation.state.object.y).toBe(0);
   expect(simulation.state.object.z).toBe(0);
 });

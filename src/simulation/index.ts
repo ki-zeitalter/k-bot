@@ -2,18 +2,18 @@ import { STEPS_PER_SECOND } from "./step-clock.ts";
 
 export { createStepClock, type StepClock } from "./step-clock.ts";
 
-/** The ground is a square around the origin; this is the distance from its center to each edge. */
+/** The ground is a square around the origin; this is the distance in meters from its center to each edge. */
 export const GROUND_EXTENT = 10;
 
-/** Units per second. */
-const SPEED = 4;
-const RUN_SPEED = 2 * SPEED;
+/** Meters per second; 1 unit is 1 m. */
+const SPEED = 2;
+const RUN_SPEED = 5;
 const JUMP_HEIGHT = 1.5;
 const JUMP_STEPS = Math.round(0.6 * STEPS_PER_SECOND);
 
 export interface Position {
   readonly x: number;
-  /** Height above the ground in units, pointing up. */
+  /** Height above the ground in meters, pointing up. */
   readonly y: number;
   readonly z: number;
 }
@@ -22,7 +22,7 @@ export interface SimulationState {
   readonly object: Position;
 }
 
-/** The direction to move in on the ground plane (x points right, z towards the viewer), and whether to run, jump or reset. */
+/** The direction to move in along the x and z axes of the ground, and whether to run, jump or reset. */
 export interface SimulationInput {
   readonly x: number;
   readonly z: number;
