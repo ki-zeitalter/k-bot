@@ -106,7 +106,7 @@ run_firewall init EXAMPLE_REACHABLE=1
 expect "init fails closed when example.com is reachable" test "$STATUS" -ne 0 -a -n "$(grep -F 'example.com is reachable' <<< "$ERR")"
 run_firewall init UNREACHABLE=api.anthropic.com
 expect "init does not depend on Claude's API" test "$STATUS" -eq 0
-ALL_HOSTS="api.anthropic.com claude.ai platform.claude.com console.anthropic.com github.com api.github.com codeload.github.com registry.npmjs.org fal.ai queue.fal.run v3.fal.media v3b.fal.media"
+ALL_HOSTS="api.anthropic.com claude.ai platform.claude.com console.anthropic.com github.com api.github.com codeload.github.com registry.npmjs.org fal.ai api.fal.ai queue.fal.run v3.fal.media v3b.fal.media"
 run_firewall init "UNREACHABLE=$ALL_HOSTS"
 expect "init fails closed when no allowlisted host is reachable" test "$STATUS" -ne 0 -a -n "$(grep -F 'no allowlisted host is reachable' <<< "$ERR")"
 run_firewall init
@@ -200,6 +200,77 @@ printf '#!/bin/sh\nexit 0\n' > "$HOOK"
 run_setup
 expect "keeps a hook that is not ours and warns" \
     test "$STATUS" -eq 0 -a "$(cat "$HOOK")" = $'#!/bin/sh\nexit 0' -a -n "$(grep -F 'is not ours' <<< "$ERR")"
+
+echo "fal.ai key and limits (scripts/agent-container fal-login, fal-limit)"
+# The fake engine runs `exec ... bash` right here, with a home directory that stands in
+# for the container's. It logs the arguments of every process that the script starts through it.
+FAL_HOME=$TMP/fal-home FAL_DIR=$TMP/fal-home/.config/fal FAL_KEY_SAMPLE=1234-abcd:s3cr3t
+mock fake-fal-engine 'printf "%s\n" "$*" >> "$ENGINE_LOG"
+case "$1" in
+    inspect) echo true ;;
+    exec)
+        while [[ $# -gt 0 && "$1" != bash ]]; do shift; done
+        [[ $# -eq 0 ]] || HOME=$FAL_HOME exec "$@" ;;
+esac'
+run_fal() { # run_fal <stdin> <args...>
+    local input=$1; shift
+    : > "$TMP/engine.log"
+    OUT=$(cd "$ROOT" && printf '%s' "$input" | env PATH="$BIN:$PATH" AGENT_ENGINE=fake-fal-engine \
+        ENGINE_LOG="$TMP/engine.log" FAL_HOME="$FAL_HOME" bash "$ROOT/scripts/agent-container" "$@" 2>"$TMP/stderr")
+    STATUS=$?
+    ERR=$(cat "$TMP/stderr")
+}
+limits_are() { [[ "$(jq -cS . "$FAL_DIR/limits.json")" == "$1" ]]; }
+key_is_secret() { ! has s3cr3t <(printf '%s\n' "$OUT" "$ERR") && ! has s3cr3t "$TMP/engine.log"; }
+
+run_fal "5"$'\n'"$FAL_KEY_SAMPLE"$'\n' fal-login
+expect "fal-login says to run up when the container has no volume for the key yet" \
+    test "$STATUS" -ne 0 -a ! -e "$FAL_DIR" -a -n "$(grep -F 'scripts/agent-container up' <<< "$ERR")"
+mkdir -p "$FAL_DIR"
+run_fal "5"$'\n'"$FAL_KEY_SAMPLE"$'\n' fal-login
+expect "fal-login stores the key" test "$STATUS" -eq 0 -a "$(cat "$FAL_DIR/key" 2>/dev/null)" = "$FAL_KEY_SAMPLE"
+expect "fal-login stores the default limit" limits_are '{"branches":{},"default":5}'
+expect "only the developer user can read the key" test "$(ls -l "$FAL_DIR/key" 2>/dev/null | cut -c1-10)" = "-rw-------"
+expect "fal-login shows the key neither in its output nor in arguments" key_is_secret
+for bad in '' 'two words'; do
+    run_fal "7"$'\n'"$bad"$'\n' fal-login
+    expect "fal-login refuses the key '$bad' and keeps what is stored" \
+        test "$STATUS" -ne 0 -a "$(cat "$FAL_DIR/key" 2>/dev/null)" = "$FAL_KEY_SAMPLE" -a "$(jq .default "$FAL_DIR/limits.json" 2>/dev/null)" = 5
+done
+run_fal "lots"$'\n'"other:key"$'\n' fal-login
+expect "fal-login refuses a limit that is not an amount and keeps what is stored" \
+    test "$STATUS" -ne 0 -a "$(cat "$FAL_DIR/key" 2>/dev/null)" = "$FAL_KEY_SAMPLE" -a "$(jq .default "$FAL_DIR/limits.json" 2>/dev/null)" = 5
+
+run_fal '' fal-limit feature/crate 12.25
+expect "fal-limit sets the limit of one branch" test "$STATUS" -eq 0
+expect "fal-limit keeps the default limit" limits_are '{"branches":{"feature/crate":12.25},"default":5}'
+run_fal '' fal-limit feature/crate 20
+run_fal '' fal-limit other 0
+expect "fal-limit replaces the limit of a branch and keeps those of others" \
+    limits_are '{"branches":{"feature/crate":20,"other":0},"default":5}'
+for bad in '' lots -5 +5 5,50 '5 USD' '$5' 1e3 0x10 .5 5. 1.234 007 $'5\n6' '5}'; do
+    run_fal '' fal-limit feature/crate "$bad"
+    expect "fal-limit refuses the amount '${bad//$'\n'/ }'" test "$STATUS" -ne 0 -a -n "$(grep -F 'is not an amount' <<< "$ERR")"
+done
+for bad in '' 'two words' 'a..b'; do
+    run_fal '' fal-limit "$bad" 5
+    expect "fal-limit refuses the branch name '$bad'" test "$STATUS" -ne 0 -a -n "$(grep -F 'is not a branch name' <<< "$ERR")"
+done
+run_fal '' fal-limit feature/crate
+expect "fal-limit without an amount shows how to use it" test "$STATUS" -eq 64
+expect "refused limits change nothing" limits_are '{"branches":{"feature/crate":20,"other":0},"default":5}'
+run_fal "8"$'\n'"5678-ef:n3w"$'\n' fal-login
+expect "a new fal-login replaces key and default limit" \
+    test "$STATUS" -eq 0 -a "$(cat "$FAL_DIR/key")" = 5678-ef:n3w
+expect "a new fal-login keeps the limits of branches" limits_are '{"branches":{"feature/crate":20,"other":0},"default":8}'
+rm -rf "$FAL_HOME"
+run_fal '' fal-limit feature/crate 5
+expect "fal-limit says to run up when the container has no volume for the key yet" \
+    test "$STATUS" -ne 0 -a ! -e "$FAL_DIR" -a -n "$(grep -F 'scripts/agent-container up' <<< "$ERR")"
+expect "key and limits lie in a named volume" \
+    has '- fal-config:/home/dev/.config/fal' "$ROOT/.devcontainer/compose.yaml"
+run_fal '' down
+expect "down removes no volumes" test "$STATUS" -eq 0 -a -n "$(grep -E '^compose .* down$' "$TMP/engine.log")"
 
 echo
 if [[ $failures -eq 0 ]]; then echo "All tests passed."; else echo "$failures test(s) failed."; fi

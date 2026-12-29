@@ -6,6 +6,8 @@
 #   scripts/agent-container setup      install Linux dependencies, browsers, git hooks, Repowise
 #   scripts/agent-container browsers   (re)install the Playwright browsers for the project's version
 #   scripts/agent-container gh-login   log in gh with your repo-scoped fine-grained PAT
+#   scripts/agent-container fal-login  store your fal.ai key and the default spending limit per branch
+#   scripts/agent-container fal-limit <branch> <amount>  set the spending limit of one branch, in US dollars
 #   scripts/agent-container claude     run Claude Code inside the container (args are passed on)
 #   scripts/agent-container shell      open a shell inside the container
 #   scripts/agent-container verify     check that the isolation works
@@ -160,14 +162,19 @@ cmd_setup() {
     echo "Setup done. Next: scripts/agent-container gh-login"
 }
 
+# Without a terminal in the container, the host's terminal would show the secret as it is typed.
+require_hidden_input() {
+    if [[ -t 0 && ! -t 1 ]]; then
+        echo "Interactive login requires terminal stdout; rerun without output redirection." >&2
+        exit 1
+    fi
+}
+
 cmd_gh_login() {
     require_running
     echo "Paste your fine-grained PAT for github.com (only repository $GITHUB_REPO;"
     echo "Contents, Issues, Pull requests: read/write; Commit statuses, Actions: read; at most 90 days)."
-    if [[ -t 0 && ! -t 1 ]]; then
-        echo "Interactive login requires terminal stdout; rerun without output redirection." >&2
-        return 1
-    fi
+    require_hidden_input
     in_container bash -euo pipefail -c '
         read -r -s -p "Token: " token
         echo
@@ -177,14 +184,86 @@ cmd_gh_login() {
     in_container gh auth status --hostname github.com
 }
 
+# The fal.ai key and the spending limits live in ~/.config/fal of the container, a volume of their
+# own: `key`, and `limits.json` with {"default": <USD>, "branches": {"<branch>": <USD>}}.
+require_fal_volume() {
+    if ! in_container bash -c '[[ -d ~/.config/fal ]]'; then
+        echo "The container has no volume for the fal.ai key yet. Recreate it with: scripts/agent-container up" >&2
+        exit 1
+    fi
+}
+
+require_amount() {
+    if [[ ! "$1" =~ ^(0|[1-9][0-9]{0,5})(\.[0-9]{1,2})?$ ]]; then
+        echo "'$1' is not an amount in US dollars, such as 5 or 7.50. Nothing was changed." >&2
+        exit 1
+    fi
+}
+
+save_fal_limit() { # save_fal_limit <amount> [branch]; without a branch, the default
+    in_container bash -euo pipefail -c '
+        cd ~/.config/fal
+        umask 077
+        [[ -f limits.json ]] || echo "{\"branches\":{}}" > limits.json
+        jq --argjson amount "$1" --arg branch "${2:-}" \
+            "if \$branch == \"\" then .default = \$amount else .branches[\$branch] = \$amount end" \
+            limits.json > limits.json.new
+        mv limits.json.new limits.json
+    ' _ "$@"
+}
+
+cmd_fal_login() {
+    require_running
+    require_hidden_input
+    require_fal_volume
+    local limit=
+    read -r -p "Default spending limit per branch in US dollars: " limit || true
+    require_amount "$limit"
+    echo "Paste your fal.ai key from https://fal.ai/dashboard/keys (only API permissions, at most 90 days)."
+    # Read inside the container, so that the key never is an argument of a process.
+    in_container bash -euo pipefail -c '
+        read -r -s -p "Key: " key || true
+        echo
+        if [[ -z "$key" || "$key" =~ [[:space:]] ]]; then
+            echo "That is not a key. Nothing was changed." >&2
+            exit 1
+        fi
+        cd ~/.config/fal
+        umask 077
+        printf "%s\n" "$key" > key.new
+        mv key.new key
+    '
+    save_fal_limit "$limit"
+    echo "Stored the key and a default limit of $limit US dollars per branch."
+}
+
+cmd_fal_limit() {
+    if [[ $# -ne 2 ]]; then
+        echo "Usage: scripts/agent-container fal-limit <branch> <amount in US dollars>" >&2
+        exit 64
+    fi
+    local branch=$1 amount=$2
+    if ! git check-ref-format "refs/heads/$branch"; then
+        echo "'$branch' is not a branch name. Nothing was changed." >&2
+        exit 1
+    fi
+    require_amount "$amount"
+    require_running
+    require_fal_volume
+    save_fal_limit "$amount" "$branch"
+    echo "The limit of the branch $branch is now $amount US dollars."
+}
+
 case "${1:-}" in
     up) cmd_up ;;
     setup) cmd_setup ;;
     browsers) cmd_browsers ;;
     gh-login) cmd_gh_login ;;
+    fal-login) cmd_fal_login ;;
+    fal-limit) shift; cmd_fal_limit "$@" ;;
     claude) shift; require_running; in_container claude "$@" ;;
     shell) require_running; in_container bash -l ;;
     verify) require_running; in_container /usr/local/lib/agent-container/verify.sh ;;
     down) compose down ;;
-    *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
 esac

@@ -56,6 +56,7 @@ RUN userdel --remove node 2>/dev/null || true \
     && if ! getent group "${USER_GID}" >/dev/null; then groupadd --gid "${USER_GID}" dev; fi \
     && useradd --uid "${USER_UID}" --gid "${USER_GID}" --create-home --shell /bin/bash dev \
     && install -d -o "${USER_UID}" -g "${USER_GID}" /home/dev/.claude /home/dev/.config /home/dev/.config/gh \
+        /home/dev/.config/fal \
         /home/dev/.cache /home/dev/.cache/ms-playwright
 
 COPY gitconfig /etc/gitconfig
