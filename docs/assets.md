@@ -65,7 +65,7 @@ It warns when all assets together pass 200 MB.
 
 ## Exceptions
 
-`assets/exceptions.json` lists the exceptions to the last two limits. The code owner decides on them; changes by the factory's agents are [refused](software-factory.md#what-agents-may-not-change).
+`assets/exceptions.json` lists the exceptions to the last two limits. The code owner decides on them; changes by the factory's agents to this list or to the check in `scripts/assets/` are [refused](software-factory.md#what-agents-may-not-change).
 
 ```json
 [

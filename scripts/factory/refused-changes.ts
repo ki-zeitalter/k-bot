@@ -23,7 +23,8 @@ const PROTECTED_PATHS = [
   "scripts/agent-container",
   "scripts/agent-container-warning.sh",
   "scripts/protected-branch-push-guard.sh",
-  // Exceptions to the limits for assets.
+  // The check of assets, and the exceptions to its limits.
+  "scripts/assets",
   "assets/exceptions.json",
 ];
 
