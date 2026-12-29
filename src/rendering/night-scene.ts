@@ -15,10 +15,7 @@ import {
   type WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { GROUND_EXTENT } from "../simulation/index.ts";
 
-/** The object's center can reach the edge of the ground, so the ground is drawn a little larger. */
-const GROUND_MARGIN = 0.5;
 /** Large enough that the camera never sees the end of the land around the ground. */
 const LAND_SIZE = 140;
 
@@ -29,7 +26,10 @@ const LAMP_PLACES = [
 ];
 
 /** The ground at night: cold, weak light from the sky and warm pools of light under two lamps. */
-export function createNightScene(renderer: WebGLRenderer): Scene {
+export function createNightScene(
+  renderer: WebGLRenderer,
+  groundSize: number,
+): Scene {
   const scene = new Scene();
   scene.background = new Color(0x0b1016);
 
@@ -42,7 +42,6 @@ export function createNightScene(renderer: WebGLRenderer): Scene {
   scene.environmentIntensity = 0.16;
   environments.dispose();
 
-  const groundSize = 2 * (GROUND_EXTENT + GROUND_MARGIN);
   scene.add(
     new HemisphereLight(0x5f7f9f, 0x1a1410, 0.5),
     createMoon(),

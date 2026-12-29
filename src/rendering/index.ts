@@ -15,10 +15,16 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import type { Position, SimulationState } from "../simulation/index.ts";
+import {
+  GROUND_EXTENT,
+  type Position,
+  type SimulationState,
+} from "../simulation/index.ts";
 import { createNightScene } from "./night-scene.ts";
 
 const OBJECT_SIZE = 1;
+// The object's center can reach the edge, so the ground is drawn a little larger.
+const GROUND_SIZE = 2 * GROUND_EXTENT + OBJECT_SIZE;
 
 /** How many meters fit between the top and the bottom of the screen. */
 const VIEW_HEIGHT = 15;
@@ -40,7 +46,7 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.25;
 
-  const scene = createNightScene(renderer);
+  const scene = createNightScene(renderer, GROUND_SIZE);
   const object = new Mesh(
     new BoxGeometry(OBJECT_SIZE, OBJECT_SIZE, OBJECT_SIZE),
     new MeshStandardMaterial({ color: 0xe07a3f }),
