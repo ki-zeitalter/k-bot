@@ -40,9 +40,12 @@ services:
       # Per-developer logins (Claude OAuth, gh PAT). Never the host's ~/.claude or ~/.config/gh.
       - claude-config:/home/dev/.claude
       - gh-config:/home/dev/.config/gh
+      # The developer's fal.ai key and spending limits (`scripts/agent-container fal-login`).
+      - fal-config:/home/dev/.config/fal
 
 volumes:
   node-modules:
   playwright-browsers:
   claude-config:
   gh-config:
+  fal-config:

@@ -8,8 +8,8 @@ READY=/run/agent-container-ready
 rm -f "$READY"
 
 # Named volumes start out root-owned with Docker; hand them to the developer user.
-for dir in /home/dev/.claude /home/dev/.config/gh /home/dev/.cache/ms-playwright \
-    "${AGENT_WORKSPACE:?}/node_modules"; do
+for dir in /home/dev/.claude /home/dev/.config/gh /home/dev/.config/fal \
+    /home/dev/.cache/ms-playwright "${AGENT_WORKSPACE:?}/node_modules"; do
     if [[ -d "$dir" && "$(stat -c %u "$dir")" != "$(id -u dev)" ]]; then
         chown dev "$dir"
     fi

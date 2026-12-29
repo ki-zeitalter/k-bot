@@ -17,6 +17,7 @@ registry.npmjs.org
 
 # fal.ai
 fal.ai
+api.fal.ai
 queue.fal.run
 v3.fal.media
 v3b.fal.media
