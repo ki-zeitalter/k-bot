@@ -15,3 +15,7 @@ _Avoid_: Tick, frame, update
 **Rendering**:
 The visual presentation of the current **Simulation** state. It never changes that state.
 _Avoid_: View, graphics, display
+
+**Asset**:
+A model, texture, image, sound or video that the game shows or plays, whether generated or handmade. Reference images and raw generator output are only material for making one.
+_Avoid_: Resource, media, sample
