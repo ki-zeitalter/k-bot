@@ -1,5 +1,6 @@
 import { createKeyboardInput } from "./input/index.ts";
 import { createRendering } from "./rendering/index.ts";
+import { createPrototypeRendering } from "./rendering/prototype-style/index.ts";
 import { createSimulation, createStepClock } from "./simulation/index.ts";
 
 const canvas = document.querySelector("canvas");
@@ -8,13 +9,20 @@ if (!canvas) throw new Error("index.html has no canvas");
 const simulation = createSimulation();
 const clock = createStepClock();
 const input = createKeyboardInput(window);
-const rendering = createRendering(canvas);
+// PROTOTYPE (issue #85): the production build keeps the real Rendering.
+const rendering =
+  import.meta.env.MODE === "production"
+    ? { ...createRendering(canvas), turnInput: undefined }
+    : createPrototypeRendering(canvas);
 
 let previous: number | undefined;
 let paused = false;
 
 function advance(steps: number) {
-  for (let i = 0; i < steps; i++) simulation.step(input.read());
+  for (let i = 0; i < steps; i++) {
+    const keys = input.read();
+    simulation.step(rendering.turnInput?.(keys) ?? keys);
+  }
   rendering.draw(simulation.state);
 }
 
