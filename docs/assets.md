@@ -18,7 +18,7 @@ One command turns a raw model, whether generated, handmade or third-party, into 
 npm run assets:prepare -- assets-raw/crate.glb assets/supply-crate/supply-crate.glb --turn=-90 --height=1.2
 ```
 
-It reads GLB and glTF files. The result is one GLB file that stands on the origin, with meshopt compression and WebP textures of at most 1024 pixels.
+It reads GLB and glTF files, but none with Draco compression or KTX2 textures. It never writes over a file that it reads. The result is one GLB file that stands on the origin, with meshopt compression and WebP textures of at most 1024 pixels.
 
 | Option                      | Meaning                                                                                                      | Without it                              |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
@@ -35,7 +35,7 @@ It reads GLB and glTF files. The result is one GLB file that stands on the origi
 npm run assets:prepare -- assets-raw/walking.glb assets/android/android.glb --walk=assets-raw/walking.glb --run=assets-raw/running.glb
 ```
 
-**Before rigging**, a model must already face +Z, because the rigger expects it. This command only turns it, without preparing it. It does not take models that already have a skeleton.
+**Before rigging**, a model must already face +Z, because the rigger expects it. This command turns the vertices themselves, but does not simplify, scale or compress anything. It does not take models that already have a skeleton or clips.
 
 ```sh
 npm run assets:turn -- assets-raw/android.glb assets-raw/android-turned.glb --turn=-90
@@ -92,7 +92,7 @@ A generated asset that somebody reworked still counts as generated, and `changes
 - a file is over 1 MB, or 2 MB for music (1 MB is 1024 × 1024 bytes)
 - a third-party asset has a licence other than CC0, CC BY or CC BY-NC-SA
 - a model has more than 15,000 triangles, or a texture over 1024 pixels
-- a model is not a GLB file, or does not load
+- a model is not a GLB file, does not load, needs other files, or has a damaged texture
 - a model has clips other than `idle`, `walk` and `run`, or more than 4 joints per vertex
 - a model does not stand on the origin, with the middle of its bottom at most 1 cm away
 

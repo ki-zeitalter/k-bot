@@ -18,7 +18,7 @@ import { test as baseTest } from "vitest";
 function createProject() {
   const folder = mkdtempSync(join(tmpdir(), "assets-test-"));
 
-  /** Writes a file: an object as JSON, a number as an empty file of that many bytes. */
+  /** Writes a file: a text or bytes as they are, another object as JSON, a number as an empty file of that many bytes. */
   function write(path: string, content: string | number | object) {
     const file = join(folder, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -61,7 +61,6 @@ function createProject() {
     readCredits: () => readFileSync(join(folder, "CREDITS.md"), "utf8"),
     path: (path: string) => join(folder, path),
     has: (path: string) => existsSync(join(folder, path)),
-    hasCredits: () => existsSync(join(folder, "CREDITS.md")),
   };
 }
 

@@ -86,39 +86,48 @@ function findLicenceProblems({ name, data }: AssetFolder): string[] {
   ];
 }
 
-const allFolders = readAssetFolders();
-
 /** By the path of the file. */
-const models = new Map<string, ModelReport>();
-for (const { path } of allFolders.flatMap(({ files }) => files))
-  if (isModelFile(path)) models.set(path, await checkModel(path));
+type Models = Map<string, ModelReport>;
+
+async function checkModels(folders: AssetFolder[]): Promise<Models> {
+  const models: Models = new Map();
+  for (const { path } of folders.flatMap(({ files }) => files))
+    if (isModelFile(path)) models.set(path, await checkModel(path));
+  return models;
+}
 
 /** What the check of the models found in this folder, one line each. */
 function listFromModels(
   { files }: AssetFolder,
-  select: (report: ModelReport) => string[],
+  models: Models,
+  select: (report: ModelReport) => string[] | undefined,
 ): string[] {
   return files.flatMap(({ path }) => {
     const report = models.get(path);
-    return report ? select(report).map((line) => `${path}: ${line}`) : [];
+    const lines = (report && select(report)) ?? [];
+    return lines.map((line) => `${path}: ${line}`);
   });
 }
 
 /** The hard limits, which only an exception lifts. */
-const LIMIT_CHECKS: Record<Limit, (folder: AssetFolder) => string[]> = {
+const LIMIT_CHECKS: Record<
+  Limit,
+  (folder: AssetFolder, models: Models) => string[]
+> = {
   "file size": findSizeProblems,
   licence: findLicenceProblems,
-  triangles: (folder) => listFromModels(folder, (model) => model.triangles),
-  "texture size": (folder) =>
-    listFromModels(folder, (model) => model.textureSizes),
+  triangles: (folder, models) =>
+    listFromModels(folder, models, ({ limits }) => limits.triangles),
+  "texture size": (folder, models) =>
+    listFromModels(folder, models, ({ limits }) => limits["texture size"]),
 };
 
-function findLimitProblems(folders: AssetFolder[]): string[] {
+function findLimitProblems(folders: AssetFolder[], models: Models): string[] {
   const { isExcepted, problems } = readExceptions();
   for (const limit of LIMITS)
     for (const folder of folders)
       if (!isExcepted(folder.name, limit))
-        problems.push(...LIMIT_CHECKS[limit](folder));
+        problems.push(...LIMIT_CHECKS[limit](folder, models));
   return problems;
 }
 
@@ -139,23 +148,25 @@ function warnAboutTotal(folders: AssetFolder[]) {
     );
 }
 
+const folders = readAssetFolders();
+const models = await checkModels(folders);
 const problems = [
   ...listStrayFiles([basename(EXCEPTIONS_FILE), "LICENSE"]).map(
     (path) => `${path}: belongs into the folder of an asset`,
   ),
-  ...listDataProblems(allFolders),
-  ...allFolders.flatMap(findFileProblems),
-  ...allFolders.flatMap(findFormatProblems),
-  ...allFolders.flatMap((folder) =>
-    listFromModels(folder, (model) => model.problems),
+  ...listDataProblems(folders),
+  ...folders.flatMap(findFileProblems),
+  ...folders.flatMap(findFormatProblems),
+  ...folders.flatMap((folder) =>
+    listFromModels(folder, models, (model) => model.problems),
   ),
-  ...findLimitProblems(allFolders),
-  ...findCreditsProblems(allFolders),
+  ...findLimitProblems(folders, models),
+  ...findCreditsProblems(folders),
 ];
-warnAboutTotal(allFolders);
-for (const folder of allFolders)
-  for (const line of listFromModels(folder, (model) => model.warnings))
+warnAboutTotal(folders);
+for (const folder of folders)
+  for (const line of listFromModels(folder, models, (model) => model.warnings))
     console.warn(`Warning: ${line}`);
 for (const problem of problems) console.error(problem);
 if (problems.length > 0) process.exitCode = 1;
-else console.log(`Assets checked: ${allFolders.length}`);
+else console.log(`Assets checked: ${folders.length}`);

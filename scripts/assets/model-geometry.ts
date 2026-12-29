@@ -30,6 +30,15 @@ function listShownMeshes(model: Document): ShownMesh[] {
   return shown;
 }
 
+export const isRigged = (model: Document) =>
+  model.getRoot().listSkins().length > 0;
+
+export const listPrimitives = (model: Document) =>
+  model
+    .getRoot()
+    .listMeshes()
+    .flatMap((mesh) => mesh.listPrimitives());
+
 export function countTriangles(model: Document): number {
   return listShownMeshes(model)
     .flatMap(({ mesh }) => mesh.listPrimitives())

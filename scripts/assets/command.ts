@@ -1,6 +1,6 @@
 // What the commands that change a model have in common.
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { Document } from "@gltf-transform/core";
 import { writeModel } from "./model-files.ts";
 
@@ -10,6 +10,13 @@ export class UsageError extends Error {}
 /** Node's own errors about arguments, such as an unknown option. */
 const isArgumentError = (error: Error) =>
   "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS_");
+
+/** Raw models may have cost money. */
+export function refuseToOverwrite(output: string, inputs: string[]) {
+  const input = inputs.find((path) => resolve(path) === resolve(output));
+  if (input !== undefined)
+    throw new Error(`Choose another output: it would overwrite ${input}`);
+}
 
 /** Shows an error as a message, not as a stack, and exits with 1. */
 export async function runCommand(usage: string, main: () => Promise<void>) {

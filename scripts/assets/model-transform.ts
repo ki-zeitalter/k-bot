@@ -7,7 +7,7 @@ import {
   prune,
 } from "@gltf-transform/functions";
 import { MathUtils, Matrix4, type Vector3 } from "three";
-import { sceneOf } from "./model-geometry.ts";
+import { listPrimitives, sceneOf } from "./model-geometry.ts";
 
 /** Around +Y. Seen from above, positive angles turn counterclockwise: from +Z to +X. */
 export const turnBy = (degrees: number) =>
@@ -36,10 +36,9 @@ export function transformModel(model: Document, matrix: Matrix4) {
  * models without a skeleton and clips.
  */
 export async function bakeTransforms(model: Document) {
-  for (const mesh of model.getRoot().listMeshes())
-    for (const primitive of mesh.listPrimitives())
-      // glTF Transform 4.5.1 turns tangents wrongly. Without them, programs calculate their own.
-      primitive.setAttribute("TANGENT", null);
+  for (const primitive of listPrimitives(model))
+    // glTF Transform 4.5.1 turns tangents wrongly. Without them, programs calculate their own.
+    primitive.setAttribute("TANGENT", null);
   // Several nodes may show the same mesh, each with a transform of its own.
   for (const node of model.getRoot().listNodes())
     node.setMesh(node.getMesh()?.clone() ?? null);

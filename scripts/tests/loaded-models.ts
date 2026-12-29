@@ -11,7 +11,7 @@ import {
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
-/** In millimetres, which is more exact than compressed models are. */
+/** To the millimetre, because compression moves vertices by less than that. */
 const round = (value: number) => Math.round(value * 1000) / 1000 + 0;
 
 /** The vertices of all meshes in the world, a skeleton in its current pose. */

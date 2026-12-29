@@ -9,11 +9,13 @@ import type { Document } from "@gltf-transform/core";
 import {
   dedup,
   meshopt,
+  metalRough,
   prune,
   resample,
   simplify,
   sortPrimitiveWeights,
   textureCompress,
+  uninstance,
   weld,
 } from "@gltf-transform/functions";
 import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
@@ -22,6 +24,7 @@ import { Vector3 } from "three";
 import {
   parseFiles,
   parseNumber,
+  refuseToOverwrite,
   runCommand,
   saveModel,
   UsageError,
@@ -32,9 +35,15 @@ import {
   MAX_TEXTURE_SIZE,
   MAX_TRIANGLES,
 } from "./model-check.ts";
-import { addClips, removeOtherClips } from "./model-clips.ts";
+import { combineClips, parseSource } from "./model-clips.ts";
 import { readModel } from "./model-files.ts";
-import { countTriangles, measure, sceneOf } from "./model-geometry.ts";
+import {
+  countTriangles,
+  isRigged,
+  listPrimitives,
+  measure,
+  sceneOf,
+} from "./model-geometry.ts";
 import { moveBy, scaleBy, transformModel, turnBy } from "./model-transform.ts";
 
 const USAGE = `npm run assets:prepare -- <raw model> <prepared.glb> [--turn=<degrees>] [--height=<metres>] [--triangles=<budget>] ${CLIP_NAMES.map((name) => `[--${name}=<file>[#<clip>]]`).join(" ")}`;
@@ -58,24 +67,35 @@ function removeUnshown(model: Document) {
 }
 
 function limitJoints(model: Document) {
-  for (const mesh of model.getRoot().listMeshes())
-    for (const primitive of mesh.listPrimitives())
-      if (primitive.getAttribute("JOINTS_1"))
-        sortPrimitiveWeights(primitive, 4);
+  for (const primitive of listPrimitives(model))
+    if (primitive.getAttribute("JOINTS_1")) sortPrimitiveWeights(primitive, 4);
 }
+
+/** Also merges vertices that differ in more than their position, as at hard edges. */
+const permissiveSimplifier: Pick<
+  typeof MeshoptSimplifier,
+  "ready" | "simplify"
+> = {
+  ready: MeshoptSimplifier.ready,
+  simplify: (indices, positions, stride, target, error, flags = []) =>
+    MeshoptSimplifier.simplify(indices, positions, stride, target, error, [
+      ...flags,
+      "Permissive",
+    ]),
+};
 
 async function simplifyTo(budget: number, model: Document) {
   const before = countTriangles(model);
-  if (before <= budget) return;
-  // The simplifier removes first what shows least. The budget decides where it stops, not the error.
-  await model.transform(
-    weld(),
-    simplify({
-      simplifier: MeshoptSimplifier,
-      ratio: budget / before,
-      error: 1,
-    }),
-  );
+  // The second one makes hard edges less exact, so it only does what the first one cannot.
+  for (const simplifier of [MeshoptSimplifier, permissiveSimplifier]) {
+    const current = countTriangles(model);
+    if (current <= budget) return;
+    // What shows least goes first. The budget decides where it stops, not the error.
+    await model.transform(
+      weld(),
+      simplify({ simplifier, ratio: budget / current, error: 1 }),
+    );
+  }
   const after = countTriangles(model);
   if (after > budget)
     throw new Error(
@@ -131,23 +151,25 @@ await runCommand(USAGE, async () => {
   const height = parsePositive("height", values.height);
   const triangles = parsePositive("triangles", values.triangles);
 
+  const clips = CLIP_NAMES.flatMap((name) => {
+    const source = values[name];
+    return source === undefined ? [] : [{ name, source }];
+  });
+  refuseToOverwrite(output, [
+    input,
+    ...clips.map(({ source }) => parseSource(source).file),
+  ]);
+
   const model = await readModel(input);
   removeUnshown(model);
   if (measure(model).isEmpty()) throw new Error(`${input} shows nothing`);
-  const used = await addClips(
-    model,
-    CLIP_NAMES.flatMap((name) => {
-      const source = values[name];
-      return source === undefined ? [] : [{ name, source }];
-    }),
-  );
-  for (const name of removeOtherClips(model, CLIP_NAMES))
-    if (!used.includes(`${input}#${name}`))
-      console.log(`Left out the clip "${name}" of ${input}`);
+  for (const name of await combineClips(model, input, clips))
+    console.log(`Left out the clip "${name}" of ${input}`);
+  // The game or the check cannot handle these.
+  await model.transform(uninstance(), metalRough());
   limitJoints(model);
-  const isRigged = model.getRoot().listSkins().length > 0;
   await simplifyTo(
-    triangles ?? (isRigged ? MAX_TRIANGLES : MANY_TRIANGLES),
+    triangles ?? (isRigged(model) ? MAX_TRIANGLES : MANY_TRIANGLES),
     model,
   );
   placeModel(model, degrees, height);

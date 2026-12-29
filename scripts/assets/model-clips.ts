@@ -1,4 +1,5 @@
 // Combines the clips of several files into one model.
+import { resolve } from "node:path";
 import {
   type Accessor,
   type Animation,
@@ -6,10 +7,8 @@ import {
   type Node,
 } from "@gltf-transform/core";
 import { Vector3 } from "three";
-import type { CLIP_NAMES } from "./model-check.ts";
+import { CLIP_NAMES, type ClipName } from "./model-check.ts";
 import { readModel } from "./model-files.ts";
-
-export type ClipName = (typeof CLIP_NAMES)[number];
 
 /** `source` is a file, or a file and the name of a clip in it: `moves.glb#Running`. */
 type ClipSource = { name: ClipName; source: string };
@@ -23,10 +22,30 @@ const listJoints = (model: Document) =>
     .listSkins()
     .flatMap((skin) => skin.listJoints());
 
-/** By name. If another node has the name of a joint, the joint counts. */
-function listBones(model: Document): Map<string, Node> {
-  const nodes = [...model.getRoot().listNodes(), ...listJoints(model)];
-  return new Map(nodes.map((node) => [node.getName(), node]));
+/** Without duplicates, because several skins may share a joint. */
+const findNamed = (nodes: Node[], name: string) =>
+  new Set(nodes.filter((node) => node.getName() === name));
+
+type FindBone = (target: Node) => Node;
+
+/** By name, which is all that files of the same skeleton have in common. */
+function boneFinder(file: string, model: Document): FindBone {
+  return (target) => {
+    const name = target.getName();
+    // If another node has the name of a joint, the joint counts.
+    const joints = findNamed(listJoints(model), name);
+    const [bone, ...others] =
+      joints.size > 0 ? joints : findNamed(model.getRoot().listNodes(), name);
+    if (!bone)
+      throw new Error(
+        `${file} has another skeleton: the model has no "${name}"`,
+      );
+    if (others.length > 0)
+      throw new Error(
+        `${file} does not fit for sure: the model has several nodes named "${name}"`,
+      );
+    return bone;
+  };
 }
 
 /** From the joint before it. */
@@ -36,25 +55,26 @@ const offsetOf = (bone: Node) => new Vector3().fromArray(bone.getTranslation());
  * Clips move bones by name, so they would also play on a skeleton that they do not fit. All
  * characters from one rigger have the same names, but bones of their own lengths.
  */
-function checkSkeleton(file: string, clip: Animation, model: Document) {
-  const bones = listBones(model);
-  const joints = new Set(listJoints(model).map((joint) => joint.getName()));
+function checkSkeleton(
+  file: string,
+  clip: Animation,
+  model: Document,
+  findBone: FindBone,
+) {
+  const joints = new Set(listJoints(model));
   const targets = new Set(
     clip.listChannels().flatMap((channel) => channel.getTargetNode() ?? []),
   );
   const pairs = [...targets].map((target) => {
-    const bone = bones.get(target.getName());
-    if (!bone)
-      throw new Error(
-        `${file} has another skeleton: the model has no "${target.getName()}"`,
-      );
+    const bone = findBone(target);
     const difference = offsetOf(bone).distanceTo(offsetOf(target));
-    return { bone, target, difference };
+    return { bone, difference };
   });
   // Where the first joint is depends on the pose in which the file was saved.
-  const inner = pairs.filter(({ target }) =>
-    joints.has(target.getParentNode()?.getName() ?? ""),
-  );
+  const inner = pairs.filter(({ bone }) => {
+    const parent = bone.getParentNode();
+    return parent && joints.has(parent);
+  });
   const longest = Math.max(...inner.map(({ bone }) => offsetOf(bone).length()));
   const other = inner.find(
     ({ difference }) => difference > longest * BONE_TOLERANCE,
@@ -65,8 +85,15 @@ function checkSkeleton(file: string, clip: Animation, model: Document) {
     );
 }
 
-function findClip(file: string, model: Document, name?: string): Animation {
-  const clips = model.getRoot().listAnimations();
+export function parseSource(source: string): {
+  file: string;
+  clipName?: string;
+} {
+  const [file = "", ...rest] = source.split("#");
+  return rest.length > 0 ? { file, clipName: rest.join("#") } : { file };
+}
+
+function findClip(file: string, clips: Animation[], name?: string): Animation {
   const names = clips.map((clip) => `${file}#${clip.getName()}`).join(", ");
   const [first] = clips;
   if (!first) throw new Error(`${file} has no clips`);
@@ -85,7 +112,7 @@ function addClip(
   model: Document,
   name: ClipName,
   clip: Animation,
-  bones: Map<string, Node>,
+  findBone: FindBone,
 ) {
   const buffer = model.getRoot().listBuffers()[0] ?? model.createBuffer();
   const copy = (accessor: Accessor | null) =>
@@ -100,9 +127,9 @@ function addClip(
   const added = model.createAnimation(name);
   for (const channel of clip.listChannels()) {
     const path = channel.getTargetPath();
-    const bone = bones.get(channel.getTargetNode()?.getName() ?? "");
+    const target = channel.getTargetNode();
     const source = channel.getSampler();
-    if (!path || !bone || !source) continue;
+    if (!path || !target || !source) continue;
     const sampler = model
       .createAnimationSampler()
       .setInterpolation(source.getInterpolation())
@@ -113,7 +140,7 @@ function addClip(
       .addChannel(
         model
           .createAnimationChannel()
-          .setTargetNode(bone)
+          .setTargetNode(findBone(target))
           .setTargetPath(path)
           .setSampler(sampler),
       );
@@ -121,37 +148,42 @@ function addClip(
 }
 
 /**
- * Replaces clips of the model that have the same name. Returns where the clips came from, all with
- * the name they had there.
+ * Gives the model, read from `modelFile`, the clips from these sources. Of its own clips, it keeps
+ * those that already have one of the names. Returns the names of the clips that it leaves out.
  */
-export async function addClips(
+export async function combineClips(
   model: Document,
-  clips: ClipSource[],
+  modelFile: string,
+  sources: ClipSource[],
 ): Promise<string[]> {
-  const bones = listBones(model);
-  const used: string[] = [];
-  for (const { name, source } of clips) {
-    const [file = "", ...rest] = source.split("#");
-    const clipName = rest.length > 0 ? rest.join("#") : undefined;
-    const clip = findClip(file, await readModel(file), clipName);
-    checkSkeleton(file, clip, model);
-    for (const old of model.getRoot().listAnimations())
-      if (old.getName() === name) old.dispose();
-    addClip(model, name, clip, bones);
-    used.push(`${file}#${clip.getName()}`);
+  const own = model.getRoot().listAnimations();
+  const used = new Set<Animation>();
+  for (const { name, source } of sources) {
+    const { file, clipName } = parseSource(source);
+    if (resolve(file) === resolve(modelFile)) {
+      const clip = findClip(file, own, clipName);
+      used.add(clip);
+      addClip(model, name, clip, (target) => target);
+    } else {
+      const other = await readModel(file);
+      const clip = findClip(file, other.getRoot().listAnimations(), clipName);
+      const findBone = boneFinder(file, model);
+      checkSkeleton(file, clip, model, findBone);
+      addClip(model, name, clip, findBone);
+    }
   }
-  return used;
-}
 
-/** Returns the names of the removed clips. */
-export function removeOtherClips(
-  model: Document,
-  allowed: readonly string[],
-): string[] {
-  const others = model
-    .getRoot()
-    .listAnimations()
-    .filter((clip) => !allowed.includes(clip.getName()));
-  for (const clip of others) clip.dispose();
-  return others.map((clip) => clip.getName());
+  const taken = new Set<string>(sources.map(({ name }) => name));
+  const allowed: readonly string[] = CLIP_NAMES;
+  const leftOut: string[] = [];
+  for (const clip of own) {
+    const name = clip.getName();
+    if (allowed.includes(name) && !taken.has(name)) {
+      taken.add(name);
+      continue;
+    }
+    if (!used.has(clip)) leftOut.push(name);
+    clip.dispose();
+  }
+  return leftOut;
 }

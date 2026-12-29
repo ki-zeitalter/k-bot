@@ -2,10 +2,15 @@ import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
 import { describe, expect } from "vitest";
+import sharp from "sharp";
 import { Box3, Matrix4, Vector3 } from "three";
 import { test } from "./asset-project.ts";
 import { findTip, loadModel, pose } from "./loaded-models.ts";
-import { createModel, type ModelOptions } from "./synthetic-models.ts";
+import {
+  createModel,
+  editDescription,
+  type ModelOptions,
+} from "./synthetic-models.ts";
 
 const CRATE = {
   title: "Supply crate",
@@ -104,6 +109,50 @@ describe("the check of models", { concurrent: true }, () => {
       expect(status).toBe(1);
       expect(output).toContain("assets/crate/crate.glb: does not load");
     }
+  });
+
+  test.for<[string, () => Promise<Uint8Array>]>([
+    [
+      "a damaged texture",
+      () =>
+        createModel({
+          texture: 512,
+          damage: (image) => image.fill(0, Math.floor(image.length / 2)),
+        }),
+    ],
+    [
+      "a texture outside the file",
+      async () =>
+        editDescription(await createModel({ texture: 64 }), (model) => {
+          model["images"] = [{ uri: "../../paint.png" }];
+        }),
+    ],
+    [
+      "an extension that the game cannot use",
+      async () =>
+        editDescription(await createModel(), (model) => {
+          model["extensionsUsed"] = ["KHR_materials_pbrSpecularGlossiness"];
+        }),
+    ],
+  ])("fails for a model with %s", async ([, create], { project }) => {
+    project.write("assets/crate/asset.json", CRATE);
+    project.write("assets/crate/crate.glb", await create());
+    const background = "red";
+    const image = { width: 8, height: 8, channels: 3, background } as const;
+    project.write("paint.png", await sharp({ create: image }).png().toBuffer());
+    await project.run("credits");
+    const { status, output } = await project.run("check");
+    expect(status).toBe(1);
+    expect(output).toContain("assets/crate/crate.glb: does not load");
+    expect(output).not.toContain("    at ");
+  });
+
+  test("measures a texture that has a wrong type", async ({ project }) => {
+    const options = { texture: 512, imageType: "image/png" };
+    project.write("raw.glb", await createModel(options));
+    await project.run("prepare", "raw.glb", "crate.glb");
+    const { textures } = await readModel(project.path("crate.glb"));
+    expect(textures).toEqual([{ type: "image/webp", size: [512, 512] }]);
   });
 
   test("fails for a model in another format", async ({ project }) => {
@@ -247,6 +296,96 @@ describe("preparing a model", { concurrent: true }, () => {
     const small = await readModel(project.path("assets/crate/crate.glb"));
     expect(countTriangles(small)).toBeLessThanOrEqual(1000);
     expect(countTriangles(small)).toBeGreaterThan(900);
+  });
+
+  test("simplifies a model with hard edges", async ({ project }) => {
+    project.write("raw.glb", await createModel({ cells: 30, flat: true }));
+    const { status } = await project.run("prepare", "raw.glb", "crate.glb");
+    expect(status).toBe(0);
+    const model = await readModel(project.path("crate.glb"));
+    expect(countTriangles(model)).toBeLessThanOrEqual(5000);
+    expect(countTriangles(model)).toBeGreaterThan(4000);
+    const { size } = await loadModel(project.path("crate.glb"));
+    expect(size).toEqual([2, 0.5, 1]);
+  });
+
+  test("converts materials that the game cannot use", async ({ project }) => {
+    const name = "KHR_materials_pbrSpecularGlossiness";
+    const raw = editDescription(await createModel(), (model) => {
+      model["extensionsUsed"] = [name];
+      model["materials"][0].extensions = {
+        [name]: { diffuseFactor: [1, 0, 0, 1] },
+      };
+    });
+    project.write("raw.glb", raw);
+    await project.run("prepare", "raw.glb", "crate.glb");
+    const { extensions } = await readModel(project.path("crate.glb"));
+    expect(extensions).not.toContain(name);
+    const { scene } = await loadModel(project.path("crate.glb"));
+    expect(JSON.stringify(scene.toJSON())).toContain('"color":16711680');
+  });
+
+  test("never writes over a raw model", async ({ project }) => {
+    project.write("raw.glb", await createModel({ clips: ["walk"] }));
+    project.write("run.glb", await createModel({ clips: ["run"] }));
+    for (const args of [
+      ["raw.glb", "./raw.glb"],
+      ["raw.glb", "run.glb", "--run=run.glb"],
+    ]) {
+      const { status, output } = await project.run("prepare", ...args);
+      expect(status).toBe(1);
+      expect(output).toContain("would overwrite");
+    }
+    const turned = await project.run("turn", "raw.glb", "raw.glb", "--turn=9");
+    expect(turned.output).toContain("would overwrite");
+  });
+
+  test("takes clips of the model itself if joints share a name", async ({
+    project,
+  }) => {
+    const jointNames: [string, string] = ["Bone", "Bone"];
+    const raw = await createModel({ clips: ["Walking", "walk"], jointNames });
+    project.write("raw.glb", raw);
+    const { status, output } = await project.run(
+      "prepare",
+      "raw.glb",
+      "android.glb",
+      "--walk=raw.glb#Walking",
+      "--run=raw.glb#walk",
+    );
+    expect(status).toBe(0);
+    expect(output).not.toContain("Left out");
+    const before = await loadModel(project.path("raw.glb"));
+    const after = await loadModel(project.path("android.glb"));
+    expect(after.animations.map(({ name }) => name)).toEqual(["walk", "run"]);
+    for (const [name, original] of [
+      ["walk", "Walking"],
+      ["run", "walk"],
+    ] as const)
+      expect(
+        sizeOf(pose(after, name, 0.99)).distanceTo(
+          sizeOf(pose(before, original, 0.99)),
+        ),
+      ).toBeLessThan(0.002);
+
+    // In another file, it is not clear which joint is meant.
+    project.write("run.glb", raw);
+    const refused = await project.run(
+      "prepare",
+      "raw.glb",
+      "other.glb",
+      "--run=run.glb#walk",
+    );
+    expect(refused.status).toBe(1);
+    expect(refused.output).toContain('several nodes named "Bone"');
+  });
+
+  test("leaves out a second clip of the same name", async ({ project }) => {
+    project.write("raw.glb", await createModel({ clips: ["walk", "walk"] }));
+    const { output } = await project.run("prepare", "raw.glb", "a.glb");
+    expect(output).toContain('Left out the clip "walk"');
+    const { animations } = await loadModel(project.path("a.glb"));
+    expect(animations).toHaveLength(1);
   });
 
   test("leaves small textures at their size", async ({ project }) => {

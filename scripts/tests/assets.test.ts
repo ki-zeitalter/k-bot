@@ -325,7 +325,7 @@ describe("the credits file", { concurrent: true }, () => {
     const { status, output } = await project.run("credits");
     expect(status).toBe(1);
     expect(output).toContain('assets/crate: "author" is missing');
-    expect(project.hasCredits()).toBe(false);
+    expect(project.has("CREDITS.md")).toBe(false);
   });
 
   test("fails the check if it is missing or out of date", async ({

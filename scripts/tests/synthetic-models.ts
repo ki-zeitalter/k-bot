@@ -6,7 +6,7 @@ import { Matrix4 } from "three";
 
 type Point = [number, number, number];
 
-/** Two triangles per cell of a flat grid, spanned by `u` and `v` from `corner`. */
+/** Two triangles per cell of a grid. `at` places its points, for `u` and `v` from 0 to 1. */
 function addSide(
   { positions, uvs, indices }: Surface,
   cells: number,
@@ -50,6 +50,25 @@ function wedge(cells: number, offset: Point = [0, 0, 0]): Surface {
   return surface;
 }
 
+function separateTriangles({ positions, uvs, indices }: Surface): Surface {
+  return {
+    positions: indices.flatMap((index) =>
+      positions.slice(index * 3, index * 3 + 3),
+    ),
+    uvs: indices.flatMap((index) => uvs.slice(index * 2, index * 2 + 2)),
+    indices: indices.map((_, position) => position),
+  };
+}
+
+/** Another one for each triangle, so that no two triangles can share a vertex. */
+function createNormals(triangles: number): Float32Array<ArrayBuffer> {
+  const normals = Array.from({ length: triangles }, (_, index) => {
+    const normal = [Math.sin(index), Math.cos(index), 0];
+    return [normal, normal, normal].flat();
+  });
+  return new Float32Array(normals.flat());
+}
+
 export type ModelOptions = {
   /** There are `8 * cells ** 2` triangles. */
   cells?: number;
@@ -59,13 +78,19 @@ export type ModelOptions = {
   /** With a skeleton of two joints and these clips. */
   clips?: string[];
   rigged?: boolean;
-  /** Length of the upper bone. */
+  /** From the lower joint to the upper one. */
   bone?: number;
   jointNames?: [string, string];
   /** Sets of four joints per vertex. */
   jointSets?: number;
   /** Tangents, as generators deliver them. */
   tangents?: boolean;
+  /** Hard edges: each triangle has a normal of its own. */
+  flat?: boolean;
+  /** Changes the JPEG image of the texture. */
+  damage?: (image: Buffer) => Buffer;
+  /** What the file says about the image. */
+  imageType?: string;
   /** Turns the node that has the mesh, in degrees around +Y. */
   nodeTurn?: number;
 };
@@ -110,7 +135,7 @@ function addClip(document: Document, name: string, joint: Node, angle: number) {
 }
 
 /** Each clip bends the upper joint by another angle, in radians. */
-export const CLIP_ANGLES = [0.5, 1, 1.5];
+const CLIP_ANGLES = [0.5, 1, 1.5];
 
 /** The wedge as a GLB file. It stands on the origin if `offset` is `[0, 0.25, 0]`. */
 export async function createModel(options: ModelOptions = {}) {
@@ -125,7 +150,10 @@ export async function createModel(options: ModelOptions = {}) {
   } = options;
   const document = new Document();
   const buffer = document.createBuffer();
-  const { positions, uvs, indices } = wedge(cells, offset);
+  const surface = wedge(cells, offset);
+  const { positions, uvs, indices } = options.flat
+    ? separateTriangles(surface)
+    : surface;
   const count = positions.length / 3;
   const accessor = (
     type: "SCALAR" | "VEC2" | "VEC3" | "VEC4" | "MAT4",
@@ -139,6 +167,11 @@ export async function createModel(options: ModelOptions = {}) {
     .setIndices(accessor("SCALAR", new Uint16Array(indices)))
     .setAttribute("POSITION", accessor("VEC3", new Float32Array(positions)))
     .setAttribute("TEXCOORD_0", accessor("VEC2", new Float32Array(uvs)));
+  if (options.flat)
+    primitive.setAttribute(
+      "NORMAL",
+      accessor("VEC3", createNormals(indices.length / 3)),
+    );
   if (options.tangents)
     primitive.setAttribute(
       "TANGENT",
@@ -161,8 +194,8 @@ export async function createModel(options: ModelOptions = {}) {
     material.setBaseColorTexture(
       document
         .createTexture("Paint")
-        .setImage(new Uint8Array(image))
-        .setMimeType("image/jpeg"),
+        .setImage(new Uint8Array(options.damage?.(image) ?? image))
+        .setMimeType(options.imageType ?? "image/jpeg"),
     );
   }
 
@@ -209,4 +242,21 @@ export async function createModel(options: ModelOptions = {}) {
     );
   }
   return new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(document);
+}
+
+/** Changes the description in a GLB file, and leaves the data after it as it is. */
+export function editDescription(
+  model: Uint8Array,
+  edit: (description: Record<string, any>) => void,
+): Uint8Array {
+  const file = Buffer.from(model);
+  const end = 20 + file.readUInt32LE(12);
+  const description = JSON.parse(file.toString("utf8", 20, end));
+  edit(description);
+  const text = Buffer.from(JSON.stringify(description));
+  const padded = Buffer.concat([text, Buffer.alloc(-text.length & 3, " ")]);
+  const header = Buffer.from(file.subarray(0, 20));
+  header.writeUInt32LE(file.length - end + 20 + padded.length, 8);
+  header.writeUInt32LE(padded.length, 12);
+  return new Uint8Array(Buffer.concat([header, padded, file.subarray(end)]));
 }
