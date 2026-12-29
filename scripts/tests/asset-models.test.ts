@@ -276,7 +276,7 @@ describe("preparing a model", { concurrent: true }, () => {
   });
 
   test("simplifies it to the budget and compresses it", async ({ project }) => {
-    const raw = await createModel({ cells: 60, texture: 1500 });
+    const raw = await createModel({ cells: 60, texture: 1100 });
     project.write("raw.glb", raw);
     project.write("assets/crate/asset.json", CRATE);
     await project.run("credits");

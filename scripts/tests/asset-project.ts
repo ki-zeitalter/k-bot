@@ -12,7 +12,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test as baseTest } from "vitest";
+import { test as baseTest, vi } from "vitest";
+
+// Each test starts several processes, which takes far longer on GitHub's runner.
+vi.setConfig({ testTimeout: 30_000 });
 
 /** A project folder of its own for each test, in which the commands run as real processes. */
 function createProject() {
