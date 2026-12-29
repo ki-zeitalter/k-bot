@@ -41,6 +41,32 @@ npm run assets:prepare -- assets-raw/walking.glb assets/android/android.glb --wa
 npm run assets:turn -- assets-raw/android.glb assets-raw/android-turned.glb --turn=-90
 ```
 
+## Preparing a sound
+
+One command turns a raw sound into an MP3 for the game and reports what can be measured about it, because an agent cannot hear:
+
+```sh
+npm run assets:prepare-sound -- assets-raw/hum.wav assets/station-hum/station-hum.mp3
+```
+
+It reads WAV files with one or two channels. Have the generator deliver WAV, too, even if it offers MP3: every sound then takes the same way and is compressed only once. Convert other formats to WAV first.
+
+The MP3 has 128 kbit/s, or less if it would otherwise pass the limit of 1 MB. `--music` allows 2 MB, for assets of the kind `music`. A sound that is still too large at 64 kbit/s is refused.
+
+The report describes the finished MP3:
+
+| Line     | Meaning                                                                                                                                                                                 |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Length   | With silence                                                                                                                                                                            |
+| Loudness | How loud it seems to people, in LUFS (ITU-R BS.1770), and its highest peak. At a peak of about 0 dB, it may be distorted                                                                |
+| Silence  | At the start and the end: everything below -60 dB                                                                                                                                       |
+| Fade-out | From where on the sound only gets quieter, if its end is at least 20 dB below its average level. A sound that dies away by itself counts, too                                           |
+| Loop     | Whether end and start fit together: no pause over 0.01 s, at most 3 dB between the last and the first 0.25 s, and no click where they meet. Unimportant for a sound that is played once |
+
+A loop that fits by these measures can still sound wrong, for example if its melody breaks off.
+
+The MP3 has no gap of its own: MP3 adds silence at both ends, and the command writes into the file how much of it a player must cut off.
+
 ## `asset.json`
 
 ```json

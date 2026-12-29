@@ -1,4 +1,4 @@
-// What the commands that change a model have in common.
+// What the commands that prepare an asset have in common.
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Document } from "@gltf-transform/core";
@@ -11,7 +11,7 @@ export class UsageError extends Error {}
 const isArgumentError = (error: Error) =>
   "code" in error && String(error.code).startsWith("ERR_PARSE_ARGS_");
 
-/** Raw models may have cost money. */
+/** Raw files may have cost money. */
 export function refuseToOverwrite(output: string, inputs: string[]) {
   const input = inputs.find((path) => resolve(path) === resolve(output));
   if (input !== undefined)
@@ -31,12 +31,15 @@ export async function runCommand(usage: string, main: () => Promise<void>) {
   }
 }
 
-export function parseFiles(files: string[]): { input: string; output: string } {
+export function parseFiles(
+  files: string[],
+  extension: ".glb" | ".mp3",
+): { input: string; output: string } {
   const [input, output, ...others] = files;
   if (!input || !output || others.length > 0)
     throw new UsageError("Name one file to read and one to write.");
-  if (!/\.glb$/i.test(output))
-    throw new UsageError(`"${output}" must end with .glb`);
+  if (!output.toLowerCase().endsWith(extension))
+    throw new UsageError(`"${output}" must end with ${extension}`);
   return { input, output };
 }
 

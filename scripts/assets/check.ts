@@ -23,12 +23,10 @@ import {
   readExceptions,
   type Limit,
 } from "./exceptions.ts";
+import { maxMegabytes, MB } from "./file-size.ts";
 import { isAllowedForThirdParty } from "./licences.ts";
 import { checkModel, type ModelReport } from "./model-check.ts";
 
-const MB = 1024 ** 2;
-const MAX_MB = 1;
-const MAX_MB_MUSIC = 2;
 const MANY_MB = 200;
 
 /** The image from which a model was generated. */
@@ -70,8 +68,7 @@ function findFormatProblems({ files, data }: AssetFolder): string[] {
 
 function findSizeProblems({ files, data }: AssetFolder): string[] {
   return files.flatMap(({ path, size }) => {
-    const max =
-      data?.kind === "music" && !isReference(path) ? MAX_MB_MUSIC : MAX_MB;
+    const max = maxMegabytes(isReference(path) ? "image" : data?.kind);
     return size > max * MB
       ? [`${path}: ${(size / MB).toFixed(2)} MB, more than ${max} MB`]
       : [];

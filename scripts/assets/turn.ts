@@ -24,7 +24,7 @@ await runCommand(USAGE, async () => {
     allowPositionals: true,
     options: { turn: { type: "string" } },
   });
-  const { input, output } = parseFiles(positionals);
+  const { input, output } = parseFiles(positionals, ".glb");
   if (values.turn === undefined) throw new UsageError("--turn is missing");
   const degrees = parseNumber("turn", values.turn);
 

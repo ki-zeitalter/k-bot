@@ -146,7 +146,7 @@ await runCommand(USAGE, async () => {
       run: text,
     },
   });
-  const { input, output } = parseFiles(positionals);
+  const { input, output } = parseFiles(positionals, ".glb");
   const degrees = parseNumber("turn", values.turn ?? "0");
   const height = parsePositive("height", values.height);
   const triangles = parsePositive("triangles", values.triangles);
