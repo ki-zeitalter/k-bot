@@ -450,7 +450,7 @@ test("opening and closing credits does not steer the object or leave a key stuck
   // Afterwards, Space jumps in the game instead of reopening credits.
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(18));
-  expect(await dialog.isVisible()).toBe(false);
+  await expect(dialog).toBeHidden();
   expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
   await page.evaluate(() => window.testHook!.advance(18));
   expect((await objectPosition(page)).y).toBe(0);
