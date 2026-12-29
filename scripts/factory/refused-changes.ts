@@ -23,6 +23,9 @@ const PROTECTED_PATHS = [
   "scripts/agent-container",
   "scripts/agent-container-warning.sh",
   "scripts/protected-branch-push-guard.sh",
+  // The check of assets, and the exceptions to its limits.
+  "scripts/assets",
+  "assets/exceptions.json",
 ];
 
 /** Files and folders with instructions or settings for agents, which also work in subfolders. */

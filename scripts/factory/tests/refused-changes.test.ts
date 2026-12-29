@@ -61,10 +61,12 @@ test("every kind of protected path and check setting is refused, in any folder",
     "AGENTS.md",
     "CLAUDE.md",
     "GEMINI.md",
+    "assets/exceptions.json",
     "e2e/tsconfig.json",
     "oxlint.config.ts",
     "playwright.config.ts",
     "scripts/agent-container",
+    "scripts/assets/check.ts",
     "scripts/factory/publish.ts",
     "scripts/repowise-gate.ts",
     "scripts/repowise-version",
@@ -99,6 +101,7 @@ test("other files with similar names are not refused", async () => {
       steps: [
         {
           files: {
+            "assets/crate/asset.json": "{}\n",
             "docs/claude.md.txt": "Text\n",
             "docs/gemini.md.txt": "Text\n",
             "docs/gemini/notes.md": "Text\n",

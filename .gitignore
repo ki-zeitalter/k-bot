@@ -13,6 +13,9 @@ blob-report/
 # Output of `npm run screenshot`
 /screenshots/
 
+# Raw originals of assets, disposable after the merge (docs/assets.md)
+/assets-raw/
+
 # repowise's local index cache — regenerable, not committed (scripts/agent-container setup runs `repowise init`).
 /.repowise/
 # Per-user agent settings
