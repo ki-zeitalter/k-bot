@@ -108,8 +108,8 @@ test("moving diagonally is not faster than moving straight", () => {
     reset: false,
     run: false,
   });
-  expect(simulation.state.object.x).toBeCloseTo(1.414, 3);
-  expect(simulation.state.object.z).toBeCloseTo(-1.414, 3);
+  expect(simulation.state.object.x).toBeCloseTo(Math.SQRT2, 3);
+  expect(simulation.state.object.z).toBeCloseTo(-Math.SQRT2, 3);
 });
 
 test("the object stops at the edge of the ground, 10 units from the center", () => {

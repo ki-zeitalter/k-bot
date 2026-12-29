@@ -100,10 +100,8 @@ test("the isometric view shows 15 m of height, whatever the shape of the window"
     await expect
       .poll(() =>
         page.evaluate(() => {
-          const { width, height } = document
-            .querySelector("canvas")!
-            .getBoundingClientRect();
-          return { width, height };
+          const canvas = document.querySelector("canvas")!;
+          return { width: canvas.clientWidth, height: canvas.clientHeight };
         }),
       )
       .toEqual({ width, height });
@@ -128,8 +126,8 @@ test("the camera follows the object, which stays in the middle of the screen", a
 }) => {
   const onScreen = () =>
     page.evaluate(() => {
-      const { state, toScreen } = window.testHook!;
-      return toScreen(state.object);
+      const hook = window.testHook!;
+      return hook.toScreen(hook.state.object);
     });
   await page.setViewportSize({ width: 1200, height: 750 });
   await page.goto("/?paused");

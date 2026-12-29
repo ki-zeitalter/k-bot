@@ -37,7 +37,7 @@ if (import.meta.env.MODE !== "production") {
       paused = true;
     },
     advance,
-    toScreen: rendering.toScreen,
+    toScreen: (position) => rendering.toScreen(position),
   };
 }
 

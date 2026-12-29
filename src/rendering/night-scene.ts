@@ -12,7 +12,6 @@ import {
   SpotLight,
   type BufferGeometry,
   type Material,
-  type Object3D,
   type WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
@@ -104,28 +103,18 @@ function addLamp(scene: Scene, x: number, z: number) {
     emissive: 0xffe2b8,
     emissiveIntensity: 8,
   });
-  const add = (parent: Object3D, shape: BufferGeometry, look: Material) => {
+  const parts: [BufferGeometry, Material, number][] = [
+    [new CylinderGeometry(0.05, 0.08, LAMP_HEIGHT, 10), metal, LAMP_HEIGHT / 2],
+    [new BoxGeometry(0.7, 0.1, 0.3), metal, LAMP_HEIGHT],
+    [new BoxGeometry(0.7, 0.07, 0.3), glow, LAMP_HEIGHT - 0.085],
+  ];
+  for (const [shape, look, height] of parts) {
     const part = new Mesh(shape, look);
+    part.position.set(x, height, z);
     part.castShadow = true;
     part.receiveShadow = true;
-    parent.add(part);
-    return part;
-  };
-  add(
-    scene,
-    new CylinderGeometry(0.05, 0.08, LAMP_HEIGHT, 10),
-    metal,
-  ).position.set(x, LAMP_HEIGHT / 2, z);
-  add(scene, new BoxGeometry(0.7, 0.1, 0.3), metal).position.set(
-    x,
-    LAMP_HEIGHT,
-    z,
-  );
-  add(scene, new BoxGeometry(0.7, 0.07, 0.3), glow).position.set(
-    x,
-    LAMP_HEIGHT - 0.085,
-    z,
-  );
+    scene.add(part);
+  }
 
   const light = new SpotLight(0xffd9a8, 130, 16, 0.95, 0.6);
   light.position.set(x, LAMP_HEIGHT - 0.15, z);
