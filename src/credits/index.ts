@@ -1,3 +1,5 @@
+import { readCredits, type CreditEntry } from "./credits-data.ts";
+
 const NOTICE_LINES = [
   "k-bot is an unofficial fan project. It is not affiliated with or endorsed by Martha Wells, the publishers of the books, or Apple. World, names and main character are our own.",
   "Some of the art is AI-generated.",
@@ -12,6 +14,37 @@ function createElement<K extends keyof HTMLElementTagNameMap>(
   if (className) element.className = className;
   if (text !== undefined) element.textContent = text;
   return element;
+}
+
+function renderEntry(entry: CreditEntry): HTMLElement {
+  const article = createElement("article", "credits-entry");
+  article.append(createElement("h2", undefined, entry.title));
+
+  const list = createElement("dl", "credits-details");
+  for (const detail of entry.details) {
+    list.append(createElement("dt", undefined, detail.label));
+    const dd = createElement("dd");
+    if (detail.href) {
+      const link = createElement("a", undefined, detail.value);
+      link.href = detail.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      dd.append(link);
+    } else {
+      dd.textContent = detail.value;
+    }
+    list.append(dd);
+  }
+  article.append(list);
+  return article;
+}
+
+function renderAssets(entries: readonly CreditEntry[]): HTMLElement {
+  if (entries.length === 0)
+    return createElement("p", "credits-empty", "There are no assets yet.");
+  const list = createElement("div", "credits-list");
+  for (const entry of entries) list.append(renderEntry(entry));
+  return list;
 }
 
 export function mountCredits(
@@ -37,10 +70,7 @@ export function mountCredits(
   for (const line of NOTICE_LINES) {
     notice.append(createElement("p", undefined, line));
   }
-  body.append(
-    notice,
-    createElement("p", "credits-empty", "There are no assets yet."),
-  );
+  body.append(notice, renderAssets(readCredits()));
 
   dialog.append(header, body);
 
