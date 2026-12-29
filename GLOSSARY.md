@@ -12,9 +12,17 @@ _Avoid_: Game logic, engine, model, world
 One advance of the **Simulation** by a fixed amount of game time.
 _Avoid_: Tick, frame, update
 
+**Simulation Event**:
+Something that happened during a **Simulation Step**, such as a landing, reported by the **Simulation** so that **Rendering** and **Sound** can react to it.
+_Avoid_: Trigger, signal, message
+
 **Rendering**:
 The visual presentation of the current **Simulation** state. It never changes that state.
 _Avoid_: View, graphics, display
+
+**Sound**:
+The audible presentation of the **Simulation**. It never changes the Simulation's state.
+_Avoid_: Audio
 
 **Asset**:
 A model, texture, image, sound or video that the game shows or plays, whether generated or handmade. Reference images and raw generator output are only material for making one.
