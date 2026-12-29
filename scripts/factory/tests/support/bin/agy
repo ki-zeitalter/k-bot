@@ -61,7 +61,7 @@ if (!hasLogin && (settings.modelProvider !== "gemini" || !key || !api))
 
 /** With an API key, it knows a fixed list of models, and those in its settings by their label. */
 function findModel(name) {
-  if (hasLogin && name === "gemini-neon-high") return name;
+  if (hasLogin && name === "gemini-4-neon-high") return name;
   if (["gemini-4-carbon", "gemini-4-neon"].includes(name)) return name;
   const custom = Object.values(settings.customModelsConfig?.customModels ?? {});
   const found = custom.find(({ label }) => label === name);
