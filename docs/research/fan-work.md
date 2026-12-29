@@ -1,6 +1,6 @@
 # What a public Murderbot fan game may show
 
-Research for [#83](https://github.com/ki-zeitalter/k-bot/issues/83), done 2026-12-29. Scope: a **public, non-commercial, open source fan game** based on Martha Wells' *The Murderbot Diaries*, with AI-generated assets. **This is not legal advice.** National copyright and trademark law was not researched.
+Research for [#83](https://github.com/ki-zeitalter/k-bot/issues/83), done 2026-12-29. Scope: a **public, non-commercial, open source fan game** based on Martha Wells' _The Murderbot Diaries_, with AI-generated assets. **This is not legal advice.** National copyright and trademark law was not researched.
 
 **How far the evidence goes.** The research container could reach GitHub, but not the sites of the author, publisher, Apple or the asset platforms. Sources therefore come in two grades:
 
@@ -11,7 +11,7 @@ Statements marked **Inference** are our reading, not something a source says. "N
 
 ## Short answer
 
-- **No permission found, and no ban.** We found no fan-work policy from Wells, Tor/Macmillan or Apple, and no statement from any of them about fan *games*.
+- **No permission found, and no ban.** We found no fan-work policy from Wells, Tor/Macmillan or Apple, and no statement from any of them about fan _games_.
 - **Wells is warm towards fan art and fan fiction in general.** That is goodwill, not a licence.
 - **AI is the sensitive point.** We found no statement by Wells on AI fan art, but she is publicly critical of today's AI, and Tor withdrew a cover in November 2026 because it contained generative AI.
 - **Every platform puts the infringement risk on us.** None of the terms seen has an exception for fan or non-commercial work.
@@ -20,14 +20,14 @@ Statements marked **Inference** are our reading, not something a source says. "N
 
 ## 1. The author
 
-| Topic | What was found |
-| --- | --- |
-| Fan art | In a [2020 podcast][sbtb] she describes looking at Murderbot fan art often and with pleasure. She is frustrated when fans treat her reblog as an official word on how Murderbot looks. [S] |
-| Fan fiction | In the same podcast: "I don't look at fanfiction", because the series is still running; finished series are an exception. In a [2017 OTW chat][otw] she calls stories and art based on her books a favourite experience. [S] |
-| Fan games | Not found |
-| Formal fan-work policy | Not found. The only FAQ seen linked on [her site][mw] is for beginning authors; that page was unreachable and is **unverified** |
-| AI-generated fan art | Not found |
-| AI in general | [Scientific American, 2025][sciam]: "Murderbot is a machine intelligence, and ChatGPT is not." Her name is on the [Authors Guild open letter][ag] to AI company leaders, whose main demand is payment for authors whose work was used in training. [S] |
+| Topic                  | What was found                                                                                                                                                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Fan art                | In a [2020 podcast][sbtb] she describes looking at Murderbot fan art often and with pleasure. She is frustrated when fans treat her reblog as an official word on how Murderbot looks. [S]                                                             |
+| Fan fiction            | In the same podcast: "I don't look at fanfiction", because the series is still running; finished series are an exception. In a [2017 OTW chat][otw] she calls stories and art based on her books a favourite experience. [S]                           |
+| Fan games              | Not found                                                                                                                                                                                                                                              |
+| Formal fan-work policy | Not found. The only FAQ seen linked on [her site][mw] is for beginning authors; that page was unreachable and is **unverified**                                                                                                                        |
+| AI-generated fan art   | Not found                                                                                                                                                                                                                                              |
+| AI in general          | [Scientific American, 2025][sciam]: "Murderbot is a machine intelligence, and ChatGPT is not." Her name is on the [Authors Guild open letter][ag] to AI company leaders, whose main demand is payment for authors whose work was used in training. [S] |
 
 - A hostile [opinion piece from May 2026][fp] quotes sharper criticism of AI by Wells from an unnamed interview. The original was not found, so treat it as **unverified**. [S]
 - **Rights are actively licensed.** Her [contact page][mw-contact] names her literary agent for film, translation and other subsidiary rights; games are not mentioned in the text seen. The agency announced an official [graphic novel][gn] in October 2026. Sellers describe Murderbot pins as [approved by Wells][pins] or [officially licensed][pins2]. [S]
@@ -69,13 +69,13 @@ Read directly, at commit `4810584`.
 
 All rows are [S]. Plans and terms change, so check the live page when choosing.
 
-| Platform | Work based on others' rights | Who owns the output | Free plan |
-| --- | --- | --- | --- |
-| [OpenArt][oa] | Infringing content prohibited; we warrant our uploads; risk in outputs is ours, even after its "IP Safety Check" | OpenArt claims no ownership | Non-commercial use only |
-| [Scenario][sc] | Infringing uploads, training and generation prohibited; [training images need rights][sc-faq] | Assigned to us, subject to the terms | [No commercial use, even after upgrading][sc-price] |
-| [fal.ai][fal] | [Prohibited for inputs and outputs][fal-aup]; no promise that outputs are non-infringing | No clear assignment seen (**unverified**) | Not checked |
-| [Meshy][me] | Infringement prohibited; the [use policy][me-aup] (older copy) names prompts and reference images aimed at protected works | Ours on paid plans | Meshy owns it and licenses it to us under CC BY 4.0; credit required |
-| [Tripo][tr] | We warrant that inputs and outputs do not infringe | Not Tripo's, per current terms | [CC0 per its Legal Center][tr-legal]; other Tripo pages contradict this |
+| Platform       | Work based on others' rights                                                                                               | Who owns the output                       | Free plan                                                               |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------- |
+| [OpenArt][oa]  | Infringing content prohibited; we warrant our uploads; risk in outputs is ours, even after its "IP Safety Check"           | OpenArt claims no ownership               | Non-commercial use only                                                 |
+| [Scenario][sc] | Infringing uploads, training and generation prohibited; [training images need rights][sc-faq]                              | Assigned to us, subject to the terms      | [No commercial use, even after upgrading][sc-price]                     |
+| [fal.ai][fal]  | [Prohibited for inputs and outputs][fal-aup]; no promise that outputs are non-infringing                                   | No clear assignment seen (**unverified**) | Not checked                                                             |
+| [Meshy][me]    | Infringement prohibited; the [use policy][me-aup] (older copy) names prompts and reference images aimed at protected works | Ours on paid plans                        | Meshy owns it and licenses it to us under CC BY 4.0; credit required    |
+| [Tripo][tr]    | We warrant that inputs and outputs do not infringe                                                                         | Not Tripo's, per current terms            | [CC0 per its Legal Center][tr-legal]; other Tripo pages contradict this |
 
 - **No exception found.** No platform's text mentions fan art or exempts non-commercial use. The excerpts are partial.
 - **Filters:** Scenario says some models [block named characters and brands][sc-filter], whether or not the user holds a licence. We found nothing on "Murderbot" specifically.
@@ -88,13 +88,13 @@ We found no finished open source Murderbot game. Of the GitHub search results, [
 
 These games adapt other people's works. They were read directly and chosen for relevance, not as a representative sample:
 
-| Project | Source credit | Code | Assets |
-| --- | --- | --- | --- |
-| [OpenZ][openz] (1996 game *Z*) | "not affiliated with or endorsed by"; names and characters belong to their owners; all assets new | GPL-3.0 | [CC BY-NC-SA 4.0][openz-assets], granting no rights to *Z* |
-| [Tom Sawyer][tom] (1980 anime) | Unofficial, non-commercial; no anime images in the repo; invites rights holders to open an issue | MIT | [CC BY-NC-SA 4.0][tom-assets], excluding the anime's designs. Lists the AI tools used |
-| [Majo no Tabitabi][majo] (novels and anime) | Unofficial, non-profit; title, characters and setting belong to their owners | MIT, original code only | Per item, in [credits][majo-credits] and a manifest |
-| [Fantasy Crescendo][fc] (Touhou) | Calls itself a derivative and points to the creator's fan-work rules | GPL-2.0 or later | Per item; ask the creator |
-| [Project 86][p86] (*86: Eighty Six*) | Calls itself a community fan game; no ownership notice in its README | GPL-3.0 | No separate licence in its README |
+| Project                                     | Source credit                                                                                     | Code                    | Assets                                                                                |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------- |
+| [OpenZ][openz] (1996 game _Z_)              | "not affiliated with or endorsed by"; names and characters belong to their owners; all assets new | GPL-3.0                 | [CC BY-NC-SA 4.0][openz-assets], granting no rights to _Z_                            |
+| [Tom Sawyer][tom] (1980 anime)              | Unofficial, non-commercial; no anime images in the repo; invites rights holders to open an issue  | MIT                     | [CC BY-NC-SA 4.0][tom-assets], excluding the anime's designs. Lists the AI tools used |
+| [Majo no Tabitabi][majo] (novels and anime) | Unofficial, non-profit; title, characters and setting belong to their owners                      | MIT, original code only | Per item, in [credits][majo-credits] and a manifest                                   |
+| [Fantasy Crescendo][fc] (Touhou)            | Calls itself a derivative and points to the creator's fan-work rules                              | GPL-2.0 or later        | Per item; ask the creator                                                             |
+| [Project 86][p86] (_86: Eighty Six_)        | Calls itself a community fan game; no ownership notice in its README                              | GPL-3.0                 | No separate licence in its README                                                     |
 
 The common pattern is an unofficial notice, original assets, and a code licence kept apart from assets. **None of this proves the games are lawful or tolerated.** Touhou differs from our case because its creator publishes fan-work rules.
 
@@ -131,7 +131,7 @@ This section is our reading of the facts above, sorted by relative risk.
 
 ### Suggested notice
 
-> k-bot is an unofficial, non-commercial fan project inspired by *The Murderbot Diaries* by Martha Wells. It is not affiliated with or endorsed by Martha Wells, her publishers, Apple or the producers of the TV series. All rights in the original works belong to their respective owners. The licences in this repository cover only our own code and assets. Some assets were made with AI tools; see the asset credits. Rights holders with concerns: please open an issue.
+> k-bot is an unofficial, non-commercial fan project inspired by _The Murderbot Diaries_ by Martha Wells. It is not affiliated with or endorsed by Martha Wells, her publishers, Apple or the producers of the TV series. All rights in the original works belong to their respective owners. The licences in this repository cover only our own code and assets. Some assets were made with AI tools; see the asset credits. Rights holders with concerns: please open an issue.
 
 A notice reduces confusion. It does not replace permission.
 
