@@ -26,7 +26,7 @@ services:
       GIT_COMMITTER_EMAIL: ${AGENT_GIT_EMAIL:-}
     working_dir: ${AGENT_WORKSPACE}
     ports:
-      # The Vite dev server (start it with `npm run dev -- --host`), reachable only from the
+      # The Vite dev server (start it with `npm run dev`), reachable only from the
       # host's loopback, so you can watch the game in your host browser.
       - "127.0.0.1:${AGENT_DEV_PORT:-5173}:5173"
     volumes:
