@@ -106,6 +106,19 @@ async function build(ticket: number): Promise<boolean> {
   }
 }
 
+/**
+ * The first of the listed tickets that has the label now. GitHub's list can lag behind, so a ticket
+ * that was just built may still be in it.
+ */
+async function findLabelled(
+  github: GitHub,
+  listed: number[],
+): Promise<number | undefined> {
+  for (const ticket of listed)
+    if ((await github.labels(ticket)).includes(MAC_LABEL)) return ticket;
+  return undefined;
+}
+
 function createConnection(): () => Promise<GitHub> {
   let connection: { github: GitHub; until: number } | undefined;
   return async () => {
@@ -134,10 +147,15 @@ async function watch(): Promise<void> {
   for (;;) {
     let waitMs = POLL_MS;
     try {
-      const [ticket] = await (await connect()).ticketsWith(MAC_LABEL);
-      if (ticket !== undefined) {
+      const github = await connect();
+      const listed = await github.ticketsWith(MAC_LABEL);
+      if (listed.length > 0) {
         if (updateClone()) return log("There is a new version of main.");
         startEngine();
+      }
+      // Only now, because the label may have been removed in the meantime.
+      const ticket = await findLabelled(github, listed);
+      if (ticket !== undefined) {
         if (await build(ticket)) {
           log(`Ticket #${ticket} is done.`);
           problem = "";
