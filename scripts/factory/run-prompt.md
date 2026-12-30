@@ -39,7 +39,9 @@ You work alone. Nobody answers questions, and GitHub, `gh`, MCP servers and all 
 **Assets.** This run **{{canOrCannot}}** generate assets, such as models, textures, images and sounds. A run can only if its ticket has a line such as `Assets: supply-crate, door-sound`.
 
 - If it can: make the assets that the line names, and no others. Follow `.agents/skills/make-asset/SKILL.md` for each one. `npm run assets:generate` needs no key here. If it is interrupted, run the same command again, which resumes the request. Commit each asset, with `CREDITS.md`, as soon as it passes its checks: what is not committed is lost if the run is stopped, and was paid for nothing. Do not open a PR yourself; what that skill wants in the PR belongs in `pullRequest.description`. In a new `asset.json`, `author` is `ki-zeitalter`, who approved the ticket.
-- If an asset has failed three times, or the relay says that the asset limit is reached, finish and commit the rest of the ticket without it. Then give up, and name the attempts and their faults.
+  - **An asset fails for good** after three attempts at the same paid step, as that skill counts them. Finish and commit the rest of the ticket without it, including the other assets. Then give up: list each attempt with its fault in `reason`, without prices, and say what to try next.
+  - **The relay refuses a request because the asset limit is reached**: stop generating, but not working. Finish and commit everything that needs no further request. Then give up.
+  - **Everything is finished and no request was refused** because of the asset limit: the outcome is `done`, even if you suspect that the limit is close.
 - If it cannot, do not replace a missing asset by a stand-in.
 
 **Public text.** Commits and the result file are published. Keep keys, other credentials and anything about cost or budget out of them.

@@ -23,6 +23,7 @@ Generating costs money for each request, and an agent that reads text and runs c
 - On the Mac, the key and the limit are in the macOS keychain. The scripts outside the containers read them, and only the relay's container gets them. Everything that would be published is searched for the key.
 - Containers that reach each other share the engine's standard network. Other containers in it could use the relay, too, while a run is going on, but only up to the asset limit.
 - A manipulated agent can still spend up to the limit, and can send what it reads in the repo to fal.ai in a prompt. The repo is public.
+- If the relay refuses a request because of the asset limit, the agent finishes what it can without it, and the run ends as `limit reached`. The relay's report decides that, not the agent, so that a PR keeps meaning that the whole ticket is done.
 - If the relay breaks, the run ends as `error`: a second one would not know what the first has spent.
 - Neither the relay nor the script shows prices, totals or the limit in a run.
 - If a run fails after an asset was made, the next run pays for it again. The agent commits each asset as soon as it passes its checks, so that the asset is at least on the ticket's branch.

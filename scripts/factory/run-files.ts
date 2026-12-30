@@ -6,7 +6,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { requireEnv } from "./actions.ts";
-import type { DoneResult, GaveUpResult } from "./result.ts";
+import type { DoneResult, GaveUpResult, Result } from "./result.ts";
 
 /** From prepare, for the other stages. */
 export type Run = {
@@ -37,7 +37,13 @@ export type AgentRun =
   | { outcome: "done"; result: DoneResult }
   | { outcome: "failed checks"; failedChecks: FailedCheck[] }
   | { outcome: "gave up"; result: GaveUpResult }
-  | { outcome: "limit reached" | "error"; reason: string };
+  | {
+      outcome: "limit reached";
+      reason: string;
+      /** What the agent reported, if only the asset limit was reached and it went on. */
+      result?: Result;
+    }
+  | { outcome: "error"; reason: string };
 
 /** The attached file with the commits of a refused run. */
 export const PATCH_NAME = "refused-changes.patch";
