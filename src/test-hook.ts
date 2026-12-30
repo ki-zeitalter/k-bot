@@ -1,4 +1,5 @@
 import type { Position, SimulationState } from "./simulation/index.ts";
+import type { StartedSound } from "./sound/types.ts";
 
 /**
  * Lets browser tests and agents observe and control the running app.
@@ -8,6 +9,8 @@ export interface TestHook {
   /** True once every asset has loaded or failed and the game has started. */
   readonly ready: boolean;
   readonly state: SimulationState;
+  /** Sounds that Sound has started so far, in order. */
+  readonly startedSounds: readonly StartedSound[];
   /** Stops the frame loop from advancing the Simulation. Rendering goes on. */
   pause(): void;
   /** Advances by exactly this many Simulation Steps while paused, using the keys held down now, and draws. */

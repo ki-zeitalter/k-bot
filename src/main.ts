@@ -5,7 +5,12 @@ import {
   loadAssets,
   type Rendering,
 } from "./rendering/index.ts";
-import { createSimulation, createStepClock } from "./simulation/index.ts";
+import {
+  createSimulation,
+  createStepClock,
+  type SimulationEvent,
+} from "./simulation/index.ts";
+import { createSound, loadSounds, type Sound } from "./sound/index.ts";
 
 const canvas = document.querySelector("canvas");
 if (!canvas) throw new Error("index.html has no canvas");
@@ -16,6 +21,7 @@ const clock = createStepClock();
 const input = createKeyboardInput(window);
 
 let rendering: Rendering | undefined;
+let sound: Sound | undefined;
 let ready = false;
 let creditsOpen = false;
 let previous: number | undefined;
@@ -27,9 +33,13 @@ function syncInput() {
 syncInput();
 
 function advance(steps: number) {
-  if (!rendering) throw new Error("App is not ready yet");
-  for (let i = 0; i < steps; i++) simulation.step(input.read());
+  if (!rendering || !sound) throw new Error("App is not ready yet");
+  const events: SimulationEvent[] = [];
+  for (let i = 0; i < steps; i++) {
+    events.push(...simulation.step(input.read()));
+  }
   rendering.draw(simulation.state);
+  sound.update(simulation.state, events);
 }
 
 function frame(now: number) {
@@ -50,6 +60,9 @@ if (import.meta.env.MODE !== "production") {
     get state() {
       return simulation.state;
     },
+    get startedSounds() {
+      return sound?.started ?? [];
+    },
     pause() {
       paused = true;
     },
@@ -62,13 +75,15 @@ if (import.meta.env.MODE !== "production") {
 }
 
 async function start(targetCanvas: HTMLCanvasElement) {
-  const assets = await loadAssets();
+  const [assets, sounds] = await Promise.all([loadAssets(), loadSounds()]);
   rendering = createRendering(targetCanvas, assets);
+  sound = createSound(sounds, window);
   mountCredits(document.body, (open) => {
     creditsOpen = open;
     syncInput();
   });
   rendering.draw(simulation.state);
+  sound.update(simulation.state, []);
   loadingDisplay?.remove();
   ready = true;
   syncInput();
