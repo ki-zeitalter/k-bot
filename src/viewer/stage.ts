@@ -36,8 +36,9 @@ export interface Stage {
   setGuides(visible: boolean): void;
   /** Starts a clip from its beginning. Without a name, the model holds a still pose. */
   play(clip: string | null): void;
-  /** Moves the clip on by this many seconds. */
+  /** Moves the clip that plays on by this many seconds. */
   advance(seconds: number): void;
+  /** Draws only if something has changed, because a drawing takes long without a graphics card. */
   draw(): void;
 }
 
@@ -58,9 +59,14 @@ export function createStage(
   let shown: { model: LoadedModel; mixer: AnimationMixer } | undefined;
   let action: AnimationAction | undefined;
   let fitted = "";
+  let changed = true;
+  controls.addEventListener("change", () => {
+    changed = true;
+  });
 
   function setView(next: ViewName) {
     view = next;
+    changed = true;
     controls.enabled = view === "close-up";
   }
   setView(view);
@@ -70,6 +76,7 @@ export function createStage(
     const size = `${width}x${height}@${window.devicePixelRatio}`;
     if (size === fitted) return;
     fitted = size;
+    changed = true;
     night.setSize(width, height);
     gameCamera.fit(width / height, (VIEW_HEIGHT * height) / SCREEN_HEIGHT);
     closeUp.aspect = width / height;
@@ -90,6 +97,7 @@ export function createStage(
       )
       .add(center);
     controls.update();
+    changed = true;
   }
 
   return {
@@ -117,19 +125,25 @@ export function createStage(
     setGuides(visible) {
       guidesVisible = visible;
       guides?.setVisible(visible);
+      changed = true;
     },
     play(name) {
       action?.stop();
       const clip = shown?.model.clips.find((other) => other.name === name);
       action = clip && shown?.mixer.clipAction(clip).play();
+      changed = true;
     },
     advance(seconds) {
+      if (!action) return;
       shown?.mixer.update(seconds);
+      changed = true;
     },
     draw() {
       const { clientWidth: width, clientHeight: height } = container;
       if (width === 0 || height === 0) return;
       fit(width, height);
+      if (!changed) return;
+      changed = false;
       const camera = view === "game-size" ? gameCamera.camera : closeUp;
       night.draw(camera);
       guides?.placeLabels(camera, width, height);

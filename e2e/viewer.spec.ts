@@ -95,6 +95,8 @@ test("shows every asset of the repo, and the android at the size it has in the g
 test("plays each clip of a model until the still pose is chosen", async ({
   page,
 }) => {
+  // A clip draws every frame, which takes long without a graphics card.
+  await page.setViewportSize({ width: 400, height: 200 });
   await openViewer(page, "?asset=android");
   await page.getByRole("radio", { name: "Close up" }).check();
   const canvas = page.locator("canvas");
