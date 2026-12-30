@@ -50,6 +50,11 @@ const test = base.extend<
 const objectPosition = (page: Page) =>
   page.evaluate(() => window.testHook!.state.object);
 
+const startedSounds = (page: Page) =>
+  page.evaluate(() => window.testHook!.startedSounds);
+
+const isMuted = (page: Page) => page.evaluate(() => window.testHook!.muted);
+
 async function openApp(page: Page, path = "/") {
   await page.goto(path);
   await page.waitForFunction(() => window.testHook?.ready === true);
@@ -817,26 +822,26 @@ test("sound stays off until the first key press or click, then the station hum l
 }) => {
   await openApp(page, "/?paused");
   await page.evaluate(() => window.testHook!.advance(60));
-  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([]);
+  expect(await startedSounds(page)).toEqual([]);
 
   // First click switches sound on and starts the looping station hum without a world position.
   await page.locator("canvas").click();
-  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
+  expect(await startedSounds(page)).toEqual([
     { name: "station-hum", loop: true },
   ]);
 
   // Further frames and clicks do not restart the hum.
   await page.evaluate(() => window.testHook!.advance(120));
   await page.locator("canvas").click();
-  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
+  expect(await startedSounds(page)).toEqual([
     { name: "station-hum", loop: true },
   ]);
 
   // A first key press also switches sound on.
   await openApp(page, "/?paused");
-  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([]);
+  expect(await startedSounds(page)).toEqual([]);
   await page.keyboard.press("ArrowRight");
-  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
+  expect(await startedSounds(page)).toEqual([
     { name: "station-hum", loop: true },
   ]);
 });
@@ -850,7 +855,7 @@ test("landing plays once per jump at its world position, even across multi-step 
   await page.keyboard.down("ArrowRight");
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(18));
-  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
+  expect(await startedSounds(page)).toEqual([
     { name: "station-hum", loop: true },
   ]);
 
@@ -860,64 +865,73 @@ test("landing plays once per jump at its world position, even across multi-step 
   const landedAt = await objectPosition(page);
   expect(landedAt.y).toBe(0);
   expect(Math.hypot(landedAt.x, landedAt.z)).toBeCloseTo(1.2);
-  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
+  expect(await startedSounds(page)).toEqual([
     { name: "station-hum", loop: true },
     { name: "landing", loop: false, position: landedAt },
   ]);
 
   // Further frames do not replay the landing event.
   await page.evaluate(() => window.testHook!.advance(20));
-  expect(
-    await page.evaluate(() => window.testHook!.startedSounds),
-  ).toHaveLength(2);
+  expect(await startedSounds(page)).toHaveLength(2);
 
-  // One frame covering the whole jump and more steps plays the landing exactly once.
+  // One frame covering the whole jump and more steps plays the landing once at its step-36 position.
+  await page.keyboard.down("ArrowRight");
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(50));
-  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
-    { name: "station-hum", loop: true },
-    { name: "landing", loop: false, position: landedAt },
-    { name: "landing", loop: false, position: landedAt },
-  ]);
+  await page.keyboard.up("ArrowRight");
+  const afterWalk = await objectPosition(page);
+  const soundsAfterMultiStep = await startedSounds(page);
+  expect(soundsAfterMultiStep).toHaveLength(3);
+  const secondLanding = soundsAfterMultiStep[2]!;
+  expect(secondLanding.name).toBe("landing");
+  expect(secondLanding.loop).toBe(false);
+  expect(secondLanding.position?.y).toBe(0);
+  expect(
+    Math.hypot(
+      secondLanding.position!.x - landedAt.x,
+      secondLanding.position!.z - landedAt.z,
+    ),
+  ).toBeCloseTo(1.2);
+  expect(
+    Math.hypot(afterWalk.x - landedAt.x, afterWalk.z - landedAt.z),
+  ).toBeGreaterThan(1.5);
 
   // Resetting mid-jump produces no landing sound.
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(10));
   await page.keyboard.press("KeyR");
   await page.evaluate(() => window.testHook!.advance(40));
-  expect(
-    await page.evaluate(() => window.testHook!.startedSounds),
-  ).toHaveLength(3);
+  expect(await startedSounds(page)).toHaveLength(3);
 });
 
 test("M mutes and unmutes sound, ignoring repeat, shortcuts, and credits dialog", async ({
   page,
 }) => {
   await openApp(page, "/?paused");
-  expect(await page.evaluate(() => window.testHook!.muted)).toBe(false);
+  expect(await isMuted(page)).toBe(false);
 
   // Pressing M mutes immediately (and switches sound on if it is the first key press).
   await page.keyboard.down("KeyM");
-  expect(await page.evaluate(() => window.testHook!.muted)).toBe(true);
-  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
+  expect(await isMuted(page)).toBe(true);
+  expect(await startedSounds(page)).toEqual([
     { name: "station-hum", loop: true },
   ]);
 
   // Holding M does not flip mute back on auto-repeat.
   await page.waitForTimeout(600);
-  expect(await page.evaluate(() => window.testHook!.muted)).toBe(true);
+  expect(await isMuted(page)).toBe(true);
   await page.keyboard.up("KeyM");
 
   // Pressing M again unmutes.
   await page.keyboard.press("KeyM");
-  expect(await page.evaluate(() => window.testHook!.muted)).toBe(false);
+  expect(await isMuted(page)).toBe(false);
 
   // Modifier shortcuts containing M are ignored.
   for (const modifier of ["Control", "Meta", "Alt"]) {
     await page.keyboard.down(modifier);
     await page.keyboard.press("KeyM");
     await page.keyboard.up(modifier);
-    expect(await page.evaluate(() => window.testHook!.muted)).toBe(false);
+    expect(await isMuted(page)).toBe(false);
   }
 
   // Pressing M while the Credits dialog is open does not toggle mute.
@@ -925,13 +939,13 @@ test("M mutes and unmutes sound, ignoring repeat, shortcuts, and credits dialog"
   const dialog = page.getByRole("dialog", { name: "Credits" });
   await expect(dialog).toBeVisible();
   await page.keyboard.press("KeyM");
-  expect(await page.evaluate(() => window.testHook!.muted)).toBe(false);
+  expect(await isMuted(page)).toBe(false);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
 
   // After closing Credits, M toggles mute again without affecting Simulation state.
   await page.keyboard.press("KeyM");
-  expect(await page.evaluate(() => window.testHook!.muted)).toBe(true);
+  expect(await isMuted(page)).toBe(true);
   await page.evaluate(() => window.testHook!.advance(10));
   expect(await objectPosition(page)).toEqual(START);
 });
@@ -983,7 +997,7 @@ test.describe("when a sound fails to load", () => {
 
     await page.keyboard.press("Space");
     await page.evaluate(() => window.testHook!.advance(36));
-    expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
+    expect(await startedSounds(page)).toEqual([
       { name: "station-hum", loop: true },
     ]);
   });
@@ -1004,7 +1018,7 @@ test.describe("when a sound fails to load", () => {
 
     await page.keyboard.press("Space");
     await page.evaluate(() => window.testHook!.advance(36));
-    expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
+    expect(await startedSounds(page)).toEqual([
       { name: "landing", loop: false, position: START },
     ]);
   });

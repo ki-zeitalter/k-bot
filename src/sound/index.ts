@@ -50,12 +50,12 @@ export function createSound(
   let masterGain: GainNode | undefined;
   let listenerPosition: Position = { x: 0, y: 0, z: 0 };
 
-  function startHum(audio: AudioContext, destination: AudioNode) {
+  function startHum(audioContext: AudioContext, destination: AudioNode) {
     if (!sounds.stationHum) return;
-    const source = audio.createBufferSource();
+    const source = audioContext.createBufferSource();
     source.buffer = sounds.stationHum;
     source.loop = true;
-    const gain = audio.createGain();
+    const gain = audioContext.createGain();
     gain.gain.value = HUM_GAIN;
     source.connect(gain);
     gain.connect(destination);
@@ -64,16 +64,16 @@ export function createSound(
   }
 
   function playPositional(
-    audio: AudioContext,
+    audioContext: AudioContext,
     destination: AudioNode,
     name: SoundName,
     buffer: AudioBuffer | undefined,
     position: Position,
   ) {
     if (!buffer) return;
-    const source = audio.createBufferSource();
+    const source = audioContext.createBufferSource();
     source.buffer = buffer;
-    const panner = new PannerNode(audio, {
+    const panner = new PannerNode(audioContext, {
       panningModel: "HRTF",
       distanceModel: "inverse",
       refDistance: 1,
@@ -90,7 +90,7 @@ export function createSound(
   }
 
   function resumeIfActive() {
-    if (context && !document.hidden && context.state === "suspended") {
+    if (context && !target.document.hidden && context.state === "suspended") {
       void context.resume();
     }
   }
@@ -128,9 +128,9 @@ export function createSound(
   target.addEventListener("keydown", onGesture);
   target.addEventListener("pointerdown", onGesture, true);
   target.addEventListener("click", onGesture, true);
-  document.addEventListener("visibilitychange", () => {
+  target.document.addEventListener("visibilitychange", () => {
     if (!context) return;
-    if (document.hidden) void context.suspend();
+    if (target.document.hidden) void context.suspend();
     else void context.resume();
   });
 

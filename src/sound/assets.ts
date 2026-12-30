@@ -28,7 +28,7 @@ async function loadSound(
 }
 
 export async function loadSounds(): Promise<LoadedSounds> {
-  // OfflineAudioContext decodes audio before the first user gesture without an autoplay warning.
+  // OfflineAudioContext decodes sounds before the first user gesture without an autoplay warning.
   const decoder = new OfflineAudioContext(1, 1, DECODE_SAMPLE_RATE);
   const [landing, stationHum] = await Promise.all([
     loadSound(decoder, landingSoundUrl, "landing"),
