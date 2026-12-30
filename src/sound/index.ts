@@ -13,10 +13,15 @@ export type { SoundName, StartedSound } from "./types.ts";
 const HUM_GAIN = 0.4;
 
 export interface Sound {
+  readonly muted: boolean;
   readonly started: readonly StartedSound[];
   /** Applies the latest Simulation state and plays any Simulation Events from the frame. */
   update(state: SimulationState, events: readonly SimulationEvent[]): void;
+  /** Mutes or unmutes all sounds. */
+  toggleMute(): void;
 }
+
+const MODIFIER_KEYS = new Set(["Control", "Alt", "Meta"]);
 
 function setListenerPosition(listener: AudioListener, { x, y, z }: Position) {
   listener.positionX.value = x;
@@ -40,6 +45,7 @@ export function createSound(
 ): Sound {
   const started: StartedSound[] = [];
   let unlocked = false;
+  let muted = false;
   let context: AudioContext | undefined;
   let masterGain: GainNode | undefined;
   let listenerPosition: Position = { x: 0, y: 0, z: 0 };
@@ -78,6 +84,7 @@ export function createSound(
     });
     source.connect(panner);
     panner.connect(destination);
+    source.addEventListener("ended", () => panner.disconnect(), { once: true });
     source.start();
     started.push({ name, loop: false, position: { ...position } });
   }
@@ -94,11 +101,21 @@ export function createSound(
     target.removeEventListener("click", onGesture, true);
   }
 
-  function onGesture() {
+  function onGesture(event: Event) {
+    if (
+      event instanceof KeyboardEvent &&
+      (event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        MODIFIER_KEYS.has(event.key))
+    ) {
+      return;
+    }
     if (!unlocked) {
       unlocked = true;
       context = new AudioContext();
       masterGain = context.createGain();
+      masterGain.gain.value = muted ? 0 : 1;
       masterGain.connect(context.destination);
       setListenerOrientation(context.listener);
       setListenerPosition(context.listener, listenerPosition);
@@ -118,8 +135,15 @@ export function createSound(
   });
 
   return {
+    get muted() {
+      return muted;
+    },
     get started() {
       return started.slice();
+    },
+    toggleMute() {
+      muted = !muted;
+      if (masterGain) masterGain.gain.value = muted ? 0 : 1;
     },
     update(state, events) {
       listenerPosition = state.object;

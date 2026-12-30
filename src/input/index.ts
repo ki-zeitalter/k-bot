@@ -36,7 +36,10 @@ function isIgnoredKey(event: KeyboardEvent): boolean {
   );
 }
 
-export function createKeyboardInput(target: Window): KeyboardInput {
+export function createKeyboardInput(
+  target: Window,
+  onToggleMute?: () => void,
+): KeyboardInput {
   const held = new Set<string>();
   const queued = new Set<string>();
   let enabled = true;
@@ -48,6 +51,10 @@ export function createKeyboardInput(target: Window): KeyboardInput {
 
   target.addEventListener("keydown", (event) => {
     if (!enabled || isIgnoredKey(event)) return;
+    if (event.code === "KeyM") {
+      if (!event.repeat) onToggleMute?.();
+      return;
+    }
     if (ONE_SHOT_KEYS.has(event.code)) {
       if (!event.repeat) queued.add(event.code);
       return;

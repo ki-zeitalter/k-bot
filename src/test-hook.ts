@@ -9,6 +9,8 @@ export interface TestHook {
   /** True once every asset has loaded or failed and the game has started. */
   readonly ready: boolean;
   readonly state: SimulationState;
+  /** Whether Sound is currently muted. */
+  readonly muted: boolean;
   /** Sounds that Sound has started so far, in order. */
   readonly startedSounds: readonly StartedSound[];
   /** Stops the frame loop from advancing the Simulation. Rendering goes on. */

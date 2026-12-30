@@ -18,7 +18,7 @@ const loadingDisplay = document.querySelector(".loading-display");
 
 const simulation = createSimulation();
 const clock = createStepClock();
-const input = createKeyboardInput(window);
+const input = createKeyboardInput(window, () => sound?.toggleMute());
 
 let rendering: Rendering | undefined;
 let sound: Sound | undefined;
@@ -59,6 +59,9 @@ if (import.meta.env.MODE !== "production") {
     },
     get state() {
       return simulation.state;
+    },
+    get muted() {
+      return sound?.muted ?? false;
     },
     get startedSounds() {
       return sound?.started ?? [];

@@ -890,6 +890,52 @@ test("landing plays once per jump at its world position, even across multi-step 
   ).toHaveLength(3);
 });
 
+test("M mutes and unmutes sound, ignoring repeat, shortcuts, and credits dialog", async ({
+  page,
+}) => {
+  await openApp(page, "/?paused");
+  expect(await page.evaluate(() => window.testHook!.muted)).toBe(false);
+
+  // Pressing M mutes immediately (and switches sound on if it is the first key press).
+  await page.keyboard.down("KeyM");
+  expect(await page.evaluate(() => window.testHook!.muted)).toBe(true);
+  expect(await page.evaluate(() => window.testHook!.startedSounds)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+
+  // Holding M does not flip mute back on auto-repeat.
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => window.testHook!.muted)).toBe(true);
+  await page.keyboard.up("KeyM");
+
+  // Pressing M again unmutes.
+  await page.keyboard.press("KeyM");
+  expect(await page.evaluate(() => window.testHook!.muted)).toBe(false);
+
+  // Modifier shortcuts containing M are ignored.
+  for (const modifier of ["Control", "Meta", "Alt"]) {
+    await page.keyboard.down(modifier);
+    await page.keyboard.press("KeyM");
+    await page.keyboard.up(modifier);
+    expect(await page.evaluate(() => window.testHook!.muted)).toBe(false);
+  }
+
+  // Pressing M while the Credits dialog is open does not toggle mute.
+  await page.getByRole("button", { name: "Credits" }).click();
+  const dialog = page.getByRole("dialog", { name: "Credits" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("KeyM");
+  expect(await page.evaluate(() => window.testHook!.muted)).toBe(false);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+
+  // After closing Credits, M toggles mute again without affecting Simulation state.
+  await page.keyboard.press("KeyM");
+  expect(await page.evaluate(() => window.testHook!.muted)).toBe(true);
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect(await objectPosition(page)).toEqual(START);
+});
+
 test("loading display waits until sounds finish loading", async ({ page }) => {
   let releaseSound!: () => void;
   const soundPaused = new Promise<void>((resolve) => {
