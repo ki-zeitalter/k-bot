@@ -58,6 +58,7 @@ None of the settings above apply here. There is little to choose, so that a run 
 | Time limit of the agent     | 60 minutes                                                                        | `AGENT_LIMIT_MINUTES` in `scripts/factory/time-limits.ts`, with a PR |
 | Limit of the costs          | The quota of the subscription. A run starts only if the account has no AI credits | Nowhere: `agy` does not say whether it would spend credits           |
 | How often it looks for work | Every minute; every half hour after a run that could not start                    | `scripts/factory/watch-tickets.ts`, with a PR                        |
+| Address of the dashboard    | <http://localhost:4747>, only on this Mac                                         | `scripts/factory/dashboard/address.ts`, with a PR                    |
 | Container program           | Podman if it is installed, otherwise Docker                                       | The variable `FACTORY_ENGINE`, only for commands you start yourself  |
 | Key of the GitHub App       | In the macOS keychain, as `k-bot-factory-app`                                     | `github-app.ts`, see [setup](setup.md#8-set-up-the-mac)              |
 | Google login                | In the volume `k-bot-factory-login`, which only `agy`'s container gets            | `google-login.ts sign-in`, `check` or `revoke`                       |

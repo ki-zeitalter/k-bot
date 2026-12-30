@@ -59,6 +59,7 @@ const isAgentFile = (file: string) => isRegularFileIn(files.agentDir, file);
  * can run programs then, so the folders of an agent with a login are read-only here, too.
  */
 async function installDependencies(): Promise<boolean> {
+  console.log("Step: Installing the dependencies");
   const result = await runInSandbox({
     mount: files.agentDir,
     cwd: files.repo,
@@ -181,6 +182,7 @@ const RELAY_OUTCOMES: Record<Exclude<RelayEnd, "working">, AgentRun> = {
 
 /** Lets the agent work, with the relay beside it if it uses one. Returns the outcome so far. */
 async function letAgentWork(run: Run): Promise<AgentRun> {
+  console.log("Step: Starting the agent");
   let relay: Relay | undefined;
   if (usesRelay(selectedAgent())) {
     try {
@@ -292,6 +294,7 @@ function readOutcome(ended: SandboxResult["ended"], time: AgentTime): AgentRun {
 
 async function checkWork(run: Run, agentRun: AgentRun): Promise<AgentRun> {
   if (agentRun.outcome !== "done") return agentRun;
+  console.log("Stage: Checks");
   try {
     const failedChecks = await runChecks(run);
     return failedChecks.length > 0
@@ -319,6 +322,7 @@ const run = readRun();
 if (run.refusals.length > 0) {
   console.log("Prepare refused the ticket, so no agent runs.");
 } else {
+  console.log("Stage: Agent");
   requireSecrets();
   cloneForChecks();
   const agentRun = await work(run);
