@@ -128,6 +128,30 @@ A loop that fits by these measures can still sound wrong, for example if its mel
 
 The MP3 has no gap of its own: MP3 adds silence at both ends, and the command writes into the file how much of it a player must cut off. A sound that fits as a loop is encoded as one, so that it still fits afterwards.
 
+## Judging
+
+One command starts the asset viewer, a page that shows the assets of the branch as the game does, with its own code for loading, lights and glow:
+
+```sh
+npm run assets:view
+```
+
+It prints its address, also for the [Agent Dev Container](agent-container.md), where the page opens in the host's browser. Add `?asset=<name>` to open one asset at once. It uses the port of `npm run dev`; if that already runs in the same folder, open `/src/viewer/` there instead. The page is not part of the published game.
+
+- **Models** are shown at game size, where an android is about 110 pixels tall as on a screen 1080 pixels high, or close up. Drag to turn a close-up, scroll to zoom. The guides show the direction +Z, the height and a grid of 1 m squares. Each clip has a button.
+- **Sounds** have a play button, and can be looped to hear whether end and start fit together. They play at full volume; the game may play them more quietly.
+- **Textures and images** are not shown yet.
+
+After preparing an asset again, reload the page.
+
+An agent takes its pictures from the same page:
+
+```sh
+npm run assets:pictures -- android
+```
+
+This saves them in `screenshots/assets/<name>/`, replacing earlier ones: `game-size.png` without guides, `close-up-<side>.png` from four sides, and `clip-<name>-<1 to 4>.png` with four moments of each clip. The sides are those of a model that faces +Z, so `front` must show its front. The command fails if the model does not load.
+
 ## `asset.json`
 
 ```json

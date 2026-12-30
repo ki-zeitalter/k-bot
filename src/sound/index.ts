@@ -6,7 +6,7 @@ import type {
 import type { LoadedSounds } from "./assets.ts";
 import type { SoundName, StartedSound } from "./types.ts";
 
-export { loadSounds, type LoadedSounds } from "./assets.ts";
+export { loadSound, loadSounds, type LoadedSounds } from "./assets.ts";
 export type { SoundName, StartedSound } from "./types.ts";
 
 /** Keeps the ambient station hum quieter than one-time effects. */

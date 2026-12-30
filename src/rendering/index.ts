@@ -8,7 +8,14 @@ import {
 import { createGameCamera, VIEW_HEIGHT } from "./game-camera.ts";
 import { createNightView } from "./night-view.ts";
 
-export { loadAssets, type LoadedAssets } from "./assets.ts";
+export {
+  loadAssets,
+  loadModel,
+  type LoadedAssets,
+  type LoadedModel,
+} from "./assets.ts";
+export { createGameCamera, VIEW_HEIGHT } from "./game-camera.ts";
+export { createNightView } from "./night-view.ts";
 
 export interface Rendering {
   draw(state: SimulationState): void;
@@ -27,16 +34,16 @@ export function createRendering(
   const animation = createCharacterAnimation(assets.android);
   view.scene.add(character);
 
-  const { camera, fit, follow } = createGameCamera();
+  const game = createGameCamera();
 
   function fitToWindow() {
     const { innerWidth: width, innerHeight: height } = window;
     view.setSize(width, height);
-    fit(width / height, VIEW_HEIGHT);
+    game.fit(width / height, VIEW_HEIGHT);
   }
   fitToWindow();
   window.addEventListener("resize", fitToWindow);
-  follow({ x: 0, y: 0, z: 0 });
+  game.follow({ x: 0, y: 0, z: 0 });
 
   return {
     get clip() {
@@ -47,11 +54,11 @@ export function createRendering(
       character.position.set(x, y, z);
       character.rotation.y = Math.atan2(state.facing.x, state.facing.z);
       animation.apply(state);
-      follow(state.object);
-      view.draw(camera);
+      game.follow(state.object);
+      view.draw(game.camera);
     },
     toScreen({ x, y, z }) {
-      const projected = new Vector3(x, y, z).project(camera);
+      const projected = new Vector3(x, y, z).project(game.camera);
       return {
         x: ((1 + projected.x) / 2) * window.innerWidth,
         y: ((1 - projected.y) / 2) * window.innerHeight,
