@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 /** After so many failed starts in a row, somebody has to know. The first ones may be a restart. */
 const REPORT_AFTER = 3;
 
+/** If it ran for so long, it had started. */
+const WORKED_MS = 60_000;
+
 /** Starts it again whenever it ends, until `stop` is called. */
 export function startDashboard(options: {
   retryMs: number;
@@ -28,8 +31,7 @@ export function startDashboard(options: {
     child.on("error", (error) => console.error(error.message));
     child.on("close", () => {
       if (isStopped) return;
-      failures =
-        Date.now() - startedAt > 10 * options.retryMs ? 1 : failures + 1;
+      failures = Date.now() - startedAt > WORKED_MS ? 1 : failures + 1;
       if (failures === REPORT_AFTER) options.onFailure();
       timer = setTimeout(start, options.retryMs);
     });
