@@ -37,16 +37,17 @@ async function openModel(path: string) {
 async function readModel(path: string) {
   const model = await openModel(path);
   const root = model.getRoot();
+  const primitives = root.listMeshes().flatMap((mesh) => mesh.listPrimitives());
   return {
     extensions: root.listExtensionsUsed().map((used) => used.extensionName),
     textures: root.listTextures().map((texture) => ({
       type: texture.getMimeType(),
       size: texture.getSize(),
     })),
-    indices: root
-      .listMeshes()
-      .flatMap((mesh) => mesh.listPrimitives())
-      .map((primitive) => primitive.getIndices()?.getCount() ?? 0),
+    indices: primitives.map(
+      (primitive) => primitive.getIndices()?.getCount() ?? 0,
+    ),
+    attributes: primitives.flatMap((primitive) => primitive.listSemantics()),
   };
 }
 
@@ -580,6 +581,24 @@ describe("preparing a model", { concurrent: true }, () => {
       expect(output).toContain(message);
       expect(output).not.toContain("    at ");
       expect(project.has("android.glb")).toBe(false);
+    },
+  );
+
+  test.for([
+    { tangents: true, kept: true },
+    // The shader would make an invalid pixel of it, which the glow spreads.
+    { tangents: "one without length", kept: false },
+  ] as const)(
+    "keeps tangents only if all are valid: $tangents",
+    async ({ tangents, kept }, { project }) => {
+      const raw = { tangents, normalMap: true, flat: true };
+      project.write("raw.glb", await createModel(raw));
+      expect(
+        await project.run("prepare", "raw.glb", "crate.glb"),
+      ).toMatchObject({ status: 0 });
+      const { attributes } = await readModel(project.path("crate.glb"));
+      expect(attributes).toContain("NORMAL");
+      expect(attributes.includes("TANGENT")).toBe(kept);
     },
   );
 

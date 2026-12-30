@@ -1,7 +1,41 @@
 {
   "title": "Android",
   "kind": "model",
-  "origin": "handmade",
+  "origin": "generated",
   "author": "ki-zeitalter",
-  "licence": "CC BY-NC-SA 4.0"
+  "licence": "CC BY-NC-SA 4.0",
+  "creditLine": "Model created with Meshy – CC BY 4.0",
+  "steps": [
+    {
+      "generator": "Nano Banana 2",
+      "model": "fal-ai/nano-banana-2",
+      "date": "2026-12-30",
+      "prompt": "A humanoid security android, 1.85 m tall, full body from the front, standing in a symmetrical A-pose, arms straight and held clearly away from the body, legs slightly apart with a clear gap between them, empty open hands. Human proportions, sturdy armor plates on chest, shoulders, forearms, thighs and shins over dark flexible joints, solid heavy boots, closed helmet with one wide horizontal glowing cyan visor, rust orange painted shoulder plates, a small glowing cyan light on the chest. Realistic industrial science fiction, a remote corporate outpost. Functional, heavy-duty design with realistic proportions. Worn painted metal and dark steel, visible panel lines, slightly rounded edges, scratches and light dirt, no clean or glossy surfaces. Muted steel grey and charcoal with rust orange as the accent color. Small glowing details in cyan or amber. Clear silhouette that reads from a distance. No logos, no text. PBR materials. Neutral, even lighting, with no shadows or highlights painted into the color texture. Single object, entire object in frame, centered, plain light grey background, no ground shadow.",
+      "settings": {
+        "aspect_ratio": "3:4"
+      }
+    },
+    {
+      "generator": "Meshy T2.5",
+      "model": "meshy/t2.5/image-to-3d",
+      "date": "2026-12-30",
+      "prompt": "",
+      "settings": {
+        "enable_pbr": true,
+        "target_polycount": 15000,
+        "pose_mode": "a-pose",
+        "image_url": "images.0.png"
+      }
+    },
+    {
+      "generator": "Meshy rigging",
+      "model": "meshy/rigging",
+      "date": "2026-12-30",
+      "prompt": "",
+      "settings": {
+        "height_meters": 1.85,
+        "model_url": "model_glb.glb"
+      }
+    }
+  ]
 }

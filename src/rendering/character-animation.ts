@@ -14,10 +14,10 @@ const CLIP_FOR_MOVEMENT: Record<Movement, ClipName> = {
   running: "run",
 };
 
-/** Ground speed in meters per second at which each movement clip plays at 1x without foot sliding. */
+/** Ground speed in meters per second at which each movement clip plays at 1x without foot sliding, measured from the android's clips. */
 const CLIP_BASE_SPEED: Record<Exclude<ClipName, "idle">, number> = {
-  walk: 2,
-  run: 5,
+  walk: 1.5,
+  run: 5.4,
 };
 
 function isClipName(name: string): name is ClipName {

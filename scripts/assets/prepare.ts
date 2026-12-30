@@ -103,6 +103,27 @@ function limitJoints(model: Document) {
     if (primitive.getAttribute("JOINTS_1")) sortPrimitiveWeights(primitive, 4);
 }
 
+/** Valid tangents have a length of 1, give or take what compression changes. */
+const MIN_TANGENT_LENGTH = 0.5;
+
+/**
+ * Riggers deliver single tangents without a length. The shader makes an invalid pixel of each, and
+ * the glow spreads it over the picture. Without tangents, three.js calculates its own.
+ */
+function dropBrokenTangents(model: Document) {
+  for (const primitive of listPrimitives(model)) {
+    const tangents = primitive.getAttribute("TANGENT");
+    if (!tangents) continue;
+    for (let vertex = 0; vertex < tangents.getCount(); vertex++) {
+      const [x = 0, y = 0, z = 0] = tangents.getElement(vertex, []);
+      // Not "<", so that NaN counts as broken, too.
+      if (Math.hypot(x, y, z) >= MIN_TANGENT_LENGTH) continue;
+      primitive.setAttribute("TANGENT", null);
+      break;
+    }
+  }
+}
+
 /** Also merges vertices that differ in more than their position, as at hard edges. */
 const permissiveSimplifier: Pick<
   typeof MeshoptSimplifier,
@@ -215,6 +236,7 @@ await runCommand(USAGE, async () => {
   // The game or the check cannot handle these.
   await model.transform(uninstance(), metalRough());
   limitJoints(model);
+  dropBrokenTangents(model);
   await simplifyTo(
     triangles ?? (isRigged(model) ? MAX_TRIANGLES : MANY_TRIANGLES),
     model,

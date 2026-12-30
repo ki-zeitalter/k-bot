@@ -546,7 +546,11 @@ test("credits can be opened and closed from the game", async ({ page }) => {
   await expect(dialog).toContainText("Android");
   await expect(dialog).toContainText("Landing");
   await expect(dialog).toContainText("Station hum");
-  await expect(dialog).toContainText("handmade");
+
+  const android = dialog.locator("article", { hasText: "Android" });
+  await expect(android).toContainText("AI-generated with");
+  await expect(android).toContainText("Meshy T2.5");
+  await expect(android).toContainText("Model created with Meshy – CC BY 4.0");
 
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
@@ -1186,7 +1190,7 @@ test("playback speed follows movement speed along the ground edge", async ({
   await page.keyboard.up("ArrowRight");
   expect(await playingClip(page)).toBeNull();
 
-  // 27 steps straight -Z then 27 steps straight +Z: 54 steps at 2 m/s (1.8 m, one full 0.9 s walk cycle).
+  // 27 steps straight -Z then 27 steps straight +Z: 54 steps at 2 m/s (1.8 m).
   await page.keyboard.down("ArrowUp");
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(27));
