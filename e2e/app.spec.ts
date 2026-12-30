@@ -495,22 +495,17 @@ test.describe("when the model fails to load", () => {
 
 test("the canvas is not blank", async ({ page }) => {
   await openApp(page);
-  const colors = await page.evaluate(
-    () =>
-      new Promise<number>((resolve) => {
-        // WebGL pixels can only be read in the same frame, after the app has drawn it.
-        requestAnimationFrame(() => {
-          const canvas = document.querySelector("canvas")!;
-          const copy = new OffscreenCanvas(canvas.width, canvas.height);
-          const context = copy.getContext("2d")!;
-          context.drawImage(canvas, 0, 0);
-          const { data } = context.getImageData(0, 0, copy.width, copy.height);
-          resolve(new Set(new Uint32Array(data.buffer)).size);
-        });
-      }),
-  );
+  const pixels = await readCanvasPixels(page);
+  const colors = new Set<number>();
+  for (let i = 0; i < pixels.length; i += 4) {
+    colors.add(
+      ((pixels[i] ?? 0) << 16) |
+        ((pixels[i + 1] ?? 0) << 8) |
+        (pixels[i + 2] ?? 0),
+    );
+  }
   // An empty canvas, or one with only the background, has a single color.
-  expect(colors).toBeGreaterThan(1);
+  expect(colors.size).toBeGreaterThan(1);
 });
 
 test("the normal build does not contain the test hook", async ({
@@ -673,6 +668,7 @@ test("normal build includes only imported assets and fails when an imported asse
     expect(emitted.some((file) => /android.*\.glb$/.test(file))).toBe(true);
     expect(emitted.some((file) => file.includes("unused-crate"))).toBe(false);
     expect(emitted.some((file) => file.endsWith("asset.json"))).toBe(false);
+    expect(readAllFiles(outDir)).not.toContain("unused-asset-bytes");
 
     // The normal build serves and loads the bundled model without errors.
     app = await serveBuild(outDir);
