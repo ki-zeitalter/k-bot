@@ -1,7 +1,20 @@
 {
   "title": "Landing",
   "kind": "sound",
-  "origin": "handmade",
+  "origin": "generated",
   "author": "ki-zeitalter",
-  "licence": "CC BY-NC-SA 4.0"
+  "licence": "CC BY-NC-SA 4.0",
+  "changes": "Trimmed to the impact and faded out at the end, by ki-zeitalter",
+  "steps": [
+    {
+      "generator": "Stable Audio 3",
+      "model": "fal-ai/stable-audio-3/small/sfx/text-to-audio",
+      "date": "2026-12-30",
+      "prompt": "One single heavy landing impact of a metal robot jumping down with both boots onto a solid ground plate, starts immediately, deep dull thud with a short armor rattle, then quickly dies away, outdoors, close, dry, no music, no voice",
+      "settings": {
+        "output_format": "wav",
+        "duration": 1.5
+      }
+    }
+  ]
 }

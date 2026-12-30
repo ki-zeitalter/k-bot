@@ -7,23 +7,26 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 ## Android
 
 - Kind: model
-- Origin: handmade
+- Origin: AI-generated with Nano Banana 2, Meshy T2.5, Meshy rigging
 - Author: ki-zeitalter
 - Licence: CC BY-NC-SA 4.0
+- Credit: Model created with Meshy – CC BY 4.0
 - Folder: `assets/android`
 
 ## Landing
 
 - Kind: sound
-- Origin: handmade
+- Origin: AI-generated with Stable Audio 3
 - Author: ki-zeitalter
 - Licence: CC BY-NC-SA 4.0
+- Changes: Trimmed to the impact and faded out at the end, by ki-zeitalter
 - Folder: `assets/landing`
 
 ## Station hum
 
 - Kind: sound
-- Origin: handmade
+- Origin: AI-generated with Stable Audio 3
 - Author: ki-zeitalter
 - Licence: CC BY-NC-SA 4.0
+- Changes: Silence at the end cut off, and the end blended into the start for the loop, by ki-zeitalter
 - Folder: `assets/station-hum`

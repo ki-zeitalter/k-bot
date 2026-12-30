@@ -1,7 +1,20 @@
 {
   "title": "Station hum",
   "kind": "sound",
-  "origin": "handmade",
+  "origin": "generated",
   "author": "ki-zeitalter",
-  "licence": "CC BY-NC-SA 4.0"
+  "licence": "CC BY-NC-SA 4.0",
+  "changes": "Silence at the end cut off, and the end blended into the start for the loop, by ki-zeitalter",
+  "steps": [
+    {
+      "generator": "Stable Audio 3",
+      "model": "fal-ai/stable-audio-3/small/sfx/text-to-audio",
+      "date": "2026-12-30",
+      "prompt": "Low steady hum of a heavy industrial power generator and ventilation at a remote outpost, deep, quiet, constant level, no variation, no events, no music, no voice, no fade, seamless loop",
+      "settings": {
+        "output_format": "wav",
+        "duration": 12
+      }
+    }
+  ]
 }
