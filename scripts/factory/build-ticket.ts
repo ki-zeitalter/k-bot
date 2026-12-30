@@ -27,6 +27,7 @@ import {
 import { branchOf, writeRun } from "./prepared-run.ts";
 import { describeBrokenRun } from "./report.ts";
 import { readAgentRun, runFiles, type Run } from "./run-files.ts";
+import { createRunLog, RUNS, type RunLog } from "./run-log.ts";
 import { runSource } from "./run-source.ts";
 import { findStateRefusals } from "./ticket-state.ts";
 import { STAGE_LIMIT_MS } from "./time-limits.ts";
@@ -107,6 +108,7 @@ async function readTicket(
   // First, so that everything that changes from now on counts as changed later.
   const now = await github.now();
   const { title, body, createdAt, lastEditedAt } = await github.ticket(number);
+  runLog?.setTitle(title);
   const text = await readTrustedText(github, readTrustedAuthors(), {
     issue: { number, title, body },
     findTime: () => Promise.resolve(now),
@@ -153,6 +155,20 @@ async function isConfirmed({ text }: ShownTicket): Promise<boolean> {
 
 let isCancelled = false;
 
+/** Whether the agent has started. */
+let hasStarted = false;
+
+/** Of the run that this program works on, from the time it has a folder. */
+let runLog: RunLog | undefined;
+
+/** Shows what comes next, and divides the log of the run. */
+function announce(kind: "Stage" | "Step", name: string): void {
+  runLog?.say(`${kind}: ${name}`);
+}
+
+/** How long to wait for the rest of the output once a script has ended. */
+const OUTPUT_LIMIT_MS = 5000;
+
 /** Runs a script of the factory. Returns whether it succeeded. */
 async function runStage(
   script: string,
@@ -168,16 +184,25 @@ async function runStage(
     [fileURLToPath(new URL(script, import.meta.url)), ...(options.args ?? [])],
     {
       env: { ...process.env, ...options.variables },
-      stdio: ["ignore", "inherit", "inherit"],
+      stdio: ["ignore", "pipe", "pipe"],
       ...(options.timeLimitMs && {
         timeout: options.timeLimitMs,
         killSignal: "SIGKILL",
       }),
     },
   );
+  runLog?.copy(child.stdout, process.stdout);
+  runLog?.copy(child.stderr, process.stderr);
   return new Promise((resolve, reject) => {
     child.on("error", reject);
-    child.on("exit", (status) => resolve(status === 0));
+    child.on("exit", () => {
+      // A program that outlived the script could keep the output open.
+      setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, OUTPUT_LIMIT_MS).unref();
+    });
+    child.on("close", (status) => resolve(status === 0));
   });
 }
 
@@ -210,12 +235,18 @@ async function letAgentWork(
   onStart: () => void,
 ): Promise<void> {
   if (usesImage) {
-    const isReady =
-      (await runStage("build-image.ts")) &&
-      (await runStage("check-image.ts", {
+    announce("Step", "Building the image");
+    let isReady = await runStage("build-image.ts");
+    if (isReady) {
+      announce("Step", "Checking the image");
+      isReady = await runStage("check-image.ts", {
         variables: { RUNNER_TEMP: folder },
-      })) &&
-      (await runStage("google-login.ts", { args: ["check"] }));
+      });
+    }
+    if (isReady) {
+      announce("Step", "Checking the Google login and the quota");
+      isReady = await runStage("google-login.ts", { args: ["check"] });
+    }
     if (!isReady)
       throw new Stop("The agent did not start. The reason is above.");
   }
@@ -243,8 +274,11 @@ function keepAwake(): void {
 /** Creates the folder of this run, with a clone of `main`. */
 function createFolder(ticket: number): string {
   const time = new Date().toISOString().replaceAll(/[:.]/g, "-");
-  const folder = join(MAC_HOME, "runs", `${ticket}-${time}`);
+  const folder = join(RUNS, `${ticket}-${time}`);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
+  runLog = createRunLog(folder, ticket);
+  announce("Stage", "Prepare");
+  announce("Step", "Reading the ticket");
   process.env["FACTORY_RUN_DIR"] = join(folder, "run");
   cloneMain(folder);
   return folder;
@@ -263,11 +297,9 @@ async function prepareByConfirmation(ticket: number): Promise<Run> {
 /** Refusals are for the ticket, because nobody watches the terminal. */
 async function prepareByLabel(github: GitHub, number: number): Promise<Run> {
   const trusted = readTrustedAuthors();
-  const approval = approvalByMacLabel(
-    number,
-    await github.ticket(number),
-    trusted,
-  );
+  const ticket = await github.ticket(number);
+  runLog?.setTitle(ticket.title);
+  const approval = approvalByMacLabel(number, ticket, trusted);
   const text = await readTrustedText(github, trusted, approval);
   const obstacles = await findObstacles(github, number, MAC_LABEL);
   return writeRun({
@@ -292,6 +324,7 @@ function rememberStart(ticket: number, labelTime: string) {
 
 /** Publishes the run, or the reasons why it was refused. */
 async function publish(): Promise<void> {
+  announce("Stage", "Publish");
   const isPublished = await runStage("publish.ts", {
     variables: {
       GITHUB_TOKEN: await createAppToken({
@@ -301,7 +334,9 @@ async function publish(): Promise<void> {
       }),
     },
   });
-  if (!isPublished) throw new Stop("Publishing failed. The reason is above.");
+  if (isPublished) return;
+  runLog?.end("not published");
+  throw new Stop("Publishing failed. The reason is above.");
 }
 
 async function work(
@@ -315,18 +350,25 @@ async function work(
     isCancelled = true;
   });
   try {
-    await letAgentWork(folder, onStart);
+    await letAgentWork(folder, () => {
+      hasStarted = true;
+      onStart();
+    });
   } finally {
     removeContainers();
   }
-  if (isCancelled) throw new Stop("Cancelled. Nothing was published.");
+  if (isCancelled) {
+    runLog?.end("cancelled");
+    throw new Stop("Cancelled. Nothing was published.");
+  }
   try {
     await publish();
+    runLog?.end("published");
   } finally {
     if (existsSync(runFiles().agentRun))
-      console.log(`Ticket #${run.ticket}: ${readAgentRun().outcome}.`);
+      runLog?.say(`Ticket #${run.ticket}: ${readAgentRun().outcome}.`);
     if (existsSync(runFiles().attachments))
-      console.log(`The transcript is in ${runFiles().attachments}`);
+      runLog?.say(`The transcript is in ${runFiles().attachments}`);
   }
 }
 
@@ -345,8 +387,10 @@ async function buildByLabel(ticket: number): Promise<void> {
   }
   const folder = createFolder(ticket);
   const run = await prepareByLabel(github, ticket);
-  if (run.refusals.length > 0) await publish();
-  else await work(run, folder, onStart);
+  if (run.refusals.length > 0) {
+    await publish();
+    runLog?.end("refused");
+  } else await work(run, folder, onStart);
 }
 
 async function build({ ticket, byLabel }: Start): Promise<void> {
@@ -370,6 +414,9 @@ try {
   );
   await build(readStart());
 } catch (error) {
+  runLog?.add(error instanceof Error ? error.message : String(error));
+  // Unless it is already known better.
+  runLog?.end(hasStarted ? "broke off" : "not started");
   if (!(error instanceof Stop)) throw error;
   console.error(`\n${error.message}`);
   process.exitCode = 1;

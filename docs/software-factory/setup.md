@@ -234,6 +234,6 @@ Run these commands on the Mac, outside the Agent Dev Container, in a checkout of
    node scripts/factory/watch-tickets.ts install
    ```
 
-   It ends with the message that the factory now builds tickets with the label `factory:implement-mac`.
+   It ends with the message that the factory now builds tickets with the label `factory:implement-mac`, and with the address of [the dashboard](operation.md#the-dashboard).
 
-To try it, write a small ticket and give it that label. `~/.k-bot-factory/watch.log` shows within about a minute that the ticket is being built.
+To try it, write a small ticket and give it that label. The dashboard at <http://localhost:4747> shows within about a minute that the ticket is being built.
