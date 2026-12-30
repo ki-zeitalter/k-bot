@@ -140,7 +140,7 @@ A refused run explains the reason on the ticket and removes the label. If you ed
 
 Changes to these files are refused, even if a later commit reverts them ([ADR 0004](adr/0004-factory-acts-as-one-github-app.md)). If a feature needs one, change it in a PR of your own first.
 
-- **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`, the check of [assets](assets.md) in `scripts/assets/`, and its [exceptions](assets.md#exceptions) in `assets/exceptions.json`
+- **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`, the check of [assets](assets.md) and the [model list](assets.md#the-model-list) in `scripts/assets/`, and its [exceptions](assets.md#exceptions) in `assets/exceptions.json`
 - **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.agent/`, `.gemini/`, `.mcp.json`
 - **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
 - **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`

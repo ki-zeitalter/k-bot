@@ -57,7 +57,7 @@ Run `fal-login` again when the key expires; the limits of single branches are ke
 scripts/agent-container fal-limit feature/crate 7.50
 ```
 
-Key and limits are in the volume `k-bot-agent_fal-config`, mounted at `~/.config/fal`, and survive `down`/`up`. The agent can read and change them there: the limits guard against mistakes, not against a manipulated agent. Keep the amounts out of the repository, issues and PRs.
+Key, limits and the record of spending are in the volume `k-bot-agent_fal-config`, mounted at `~/.config/fal`, and survive `down`/`up`. `npm run assets:generate` adds up what each branch has spent, across all sessions and worktrees. The agent can read and change all of this: the limits guard against mistakes, not against a manipulated agent. Keep the amounts out of the repository, issues and PRs.
 
 ## Daily Use
 

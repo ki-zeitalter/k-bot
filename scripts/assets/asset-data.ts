@@ -106,9 +106,12 @@ function findStepProblems(steps: unknown): string[] {
   });
 }
 
-const MESHY_CREDIT = "Model created with Meshy – CC BY 4.0";
+export const isStepList = (value: unknown): value is Step[] =>
+  Array.isArray(value) && findStepProblems(value).length === 0;
 
-function usesMeshy(steps: unknown): boolean {
+export const MESHY_CREDIT = "Model created with Meshy – CC BY 4.0";
+
+export function usesMeshy(steps: unknown): boolean {
   return (
     Array.isArray(steps) &&
     steps.some(
