@@ -18,15 +18,36 @@ const ONE_SHOT_KEYS = new Set(["Space", "KeyR"]);
 export interface KeyboardInput {
   /** What the keys held down right now, and any unused Space or R press, ask of the Simulation. */
   read(): SimulationInput;
+  /** Stops or resumes listening to game keys, dropping any held or queued keys. */
+  setEnabled(enabled: boolean): void;
+}
+
+function isUiControl(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest("button, a, input, textarea, select, dialog") !== null
+  );
+}
+
+/** Shortcuts (macOS drops keyup with Cmd) and keys on UI controls do not steer the object. */
+function isIgnoredKey(event: KeyboardEvent): boolean {
+  return (
+    event.ctrlKey || event.metaKey || event.altKey || isUiControl(event.target)
+  );
 }
 
 export function createKeyboardInput(target: Window): KeyboardInput {
   const held = new Set<string>();
   const queued = new Set<string>();
+  let enabled = true;
+
+  function clear() {
+    held.clear();
+    queued.clear();
+  }
 
   target.addEventListener("keydown", (event) => {
-    // Leave browser shortcuts alone. macOS also reports no keyup for keys pressed with Cmd.
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!enabled || isIgnoredKey(event)) return;
     if (ONE_SHOT_KEYS.has(event.code)) {
       if (!event.repeat) queued.add(event.code);
       return;
@@ -36,12 +57,13 @@ export function createKeyboardInput(target: Window): KeyboardInput {
   });
   target.addEventListener("keyup", (event) => held.delete(event.code));
   // The window gets no keyup while it is not focused, and unused Space or R presses must not fire on return.
-  target.addEventListener("blur", () => {
-    held.clear();
-    queued.clear();
-  });
+  target.addEventListener("blur", clear);
 
   return {
+    setEnabled(next) {
+      enabled = next;
+      clear();
+    },
     read() {
       let x = 0;
       let y = 0;

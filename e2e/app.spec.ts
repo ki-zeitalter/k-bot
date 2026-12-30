@@ -1,3 +1,15 @@
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve as resolvePath } from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
 import { build } from "vite";
 import type { Position } from "../src/simulation/index.ts";
@@ -365,5 +377,221 @@ test("the normal build does not contain the test hook", async ({
     expect(await page.evaluate(() => "testHook" in window)).toBe(false);
   } finally {
     await app.close();
+  }
+});
+
+test("credits can be opened and closed from the game and work with no assets", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const openButton = page.getByRole("button", { name: "Credits" });
+  await expect(openButton).toBeVisible();
+  await openButton.click();
+
+  const dialog = page.getByRole("dialog", { name: "Credits" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(/unofficial/i);
+  await expect(dialog).toContainText("Martha Wells");
+  await expect(dialog).toContainText(/publishers/i);
+  await expect(dialog).toContainText("Apple");
+  await expect(dialog).toContainText(/AI-generated/i);
+  await expect(dialog).toContainText(/no assets/i);
+
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(openButton).toBeVisible();
+
+  await openButton.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("opening and closing credits does not steer the object or leave a key stuck", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+
+  const openButton = page.getByRole("button", { name: "Credits" });
+  const dialog = page.getByRole("dialog", { name: "Credits" });
+
+  // Move away from the center so a stray reset or continued movement is noticeable.
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(10));
+  const beforeCredits = await objectPosition(page);
+  expect(beforeCredits.x).toBeGreaterThan(0);
+
+  // Opening credits while keys are held stops steering immediately.
+  await openButton.click();
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => window.testHook!.advance(60));
+  expect(await objectPosition(page)).toEqual(beforeCredits);
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.up("ShiftLeft");
+
+  // Pressing movement, jump, run and reset keys while credits are open has no effect.
+  await page.keyboard.press("Space");
+  await page.keyboard.press("KeyR");
+  await page.keyboard.down("ArrowUp");
+  await page.keyboard.down("KeyW");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect(await objectPosition(page)).toEqual(beforeCredits);
+
+  // Closing credits while a key was held leaves no key stuck.
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await page.keyboard.up("ArrowUp");
+  await page.keyboard.up("KeyW");
+  await page.evaluate(() => window.testHook!.advance(60));
+  expect(await objectPosition(page)).toEqual(beforeCredits);
+
+  // Afterwards, Space jumps in the game instead of reopening credits.
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(18));
+  await expect(dialog).toBeHidden();
+  expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect((await objectPosition(page)).y).toBe(0);
+
+  // Opening and closing credits via keyboard Space does not jump either.
+  await openButton.focus();
+  await page.keyboard.press("Space");
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect((await objectPosition(page)).y).toBe(0);
+
+  const closeButton = dialog.getByRole("button", { name: "Close" });
+  await closeButton.focus();
+  await page.keyboard.press("Space");
+  await expect(dialog).toBeHidden();
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect((await objectPosition(page)).y).toBe(0);
+});
+
+function readAllFiles(dir: string): string {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"))
+    .join("\n");
+}
+
+function copyTree(from: string, to: string) {
+  for (const entry of readdirSync(from, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (!entry.isFile()) continue;
+    const source = join(entry.parentPath, entry.name);
+    const target = join(to, relative(from, source));
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, readFileSync(source));
+  }
+}
+
+test("credits show assets from asset.json without publishing prompts or settings", async ({
+  page,
+}, testInfo) => {
+  const projectDir = mkdtempSync(join(tmpdir(), "k-bot-credits-"));
+  const outDir = testInfo.outputPath("build-with-assets");
+  let app: Awaited<ReturnType<typeof serveBuild>> | undefined;
+  try {
+    writeFileSync(join(projectDir, "index.html"), readFileSync("index.html"));
+    copyTree(resolvePath("src"), join(projectDir, "src"));
+    symlinkSync(resolvePath("node_modules"), join(projectDir, "node_modules"));
+
+    const assets: Record<string, object> = {
+      "supply-crate": {
+        title: "Supply crate",
+        kind: "model",
+        origin: "generated",
+        author: "octocat",
+        licence: "CC BY-NC-SA 4.0",
+        creditLine: "Model created with Meshy – CC BY 4.0",
+        changes: "Repainted by hubot",
+        steps: [
+          {
+            generator: "Meshy T2.5",
+            model: "fal-ai/meshy/example",
+            date: "2026-12-29",
+            prompt: "SECRET_CRATE_PROMPT_TEXT",
+            settings: { secretSettingKey: "SECRET_SETTING_VALUE" },
+          },
+        ],
+      },
+      "station-hum": {
+        title: "Station hum",
+        kind: "sound",
+        origin: "handmade",
+        author: "mona",
+        licence: "CC BY-NC-SA 4.0",
+      },
+      "metal-door": {
+        title: "<b>Metal</b> [door] *1*",
+        kind: "sound",
+        origin: "third-party",
+        author: "octocat",
+        licence: "CC BY 4.0",
+        creditLine: "Metal door by Jo Doe",
+        source: "https://example.com/door",
+      },
+    };
+    for (const [name, data] of Object.entries(assets)) {
+      const folder = join(projectDir, "assets", name);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "asset.json"), JSON.stringify(data));
+    }
+
+    execFileSync(process.execPath, [resolvePath("scripts/assets/credits.ts")], {
+      cwd: projectDir,
+    });
+    await build({
+      root: projectDir,
+      configFile: false,
+      logLevel: "error",
+      build: { outDir },
+    });
+
+    const published = readAllFiles(outDir);
+    expect(published).not.toContain("SECRET_CRATE_PROMPT_TEXT");
+    expect(published).not.toContain("secretSettingKey");
+    expect(published).not.toContain("SECRET_SETTING_VALUE");
+
+    app = await serveBuild(outDir);
+    await page.goto(app.url);
+    await page.getByRole("button", { name: "Credits" }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Credits" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).not.toContainText(/no assets/i);
+
+    const crate = dialog.locator("article", { hasText: "Supply crate" });
+    await expect(crate).toContainText("AI-generated with Meshy T2.5");
+    await expect(crate).toContainText("Author");
+    await expect(crate).toContainText("octocat");
+    await expect(crate).toContainText("CC BY-NC-SA 4.0");
+    await expect(crate).toContainText("Model created with Meshy – CC BY 4.0");
+    await expect(crate).toContainText("Repainted by hubot");
+
+    const hum = dialog.locator("article", { hasText: "Station hum" });
+    await expect(hum).toContainText("handmade");
+    await expect(hum).toContainText("mona");
+    await expect(hum).toContainText("CC BY-NC-SA 4.0");
+
+    const door = dialog.locator("article", {
+      hasText: "<b>Metal</b> [door] *1*",
+    });
+    await expect(door.locator("b")).toHaveCount(0);
+    await expect(door).toContainText("Added by");
+    await expect(door).not.toContainText("Author");
+    await expect(door).toContainText("CC BY 4.0");
+    await expect(door).toContainText("Metal door by Jo Doe");
+    await expect(
+      door.getByRole("link", { name: "https://example.com/door" }),
+    ).toHaveAttribute("href", "https://example.com/door");
+  } finally {
+    await app?.close();
+    rmSync(projectDir, { recursive: true, force: true });
   }
 });
