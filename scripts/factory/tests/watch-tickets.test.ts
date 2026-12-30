@@ -213,7 +213,8 @@ test("a built ticket that GitHub still lists is not started again, and does not 
     timeout: 50_000,
   });
   addTicket(factory, 31, {});
-  await vi.waitUntil(() => output().includes("#31 is done"), {
+  // Not the log, which has the line before the notification is shown.
+  await vi.waitUntil(() => notifications().includes("#31 is done"), {
     timeout: 50_000,
   });
 
