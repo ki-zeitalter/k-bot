@@ -18,6 +18,7 @@ const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
   await page.goto(`${app.url}?paused`);
+  await page.waitForFunction(() => window.testHook?.ready === true);
   await page.evaluate((count) => window.testHook!.advance(count), steps);
   await page.screenshot({ path: FILE });
   console.log(`Saved ${FILE} after ${steps} Simulation Steps`);

@@ -5,6 +5,8 @@ import type { Position, SimulationState } from "./simulation/index.ts";
  * Open the app with `?paused` to stay at the initial state until `advance` is called.
  */
 export interface TestHook {
+  /** True once every asset has loaded or failed and the game has started. */
+  readonly ready: boolean;
   readonly state: SimulationState;
   /** Stops the frame loop from advancing the Simulation. Rendering goes on. */
   pause(): void;
