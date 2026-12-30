@@ -13,6 +13,14 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Credit: Model created with Meshy – CC BY 4.0
 - Folder: `assets/android`
 
+## Sliding door
+
+- Kind: sound
+- Origin: AI-generated with Stable Audio 3
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/door-sound`
+
 ## Landing
 
 - Kind: sound

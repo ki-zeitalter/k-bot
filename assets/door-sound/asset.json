@@ -1,0 +1,19 @@
+{
+  "title": "Sliding door",
+  "kind": "sound",
+  "origin": "generated",
+  "author": "ki-zeitalter",
+  "licence": "CC BY-NC-SA 4.0",
+  "steps": [
+    {
+      "generator": "Stable Audio 3",
+      "model": "fal-ai/stable-audio-3/small/sfx/text-to-audio",
+      "date": "2026-12-30",
+      "prompt": "One single heavy worn industrial metal sliding door opening once, starts immediately: a short pneumatic hiss release of pressure, then a heavy motor-driven slide of steel on a metal rail, ending with a single dull metallic thud stop. Close, dry, industrial station interior, one-shot, does not loop, no voice, no music, no alarm, no footsteps",
+      "settings": {
+        "output_format": "wav",
+        "duration": 2
+      }
+    }
+  ]
+}
