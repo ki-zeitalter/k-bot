@@ -43,6 +43,13 @@ The first argument is the name of the asset's folder. The page of a model on fal
 
 **After an interruption**, run the same command again. It resumes the request without paying again. Do it soon, because fal.ai keeps results for an hour, large ones only for minutes. If the command was interrupted while sending, nobody can tell whether fal.ai has the request. It then stays booked, and only `--again` sends a new one.
 
+**In a run of the software factory**, the agent uses the same command without a key. The variable `ASSET_RELAY_URL` names a relay (`scripts/factory/asset-relay/`) that has the factory's key and a limit for the run. No run starts it yet. What differs:
+
+- The relay takes the model list from `main`, whatever the agent's copy says. It refuses addresses anywhere in a request, the prompt and embedded models included.
+- It reserves the maximum price of the list, not the estimate, and refuses all further requests once one would exceed the limit.
+- Prices, totals and the limit are not shown.
+- The command works on any branch.
+
 ### The model list
 
 `scripts/assets/generators.json` holds the only models that can be used. Changes by the factory's agents are [refused](software-factory.md#what-agents-may-not-change).

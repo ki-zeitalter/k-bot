@@ -1,6 +1,7 @@
 // Talks to fal.ai: https://fal.ai/docs/documentation/model-apis/inference/queue
 import { setTimeout as sleep } from "node:timers/promises";
 import { isObject, type JsonObject } from "../factory/json-files.ts";
+import type { Generator } from "./generators.ts";
 
 /** Other addresses are for tests. */
 const QUEUE = process.env["FAL_QUEUE_URL"] ?? "https://queue.fal.run";
@@ -62,14 +63,17 @@ function describeErrors(errors: unknown): string {
     .join("\n");
 }
 
-export function connectToFal(key: string) {
+/** Without a key, `queue` is the factory's relay (scripts/factory/asset-relay/), which has its own. */
+function connect(queue: string, key?: string) {
+  const service = key ? "fal.ai" : "The relay";
+
   /** The errors of `fetch` may contain the key, so they are not passed on. */
   async function call(url: string, body?: JsonObject): Promise<Answer> {
     try {
       const response = await fetch(url, {
         method: body ? "POST" : "GET",
         headers: {
-          Authorization: `Key ${key}`,
+          ...(key && { Authorization: `Key ${key}` }),
           "Content-Type": "application/json",
         },
         ...(body && { body: JSON.stringify(body) }),
@@ -80,13 +84,16 @@ export function connectToFal(key: string) {
     }
   }
 
-  const describe = ({ status, body, code }: Answer) =>
-    code
-      ? `fal.ai cannot be reached: ${code}`
-      : `fal.ai answered with status ${status}: ${describeErrors(body["detail"])}`.replaceAll(
+  function describe({ status, body, code }: Answer): string {
+    if (code) return `${service} cannot be reached: ${code}`;
+    const errors = describeErrors(body["detail"]);
+    return key
+      ? `fal.ai answered with status ${status}: ${errors}`.replaceAll(
           key,
           "<key>",
-        );
+        )
+      : errors;
+  }
 
   /** Reads something about a request that fal.ai has. `isPassing` tells whether to try again. */
   async function read(
@@ -130,17 +137,17 @@ export function connectToFal(key: string) {
 
     /** Any error but `RequestFailed` means that fal.ai may have the request. */
     async send(model: string, input: JsonObject): Promise<Tracking> {
-      const answer = await call(`${QUEUE}/${model}`, input);
+      const answer = await call(`${queue}/${model}`, input);
       const { status, body, code } = answer;
       const isRefused = status >= 400 && status < 500;
       if (isRefused || NOT_CONNECTED.includes(code ?? ""))
         throw new RequestFailed(describe(answer), true);
       const statusUrl = String(body["status_url"]);
       const responseUrl = String(body["response_url"]);
-      // The key is sent to these addresses.
+      // The key is sent to these addresses, if there is one.
       if (
         ![statusUrl, responseUrl].every(
-          (url) => URL.parse(url)?.origin === new URL(QUEUE).origin,
+          (url) => URL.parse(url)?.origin === new URL(queue).origin,
         )
       )
         throw new Error(describe(answer));
@@ -180,7 +187,19 @@ export function connectToFal(key: string) {
   };
 }
 
-export type Fal = ReturnType<typeof connectToFal>;
+export type Fal = ReturnType<typeof connect>;
+
+export const connectToFal = (key: string): Fal => connect(QUEUE, key);
+
+/** The relay answers like fal.ai's queue, but has no estimates. */
+export const connectToRelay = (url: string): Fal => connect(url);
+
+/** Whether a failed request is not billed. */
+export const isFree = (
+  error: RequestFailed,
+  { failuresAreFree }: Generator,
+): boolean =>
+  error.isFree || (error.isResultOfModel && failuresAreFree === true);
 
 /** All files of a result, named after their place in it, such as `images.0.png`. */
 export function listFiles(result: JsonObject): ResultFile[] {

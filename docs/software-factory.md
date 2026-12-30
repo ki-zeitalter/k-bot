@@ -177,13 +177,14 @@ The reasons are in the ADRs:
 
 ### Where the code is
 
-| Path                                             | Content                                                            |
-| ------------------------------------------------ | ------------------------------------------------------------------ |
-| `.github/workflows/factory-implement.yml`        | The run on GitHub                                                  |
-| `scripts/factory/watch-tickets.ts`               | Looks for labelled tickets on the Mac and starts `build-ticket.ts` |
-| `scripts/factory/build-ticket.ts`                | The run on the Mac                                                 |
-| `scripts/factory/{prepare,agent-run,publish}.ts` | The three stages                                                   |
-| `scripts/factory/agents/`                        | One adapter for each agent                                         |
-| `scripts/factory/relay/`                         | The relay between Gemini and Google, with the spend limit          |
-| `scripts/factory/login/`                         | Protection of the Google login, and the attack that tests it       |
-| `.devcontainer/factory/`                         | The factory image                                                  |
+| Path                                             | Content                                                                         |
+| ------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `.github/workflows/factory-implement.yml`        | The run on GitHub                                                               |
+| `scripts/factory/watch-tickets.ts`               | Looks for labelled tickets on the Mac and starts `build-ticket.ts`              |
+| `scripts/factory/build-ticket.ts`                | The run on the Mac                                                              |
+| `scripts/factory/{prepare,agent-run,publish}.ts` | The three stages                                                                |
+| `scripts/factory/agents/`                        | One adapter for each agent                                                      |
+| `scripts/factory/relay/`                         | The relay between Gemini and Google, with the spend limit                       |
+| `scripts/factory/asset-relay/`                   | The relay between an agent and fal.ai, with the asset limit; no run uses it yet |
+| `scripts/factory/login/`                         | Protection of the Google login, and the attack that tests it                    |
+| `.devcontainer/factory/`                         | The factory image                                                               |

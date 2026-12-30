@@ -28,12 +28,21 @@ const isGenerator = (value: unknown): value is Generator =>
   // The rest is written by us, and protected from others.
   isObject(value) && typeof value["name"] === "string";
 
+export function readGenerators(file: string | URL): Map<string, Generator> {
+  const list = asObject(JSON.parse(readFileSync(file, "utf8")));
+  return new Map(
+    Object.entries(list).filter((entry): entry is [string, Generator] =>
+      isGenerator(entry[1]),
+    ),
+  );
+}
+
 export function findGenerator(model: string): Generator {
-  const list = asObject(JSON.parse(readFileSync(LIST_FILE, "utf8")));
-  const generator = Object.hasOwn(list, model) ? list[model] : undefined;
-  if (!isGenerator(generator))
+  const generators = readGenerators(LIST_FILE);
+  const generator = generators.get(model);
+  if (!generator)
     throw new Error(
-      `"${model}" is not in the model list, ${LIST_FILE}:\n${Object.keys(list).join("\n")}`,
+      `"${model}" is not in the model list, ${LIST_FILE}:\n${[...generators.keys()].join("\n")}`,
     );
   return generator;
 }
