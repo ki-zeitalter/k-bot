@@ -78,6 +78,8 @@ export type ModelOptions = {
   texture?: number;
   /** Paints the texture with upright stripes of these colours, equally wide, instead of noise. */
   stripes?: string[];
+  /** As some programs export it: a glow map without any light. */
+  blackGlow?: boolean;
   /** With a skeleton of two joints and these clips. */
   clips?: string[];
   rigged?: boolean;
@@ -221,6 +223,18 @@ export async function createModel(options: ModelOptions = {}) {
     );
   }
 
+  if (options.blackGlow) {
+    const black = await createStripes(8, ["black"]).png().toBuffer();
+    material
+      .setEmissiveFactor([1, 1, 1])
+      .setEmissiveTexture(
+        document
+          .createTexture("Black")
+          .setImage(new Uint8Array(black))
+          .setMimeType("image/png"),
+      );
+  }
+
   const mesh = document.createMesh("Wedge").addPrimitive(primitive);
   const turn = ((options.nodeTurn ?? 0) * Math.PI) / 360;
   const node = document
@@ -266,11 +280,17 @@ export async function createModel(options: ModelOptions = {}) {
   return new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(document);
 }
 
-/** The description in a GLB file, as JSON. */
-export function readDescription(path: string): Record<string, any> {
-  const file = readFileSync(path);
-  return JSON.parse(file.toString("utf8", 20, 20 + file.readUInt32LE(12)));
+/** The description in a GLB file, and where the data after it starts. */
+function parseDescription(file: Buffer) {
+  const end = 20 + file.readUInt32LE(12);
+  const description: Record<string, any> = JSON.parse(
+    file.toString("utf8", 20, end),
+  );
+  return { description, end };
 }
+
+export const readDescription = (path: string) =>
+  parseDescription(readFileSync(path)).description;
 
 /** Changes the description in a GLB file, and leaves the data after it as it is. */
 export function editDescription(
@@ -278,8 +298,7 @@ export function editDescription(
   edit: (description: Record<string, any>) => void,
 ): Uint8Array {
   const file = Buffer.from(model);
-  const end = 20 + file.readUInt32LE(12);
-  const description = JSON.parse(file.toString("utf8", 20, end));
+  const { description, end } = parseDescription(file);
   edit(description);
   const text = Buffer.from(JSON.stringify(description));
   const padded = Buffer.concat([text, Buffer.alloc(-text.length & 3, " ")]);

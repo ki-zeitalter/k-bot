@@ -25,13 +25,17 @@ const CRATE = {
   licence: "CC BY-NC-SA 4.0",
 };
 
-/** What is in the file, beside what the game sees. */
-async function readModel(path: string) {
+async function openModel(path: string) {
   await MeshoptDecoder.ready;
-  const model = await new NodeIO()
+  return new NodeIO()
     .registerExtensions(ALL_EXTENSIONS)
     .registerDependencies({ "meshopt.decoder": MeshoptDecoder })
     .read(path);
+}
+
+/** What is in the file, beside what the game sees. */
+async function readModel(path: string) {
+  const model = await openModel(path);
   const root = model.getRoot();
   return {
     extensions: root.listExtensionsUsed().map((used) => used.extensionName),
@@ -52,6 +56,8 @@ const countTriangles = ({ indices }: { indices: number[] }) =>
 /** As generators paint them */
 const CYAN = "#5fe6ee";
 const AMBER = "#ffc04d";
+/** The middle of an amber light */
+const YELLOW = "#fef523";
 const DARK_AMBER = "#99640f";
 const RUST = "#c8602c";
 const GREY = "#7d868c";
@@ -59,11 +65,7 @@ const WHITE = "#f4f4f2";
 
 /** What glows in the file: one colour for each stripe of the texture, taken from its middle. */
 async function readGlow(path: string, stripes: number) {
-  await MeshoptDecoder.ready;
-  const model = await new NodeIO()
-    .registerExtensions(ALL_EXTENSIONS)
-    .registerDependencies({ "meshopt.decoder": MeshoptDecoder })
-    .read(path);
+  const model = await openModel(path);
   const [material] = model.getRoot().listMaterials();
   const image = material?.getEmissiveTexture()?.getImage();
   if (!material || !image) return undefined;
@@ -584,8 +586,8 @@ describe("preparing a model", { concurrent: true }, () => {
   test("makes cyan and amber lights glow, but nothing else", async ({
     project,
   }) => {
-    const stripes = [CYAN, RUST, AMBER, GREY, WHITE];
-    project.write("raw.glb", await createModel({ texture: 320, stripes }));
+    const stripes = [CYAN, RUST, AMBER, GREY, WHITE, YELLOW];
+    project.write("raw.glb", await createModel({ texture: 384, stripes }));
     const { status, output } = await project.run(
       "prepare",
       "raw.glb",
@@ -593,8 +595,8 @@ describe("preparing a model", { concurrent: true }, () => {
     );
     expect(status).toBe(0);
     expect(output).toMatch(/Glow map: \d+ cyan and \d+ amber pixels/);
-    const glow = await readGlow(project.path("crate.glb"), 5);
-    expect(listLit(glow)).toEqual([true, false, true, false, false]);
+    const glow = await readGlow(project.path("crate.glb"), 6);
+    expect(listLit(glow)).toEqual([true, false, true, false, false, true]);
     // In their own colours: cyan has little red, amber little blue.
     const [cyan = [], , amber = []] = glow?.colours ?? [];
     expect(cyan[0]).toBeLessThan(130);
@@ -614,6 +616,21 @@ describe("preparing a model", { concurrent: true }, () => {
     const { textures, extensions } = await readModel(project.path("crate.glb"));
     expect(textures).toHaveLength(1);
     expect(extensions).not.toContain("KHR_materials_emissive_strength");
+  });
+
+  test("does not take single pixels for lights", async ({ project }) => {
+    const pixel = `<rect x="20" y="20" width="1" height="1" fill="${AMBER}"/>`;
+    const specks = await sharp(
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="${GREY}"/>${pixel}</svg>`,
+      ),
+    )
+      .png()
+      .toBuffer();
+    const options = { damage: () => specks, imageType: "image/png" };
+    project.write("raw.glb", await createModel({ texture: 64, ...options }));
+    const { output } = await project.run("prepare", "raw.glb", "crate.glb");
+    expect(output).toContain("Glow map: none");
   });
 
   test("takes other thresholds for lights", async ({ project }) => {
@@ -706,6 +723,38 @@ describe("preparing a model", { concurrent: true }, () => {
     const [material] = readDescription(project.path("crate.glb")).materials;
     expect(material.emissiveFactor).toEqual([0, 0.5, 0]);
     expect(material).not.toHaveProperty("emissiveTexture");
+  });
+
+  test("says so if thresholds cannot change a model's own glow", async ({
+    project,
+  }) => {
+    const stripes = [CYAN, RUST];
+    project.write("raw.glb", await createModel({ texture: 64, stripes }));
+    await project.run("prepare", "raw.glb", "once.glb");
+    const again = ["once.glb", "twice.glb", "--glow-amber=15-55"];
+    const { status, output } = await project.run("prepare", ...again);
+    expect(status).toBe(1);
+    expect(output).toContain("already glows");
+    expect(project.has("twice.glb")).toBe(false);
+  });
+
+  test("replaces a glow map that is all black", async ({ project }) => {
+    const stripes = [CYAN, GREY];
+    const raw = await createModel({ texture: 64, stripes, blackGlow: true });
+    project.write("raw.glb", raw);
+    await project.run("prepare", "raw.glb", "crate.glb");
+    const glow = await readGlow(project.path("crate.glb"), 2);
+    expect(listLit(glow)).toEqual([true, false]);
+  });
+
+  test("lays a transparent glow map on black", async ({ project }) => {
+    project.write("raw.glb", await createModel({ texture: 64 }));
+    const painting = createStripes(64, ["#ff000020", "#ff0000"]);
+    project.write("glow.png", await painting.png().toBuffer());
+    const args = ["raw.glb", "crate.glb", "--glow-map=glow.png"];
+    await project.run("prepare", ...args);
+    const glow = await readGlow(project.path("crate.glb"), 2);
+    expect(listLit(glow)).toEqual([false, true]);
   });
 
   test("places the glow map like the colour texture", async ({ project }) => {

@@ -84,17 +84,17 @@ It reads GLB and glTF files, but none with Draco compression or KTX2 textures. I
 npm run assets:prepare -- assets-raw/walking.glb assets/android/android.glb --walk=assets-raw/walking.glb --run=assets-raw/running.glb
 ```
 
-**Lights glow** where the colour texture is bright cyan or amber, as on visors and windows. The command stores these areas in the GLB as a glow map, and the game needs nothing else. It reports how many pixels of each colour it found; a model without any gets no glow map. A material that already glows stays as it is.
+**Lights glow** where the colour texture is bright cyan or amber, as on visors and windows. The command stores these areas in the GLB as a glow map, and the game needs nothing else. It reports how many pixels of each colour it found; single pixels do not count, and a model without any gets no glow map. A material that already glows stays as it is. That includes a model prepared before, so to try other thresholds, prepare the raw model again.
 
 | Option                        | Meaning                                                                                                                                                                   | Default   |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
 | `--glow-cyan=<hue>-<hue>`     | The hues that count as cyan, in degrees from 0 to 360                                                                                                                     | `160-200` |
-| `--glow-amber=<hue>-<hue>`    | The hues that count as amber. Rust-orange paint has hues of about 10 to 25                                                                                                | `25-55`   |
+| `--glow-amber=<hue>-<hue>`    | The hues that count as amber. Rust-orange paint has hues of about 10 to 25                                                                                                | `25-65`   |
 | `--glow-saturation=<percent>` | The lowest saturation of a light. Lower it if the pale middle of a light stays dark                                                                                       | `35`      |
 | `--glow-brightness=<percent>` | The lowest brightness of a light. Lower it for dark lights, raise it if paint glows                                                                                       | `70`      |
 | `--glow-map=<image>`          | A map painted by hand instead, for a model with one material: the lights in their colours on black, laid out like the colour texture. An all-black one turns the glow off | none      |
 
-Hue, saturation and brightness are those of the HSV (or HSB) colour picker in image editors. Look at the result: a deep orange light has the same hue as rust-orange paint, so it needs a map painted by hand if `--glow-amber=20-55` makes paint glow, too.
+Hue, saturation and brightness are those of the HSV (or HSB) colour picker in image editors. Look at the result: a deep orange light has the same hue as rust-orange paint, so it needs a map painted by hand if `--glow-amber=20-65` makes paint glow, too.
 
 **Before rigging**, a model must already face +Z, because the rigger expects it. This command turns the vertices themselves, but does not simplify, scale or compress anything. It does not take models that already have a skeleton or clips.
 
