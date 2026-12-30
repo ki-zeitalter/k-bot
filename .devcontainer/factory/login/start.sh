@@ -14,8 +14,8 @@
 #
 #   LOGIN_HOSTS     hosts that `agy` itself may reach, separated by spaces
 #   FIREWALL_HOSTS  hosts that the commands may reach
-#   FIREWALL_RELAY  <IPv4 address>:<port> of the asset relay (ADR 0008), which only the commands may
-#                   reach; can be missing. They find its URL in ASSET_RELAY_URL
+#   FIREWALL_ASSET_RELAY  <IPv4 address>:<port> of the asset relay (ADR 0008), which only the commands
+#                   may reach; can be missing. They find its URL in ASSET_RELAY_URL
 #   LOGIN_SHARED    the folder in which both work
 #   LOGIN_PROXY     the program of the proxy
 #   LOGIN_READ_ONLY folders in LOGIN_SHARED that nobody may change, separated by colons; can be missing
@@ -37,10 +37,10 @@ stop() { echo "login: $1" >&2; exit 1; }
 agy_uid=$(id -u agy) dev_uid=$(id -u dev) dev_gid=$(id -g dev) proxy_uid=$(id -u agy-proxy)
 read -ra agy_hosts <<< "$LOGIN_HOSTS"
 read -ra dev_hosts <<< "$FIREWALL_HOSTS"
-relay=${FIREWALL_RELAY:-}
+relay=${FIREWALL_ASSET_RELAY:-}
 shared=$LOGIN_SHARED proxy=$LOGIN_PROXY
 IFS=: read -ra read_only <<< "${LOGIN_READ_ONLY:-}"
-unset LOGIN_HOSTS LOGIN_SHARED LOGIN_PROXY LOGIN_READ_ONLY FIREWALL_HOSTS FIREWALL_RELAY FIREWALL_INBOUND_PORT
+unset LOGIN_HOSTS LOGIN_SHARED LOGIN_PROXY LOGIN_READ_ONLY FIREWALL_HOSTS FIREWALL_RELAY FIREWALL_ASSET_RELAY FIREWALL_INBOUND_PORT
 
 variables_for_proxy() {
     echo "HTTPS_PROXY=http://127.0.0.1:$1 https_proxy=http://127.0.0.1:$1 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1"
@@ -59,7 +59,7 @@ as_agy=(setpriv "--reuid=$agy_uid" "--regid=$dev_gid" --clear-groups
 # ── Network ──────────────────────────────────────────────────────────────
 relay_rule() {
     [[ -n "$relay" ]] || return 0
-    [[ "$relay" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3}):([0-9]{1,5})$ ]] || stop "FIREWALL_RELAY is not an IPv4 address and a port"
+    [[ "$relay" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3}):([0-9]{1,5})$ ]] || stop "FIREWALL_ASSET_RELAY is not an IPv4 address and a port"
     echo "meta skuid $dev_uid ip daddr ${BASH_REMATCH[1]} tcp dport ${BASH_REMATCH[3]} accept"
 }
 

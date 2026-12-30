@@ -2,15 +2,16 @@
 
 This is done once. [Software Factory](../software-factory.md) explains what you are setting up, and [Configuration](configuration.md) lists all settings.
 
-You need to be the owner of `ki-zeitalter/k-bot`. Do steps 1 to 7 on the host, in this order, mostly in a browser. The Agent Dev Container's token cannot do them, and no key should enter that container.
+You need to be the owner of `ki-zeitalter/k-bot`. Do steps 1 to 7 on the host, in this order, mostly in a browser, and step 10 if you need it. The Agent Dev Container's token cannot do them, and no key should enter that container.
 
-| Steps  | For runs on GitHub | For runs on the Mac               | What you need                                                                                                                               |
-| ------ | ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 to 2 | yes                | yes                               |                                                                                                                                             |
-| 3 to 4 | yes                | no                                | The Google account that pays for the API, or, for Claude, the admin role in the Claude Console organization                                 |
-| 5 to 7 | yes                | yes                               |                                                                                                                                             |
-| 8      | no                 | yes                               | A Mac with Podman or Docker and the Node version from `package.json`, and a personal Google account with a subscription that includes `agy` |
-| 9      | no                 | only for tickets that need assets | An account at fal.ai with a prepaid balance                                                                                                 |
+| Steps  | For runs on GitHub                | For runs on the Mac               | What you need                                                                                                                               |
+| ------ | --------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 to 2 | yes                               | yes                               |                                                                                                                                             |
+| 3 to 4 | yes                               | no                                | The Google account that pays for the API, or, for Claude, the admin role in the Claude Console organization                                 |
+| 5 to 7 | yes                               | yes                               |                                                                                                                                             |
+| 8      | no                                | yes                               | A Mac with Podman or Docker and the Node version from `package.json`, and a personal Google account with a subscription that includes `agy` |
+| 9      | no                                | only for tickets that need assets | An account at fal.ai with a prepaid balance                                                                                                 |
+| 10     | only for tickets that need assets | no                                | The same                                                                                                                                    |
 
 Finish steps 1 to 4 before the workflow is on `main`. GitHub creates an environment that a workflow names but that does not exist, and creates it without protection.
 
@@ -104,7 +105,7 @@ While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` inst
    | `FACTORY_FAKE_SCENARIO`            | `success`                                                                   |
    | `FACTORY_AGENT_TIME_LIMIT_MINUTES` | `60`                                                                        |
 
-3. Under **Settings** > **Secrets and variables** > **Actions** > **Secrets**, check that none of the three factory secrets is listed as a repository secret. Workflows on any branch could read it there.
+3. Under **Settings** > **Secrets and variables** > **Actions** > **Secrets**, check that no factory secret is listed as a repository secret. Workflows on any branch could read it there.
 
 ## 5. Create the labels
 
@@ -199,7 +200,7 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 ## 7. Check the result
 
 - The App's installation page (your **Settings** > **Applications** > **Installed GitHub Apps** > **Configure**) lists only `ki-zeitalter/k-bot` and only the permissions from step 1.
-- For runs on GitHub: the environment `factory` has three secrets and `main` as its only deployment branch rule.
+- For runs on GitHub: the environment `factory` has three secrets, or five after [step 10](#10-allow-runs-on-github-to-generate-assets), and `main` as its only deployment branch rule.
 - For Gemini: AI Studio shows the monthly spend cap for the project `k-bot-factory`, and automatic reload is off. For Claude: the Console shows the monthly spend limit for the workspace `k-bot-factory`.
 - For runs on GitHub: there are five `FACTORY_` repository variables.
 - `factory:implement` and `factory:implement-mac` are the only labels starting with `factory:`.
@@ -251,3 +252,15 @@ Only needed for tickets with [a line `Assets:`](../software-factory.md#tickets-t
    ```
 
 When the key expires, repeat both steps. To revoke it, delete it at fal.ai, then run `node scripts/factory/fal-key.ts delete`.
+
+## 10. Allow runs on GitHub to generate assets
+
+Only needed for tickets with [a line `Assets:`](../software-factory.md#tickets-that-need-assets) and the label `factory:implement`. `FACTORY_AGENT` has to be `gemini`.
+
+1. At <https://fal.ai/dashboard/keys>, create a key that only the factory's runs on GitHub use, neither the one for your interactive sessions nor the one on the Mac. Give it only the `API` permissions and let it expire after at most 90 days. In the billing settings, check that automatic top-up is off.
+2. In the repo, open **Settings** > **Environments** > **factory**. Under **Environment secrets**, add two secrets with **Add environment secret**. Do not add them as repository secrets, which workflows on any branch could read:
+   - `FACTORY_FAL_KEY`: the key
+   - `FACTORY_ASSET_LIMIT_USD`: [the asset limit](configuration.md#the-asset-limit) for each run. Mind its format: two decimals, the last one not `0`.
+3. To try it, write a small ticket with the line, for one asset, and give it the label `factory:implement`. The run ends with a PR that lists the asset under "Assets to judge".
+
+When the key expires, create a new one and replace the secret. To revoke it, delete it at fal.ai, then delete both secrets: tickets with the line are then refused.

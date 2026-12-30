@@ -24,8 +24,9 @@ type SandboxOptions = {
   env?: string[];
   /** All hosts it may reach, if not only the npm registry. */
   hosts?: string[];
-  /** `<IPv4 address>:<port>` */
+  /** `<IPv4 address>:<port>`, like `assetRelay`. */
   relay?: string;
+  assetRelay?: string;
   inboundPort?: number;
   /** Folders inside `mount` that nobody in the container can change. */
   readOnly?: string[];
@@ -51,6 +52,7 @@ export function sandboxArguments(options: SandboxOptions): string[] {
     ...repeated("--env", options.env),
     ...repeated("--host", options.hosts ?? [NPM_REGISTRY]),
     ...optional("--relay", options.relay),
+    ...optional("--asset-relay", options.assetRelay),
     ...optional("--inbound-port", options.inboundPort),
     ...repeated("--read-only", options.readOnly),
     ...repeated("--login-host", options.login?.hosts),
@@ -67,23 +69,24 @@ export function sandboxArguments(options: SandboxOptions): string[] {
  * FACTORY_SANDBOX is the program that starts the container:
  *
  *     <program> --mount <dir> --cwd <dir> [--env <NAME>]... --host <host>...
- *         [--relay <address>:<port>] [--inbound-port <port>] [--read-only <dir>]...
- *         [--login-host <host>... [--login-volume <name>]] -- <command> <args>...
+ *         [--relay <address>:<port>] [--asset-relay <address>:<port>] [--inbound-port <port>]
+ *         [--read-only <dir>]... [--login-host <host>... [--login-volume <name>]] -- <command> <args>...
  *
  * - `--mount` is writable inside, under the same path as outside. So is the folder
  *   `scripts/` that this file is in, but read-only. Nothing else from outside is visible.
  * - `--env` passes on one variable by name. The command sees no others from outside.
  * - `--host` names a host the command may reach on TCP 443; it reaches no others, apart from
- *   `--relay`, the relay's IPv4 address and port in another container.
+ *   `--relay`, the relay's IPv4 address and port in another container, and `--asset-relay`, the same of
+ *   the asset relay (ADR 0008), whose URL the command finds in the variable ASSET_RELAY_URL.
  * - `--inbound-port` is the TCP port at which other containers may connect. Without it, none can.
  * - `--read-only` names a folder inside `--mount` that nobody in the container can change, nor replace
  *   by moving away a folder around it.
  * - `--login-host` is for the container in which `agy` works with a Google login (ADR 0007). The
  *   command then runs as the user `agy`, and it alone reaches these hosts. The shells, `git` and all
  *   other programs that it looks up by their names run as `dev` and reach only the hosts of `--host`.
- *   `--login-volume` is the volume with the login, which only `agy` can read. With a login, `--relay`
- *   is the asset relay (ADR 0008): the programs that run as `dev` reach it, but not `agy`, and they
- *   find its URL in the variable ASSET_RELAY_URL.
+ *   `--login-volume` is the volume with the login, which only `agy` can read. With a login,
+ *   only the programs that run as `dev` reach the asset relay and get its variable, but not `agy`.
+ *   `--relay` has no effect then.
  * - Every call is a new container; only files in `--mount` last from one to the next, and the login
  *   in its volume.
  * - It ends with the command's exit code, and not with 0 if the container did not start.

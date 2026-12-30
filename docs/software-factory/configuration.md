@@ -12,19 +12,21 @@ This repo is public. Never write keys or amounts of money into tickets, commits 
 
 The names are fixed, because the workflow and scripts use them. All values are set on GitHub and can be changed there at any time, without a PR: secrets under **Settings** > **Environments** > **factory**, variables under **Settings** > **Secrets and variables** > **Actions** > **Variables**.
 
-| Name                               | Type                | Meaning                                          | Permitted values                                                                                                                   |
-| ---------------------------------- | ------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `factory`                          | environment         | Holds the secrets below                          | Usable from the branch `main` only                                                                                                 |
-| `FACTORY_APP_PRIVATE_KEY`          | secret in `factory` | Private key of the GitHub App                    | The whole `.pem` file, including its first and last line                                                                           |
-| `FACTORY_MODEL_KEY`                | secret in `factory` | API key for the agent's model                    | A key used only by the factory, from the vendor of the agent in `FACTORY_AGENT`: Google or Anthropic                               |
-| `FACTORY_SPEND_LIMIT_USD`          | secret in `factory` | Spend limit for one run, in US dollars           | Digits, a point and two decimals, the last one not `0`; no currency sign, spaces or thousands separators                           |
-| `FACTORY_APP_CLIENT_ID`            | repository variable | Identifies the GitHub App; not confidential      | The App's client ID (not its numeric App ID)                                                                                       |
-| `FACTORY_AGENT`                    | repository variable | Agent that does the work                         | `gemini`, `claude` or `fake`                                                                                                       |
-| `FACTORY_MODEL`                    | repository variable | Model the agent uses; the fake agent ignores it  | For `gemini`: `gemini-helium`, the standard, or `gemini-4-carbon`. For `claude`: a full Claude model ID, such as `claude-opus-5-6` |
-| `FACTORY_FAKE_SCENARIO`            | repository variable | What the fake agent does; other agents ignore it | `success`, `failed-checks`, `refused-change` or `calls-relay`                                                                      |
-| `FACTORY_AGENT_TIME_LIMIT_MINUTES` | repository variable | Time after which the agent is stopped            | Whole number from `1` to `60`                                                                                                      |
+| Name                               | Type                | Meaning                                                                                            | Permitted values                                                                                                                   |
+| ---------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `factory`                          | environment         | Holds the secrets below                                                                            | Usable from the branch `main` only                                                                                                 |
+| `FACTORY_APP_PRIVATE_KEY`          | secret in `factory` | Private key of the GitHub App                                                                      | The whole `.pem` file, including its first and last line                                                                           |
+| `FACTORY_MODEL_KEY`                | secret in `factory` | API key for the agent's model                                                                      | A key used only by the factory, from the vendor of the agent in `FACTORY_AGENT`: Google or Anthropic                               |
+| `FACTORY_SPEND_LIMIT_USD`          | secret in `factory` | Spend limit for one run, in US dollars                                                             | Digits, a point and two decimals, the last one not `0`; no currency sign, spaces or thousands separators                           |
+| `FACTORY_FAL_KEY`                  | secret in `factory` | The factory's own fal.ai key. Only runs that generate assets need it                               | A key used only by the factory, with only the `API` permissions                                                                    |
+| `FACTORY_ASSET_LIMIT_USD`          | secret in `factory` | [Asset limit](#the-asset-limit) for one run, in US dollars. Only runs that generate assets need it | As `FACTORY_SPEND_LIMIT_USD`                                                                                                       |
+| `FACTORY_APP_CLIENT_ID`            | repository variable | Identifies the GitHub App; not confidential                                                        | The App's client ID (not its numeric App ID)                                                                                       |
+| `FACTORY_AGENT`                    | repository variable | Agent that does the work                                                                           | `gemini`, `claude` or `fake`                                                                                                       |
+| `FACTORY_MODEL`                    | repository variable | Model the agent uses; the fake agent ignores it                                                    | For `gemini`: `gemini-helium`, the standard, or `gemini-4-carbon`. For `claude`: a full Claude model ID, such as `claude-opus-5-6` |
+| `FACTORY_FAKE_SCENARIO`            | repository variable | What the fake agent does; other agents ignore it                                                   | `success`, `failed-checks`, `refused-change` or `calls-relay`                                                                      |
+| `FACTORY_AGENT_TIME_LIMIT_MINUTES` | repository variable | Time after which the agent is stopped                                                              | Whole number from `1` to `60`                                                                                                      |
 
-A run checks these settings first. If one is missing or invalid, it stops, names the setting in its log and leaves the label on the ticket.
+A run checks these settings first. If one is missing or invalid, it stops, names the setting in its log and leaves the label on the ticket. The two for assets are different: without them, only a ticket with [a line `Assets:`](../software-factory.md#tickets-that-need-assets) is refused, with a comment. If the asset limit has the wrong format, such a run ends as `error`.
 
 ### Changing the agent or the model
 
@@ -66,17 +68,24 @@ None of the settings above apply here. There is little to choose, so that a run 
 
 To sign in with another account, end the login first with `google-login.ts revoke`.
 
+## Both
+
 ### The asset limit
 
-A run whose ticket has a line `Assets:` can spend up to this limit on fal.ai. `node scripts/factory/fal-key.ts store` asks for the limit and the key, and replaces both. The limit has the same format as [the spend limit](#the-spend-limit): two decimals, the last one not `0`.
+A run whose ticket has a line `Assets:` can spend up to this limit on fal.ai, in addition to what the model costs. The Mac and GitHub each have a limit and a key of their own:
+
+- **On the Mac**, `node scripts/factory/fal-key.ts store` asks for the limit and the key, and replaces both.
+- **On GitHub**, they are the secrets `FACTORY_ASSET_LIMIT_USD` and `FACTORY_FAL_KEY`.
+
+The limit has the same format as [the spend limit](#the-spend-limit): two decimals, the last one not `0`.
 
 Before each request, the asset relay reserves the maximum price that [the model list](../assets.md#the-model-list) has for the model, and refuses the request if that would exceed the limit. A run can therefore reach the limit before it has really spent that much, but does not exceed it. After the first refusal, it generates nothing more, and [the run ends as `limit reached`](../software-factory.md#when-a-run-opens-no-pr) once the agent has finished the rest.
 
 The limit counts for one run. For all runs together, the prepaid balance at fal.ai without automatic top-up is the limit.
 
-## Both
+### Files in this repo
 
-These are files in this repo. Agents may not change them, so each change needs a PR of your own.
+Agents may not change them, so each change needs a PR of your own.
 
 | What                                            | File                                                                      |
 | ----------------------------------------------- | ------------------------------------------------------------------------- |

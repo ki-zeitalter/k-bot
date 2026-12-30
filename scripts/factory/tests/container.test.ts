@@ -77,13 +77,16 @@ async function variablesOf(...options: string[]) {
   return docker
     .calls()
     .flat()
-    .filter((arg) => /^FIREWALL_(RELAY|INBOUND_PORT)=/.test(arg));
+    .filter((arg) => /^FIREWALL_(RELAY|ASSET_RELAY|INBOUND_PORT)=/.test(arg));
 }
 
 test("only the containers that ask for it reach the relay or accept connections", async () => {
   expect(await variablesOf()).toEqual([]);
   expect(await variablesOf("--relay", "172.17.0.2:8080")).toEqual([
     "FIREWALL_RELAY=172.17.0.2:8080",
+  ]);
+  expect(await variablesOf("--asset-relay", "172.17.0.3:8080")).toEqual([
+    "FIREWALL_ASSET_RELAY=172.17.0.3:8080",
   ]);
   expect(await variablesOf("--inbound-port", "8080")).toEqual([
     "FIREWALL_INBOUND_PORT=8080",
@@ -102,6 +105,9 @@ async function networksOf(...options: string[]) {
 test("containers that have to reach each other share a network, which Podman does not do by itself", async () => {
   expect(await networksOf()).toEqual([]);
   expect(await networksOf("--relay", "10.88.0.2:8080")).toEqual(["bridge"]);
+  expect(await networksOf("--asset-relay", "10.88.0.3:8080")).toEqual([
+    "bridge",
+  ]);
   expect(await networksOf("--inbound-port", "8080")).toEqual(["bridge"]);
 });
 

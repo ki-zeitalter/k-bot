@@ -12,9 +12,18 @@ function read(path: string): string {
   return readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 }
 
-async function run(script: string, problem?: Problem, agent = "fake") {
+async function run(
+  script: string,
+  problem?: Problem,
+  agent = "fake",
+  variables: Record<string, string> = {},
+) {
   const docker = createDocker();
-  const env = { RUNNER_TEMP: docker.dir, FACTORY_AGENT: agent };
+  const env = {
+    RUNNER_TEMP: docker.dir,
+    FACTORY_AGENT: agent,
+    ...variables,
+  };
   const { status, output } = await docker.start(process.execPath, [script], {
     env,
     problem,
@@ -108,6 +117,33 @@ test("the check starts the relay and confirms that the agent's container reaches
   // Also after a failed check, as here.
   expect(docker.running()).toEqual([]);
 });
+
+test("before a run with assets, the check also starts the asset relay, and confirms that only this leads to fal.ai", async () => {
+  const { docker } = await run(CHECK, undefined, "gemini", {
+    FACTORY_MAKES_ASSETS: "true",
+  });
+
+  const hosts = "queue.fal.run api.fal.ai v3.fal.media v3b.fal.media";
+  const relay = findCall(docker.calls(), "/asset-relay.ts");
+  expect(relay).toContain(`FIREWALL_HOSTS=${hosts}`);
+  const check = findCall(docker.calls(), "verify.sh");
+  const [reachable, blocked, , url = ""] = check.slice(-4);
+  expect(reachable).toBe("registry.npmjs.org");
+  expect(blocked).toBe(`api.anthropic.com ${hosts}`);
+  expect(check).toContain(`FIREWALL_ASSET_RELAY=${url.replace("http://", "")}`);
+  expect(docker.running()).toEqual([]);
+});
+
+test.each(["", "false"])(
+  "before a run without assets (%j), the check starts no asset relay",
+  async (value) => {
+    const { docker } = await run(CHECK, undefined, "gemini", {
+      FACTORY_MAKES_ASSETS: value,
+    });
+
+    expect(findCall(docker.calls(), "/asset-relay.ts")).toEqual([]);
+  },
+);
 
 test("the check starts no relay for an agent with access of its own", async () => {
   const { docker } = await run(CHECK, undefined, "claude");

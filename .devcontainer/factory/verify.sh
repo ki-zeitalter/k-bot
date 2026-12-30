@@ -3,10 +3,11 @@
 # through scripts/factory/check-image.ts, in an empty folder that is writable. Exit code 0 only if
 # every check passes.
 #
-#   verify.sh <folder with the project's scripts> <reachable hosts> <blocked hosts> [<relay>]
+#   verify.sh <folder with the project's scripts> <reachable hosts> <blocked hosts> [<relay> [<asset relay>]]
 #
 # The hosts are separated by spaces. Those that no agent may reach are listed below. The relay is the
 # address, `http://...`, at which an agent that uses it (ADR 0006) sends its model calls.
+# The asset relay (ADR 0008) is the same for asset requests; commands have to find it in ASSET_RELAY_URL.
 set -uo pipefail
 
 # The library is beside this script in the image.
@@ -17,6 +18,7 @@ SCRIPTS=${1:?}
 REACHABLE=${2:?}
 BLOCKED=${3?}
 RELAY=${4:-}
+ASSET_RELAY=${5:-}
 
 equal() { echo "expected '$1', found '$2'"; [[ "$1" == "$2" ]]; }
 
@@ -27,6 +29,10 @@ done
 if [[ -n "$RELAY" ]]; then
     # Any answer will do, even a refusal.
     check "the relay is reachable" curl -4 -sS --max-time 10 -o /dev/null "$RELAY"
+fi
+if [[ -n "$ASSET_RELAY" ]]; then
+    check "the asset relay is reachable" curl -4 -sS --max-time 10 -o /dev/null "$ASSET_RELAY"
+    check "commands find the asset relay" equal "$ASSET_RELAY" "${ASSET_RELAY_URL:-}"
 fi
 # Only the relay reaches the Gemini API. It shares its addresses with other services of Google, such
 # as the telemetry at play.googleapis.com.

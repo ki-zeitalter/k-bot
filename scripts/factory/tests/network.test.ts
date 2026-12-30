@@ -55,6 +55,8 @@ function failedChecks(
   reachable: string,
   blocked: string,
   relay = "",
+  assetRelay = "",
+  variables: Record<string, string> = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "factory-verify-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -83,7 +85,7 @@ exit 1`,
     writeBashScript(join(dir, name), body);
   const { stdout } = spawnSync(
     "bash",
-    [join(dir, "verify.sh"), dir, reachable, blocked, relay],
+    [join(dir, "verify.sh"), dir, reachable, blocked, relay, assetRelay],
     {
       cwd: dir,
       encoding: "utf8",
@@ -91,6 +93,7 @@ exit 1`,
         PATH: `${dir}:${process.env["PATH"]}`,
         IMAGE_CLAUDE_CODE_VERSION: "1",
         IMAGE_PLAYWRIGHT_VERSION: "1",
+        ...variables,
       },
     },
   );
@@ -141,5 +144,21 @@ test("verify.sh checks that the relay is reachable, if there is one", () => {
   expect(failedChecks([NPM, relay], NPM, "", `http://${relay}`)).toEqual([]);
   expect(failedChecks([NPM], NPM, "", `http://${relay}`)).toEqual([
     expect.stringContaining("the relay is reachable"),
+  ]);
+});
+
+test("verify.sh checks that commands find and reach the asset relay, if there is one", () => {
+  const relay = "172.17.0.3:8080";
+  const url = `http://${relay}`;
+  const found = { ASSET_RELAY_URL: url };
+  const check = (open: string[], variables: Record<string, string>) =>
+    failedChecks([NPM, ...open], NPM, "", "", url, variables);
+
+  expect(check([relay], found)).toEqual([]);
+  expect(check([], found)).toEqual([
+    expect.stringContaining("the asset relay is reachable"),
+  ]);
+  expect(check([relay], {})).toEqual([
+    expect.stringContaining("commands find the asset relay"),
   ]);
 });

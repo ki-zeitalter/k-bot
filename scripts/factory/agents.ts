@@ -53,8 +53,6 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
       // The relay refuses models without a price.
       settings: { FACTORY_MODEL: { test: (model) => Boolean(priceOf(model)) } },
       access: "relay",
-      cannotMakeAssets:
-        "there is no asset relay on GitHub yet. On the code owner's Mac, it works with the label `factory:implement-mac`",
     },
   ],
   ["gemini-login", { settings: {}, access: "login" }],

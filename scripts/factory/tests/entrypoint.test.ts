@@ -37,7 +37,7 @@ function runEntrypoint(
   writeBashScript(
     join(dir, "firewall.sh"),
     `echo "firewall $1:" $(cat ${allowlist}) >> ${logFile}
-[[ "$1" == init ]] && echo "relay '\${FIREWALL_RELAY-unset}', inbound '\${FIREWALL_INBOUND_PORT-unset}'" >> ${logFile}
+[[ "$1" == init ]] && echo "relay '\${FIREWALL_RELAY-unset}', asset relay '\${FIREWALL_ASSET_RELAY-unset}', inbound '\${FIREWALL_INBOUND_PORT-unset}'" >> ${logFile}
 exit ${firewallStatus}`,
   );
   writeBashScript(
@@ -104,21 +104,35 @@ test("a container without hosts does not get those of the Agent Dev Container", 
   expect(log[0]).toBe("firewall init:");
 });
 
-test("the firewall gets the relay and the inbound port, but the command does not see them", () => {
+test("the firewall gets the relays and the inbound port, but the command does not see them", () => {
   const { stdout, log } = runEntrypoint(0, ["env"], {
     FIREWALL_RELAY: "172.17.0.2:8080",
+    FIREWALL_ASSET_RELAY: "172.17.0.3:8080",
     FIREWALL_INBOUND_PORT: "8080",
   });
 
-  expect(log[1]).toBe("relay '172.17.0.2:8080', inbound '8080'");
+  expect(log[1]).toBe(
+    "relay '172.17.0.2:8080', asset relay '172.17.0.3:8080', inbound '8080'",
+  );
   expect(stdout).not.toContain("FIREWALL_");
+});
+
+test("the command finds the asset relay in a variable, but only if there is one", () => {
+  const withRelay = runEntrypoint(0, ["env"], {
+    FIREWALL_ASSET_RELAY: "172.17.0.3:8080",
+  });
+  expect(withRelay.stdout).toContain(
+    "ASSET_RELAY_URL=http://172.17.0.3:8080\n",
+  );
+
+  expect(runEntrypoint(0, ["env"]).stdout).not.toContain("ASSET_RELAY_URL");
 });
 
 test("nobody can connect to a container that did not ask for it", () => {
   const { log } = runEntrypoint(0, ["true"]);
 
   // Unset would open the port of the Agent Dev Container.
-  expect(log[1]).toBe("relay '', inbound ''");
+  expect(log[1]).toBe("relay '', asset relay '', inbound ''");
 });
 
 test("a container that may have a login is left to the script that protects it", () => {

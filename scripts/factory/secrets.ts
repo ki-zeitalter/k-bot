@@ -37,6 +37,14 @@ export function requireSecrets({ assets }: Run): void {
   requireEnv("FACTORY_SPEND_LIMIT_USD");
 }
 
+/**
+ * Whether the asset limit can be found in logs, if the run has one. The secret on GitHub is checked only
+ * here, because the steps before do not get it.
+ */
+export const hasValidAssetLimit = ({ assets }: Run): boolean =>
+  assets.length === 0 ||
+  LIMIT_FORMAT.test(requireEnv("FACTORY_ASSET_LIMIT_USD"));
+
 /** Without the line end that a pasted key may have, which its copies would lack. */
 function modelKey(): string {
   const key = requireEnv("FACTORY_MODEL_KEY").trim();
@@ -54,7 +62,7 @@ const falKey = () => process.env["FACTORY_FAL_KEY"]?.trim();
 export function warnAboutLeak(found: Credential[]): void {
   if (found.includes("fal.ai key"))
     console.log(
-      "WARNING: The agent may have read the fal.ai key. Delete it now at https://fal.ai/dashboard/keys, then store a new one: node scripts/factory/fal-key.ts store",
+      `WARNING: The agent may have read the fal.ai key. Delete it now at https://fal.ai/dashboard/keys, then ${runHasLogin() ? "store a new one: node scripts/factory/fal-key.ts store" : "create a new one and replace the secret FACTORY_FAL_KEY"}`,
     );
   if (!found.includes("Google login")) return;
   console.log(
