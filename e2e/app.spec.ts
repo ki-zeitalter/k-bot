@@ -44,6 +44,11 @@ const test = base.extend<{ consoleErrors: void }, { appUrl: string }>({
 const objectPosition = (page: Page) =>
   page.evaluate(() => window.testHook!.state.object);
 
+async function openApp(page: Page, path = "/") {
+  await page.goto(path);
+  await page.waitForFunction(() => window.testHook?.ready === true);
+}
+
 const START = { x: 0, y: 0, z: 0 };
 
 /** How far the object is from the center, in meters along the ground. */
@@ -71,7 +76,7 @@ for (const { direction, keys, right, down } of [
     page,
   }) => {
     for (const key of keys) {
-      await page.goto("/?paused");
+      await openApp(page, "/?paused");
       await page.keyboard.down(key);
       await page.evaluate(() => window.testHook!.advance(60));
       await page.keyboard.up(key);
@@ -88,7 +93,7 @@ for (const { direction, keys, right, down } of [
 test("two keys together walk diagonally on the screen, no faster than one", async ({
   page,
 }) => {
-  await page.goto("/?paused");
+  await openApp(page, "/?paused");
   await page.keyboard.down("ArrowUp");
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(60));
@@ -102,7 +107,7 @@ test("two keys together walk diagonally on the screen, no faster than one", asyn
 test("the isometric view shows 15 m of height, whatever the shape of the window", async ({
   page,
 }) => {
-  await page.goto("/?paused");
+  await openApp(page, "/?paused");
   for (const { width, height } of [
     { width: 480, height: 300 },
     { width: 200, height: 300 },
@@ -142,7 +147,7 @@ test("the camera follows the object, which stays in the middle of the screen", a
       return hook.toScreen(hook.state.object);
     });
   await page.setViewportSize({ width: 480, height: 300 });
-  await page.goto("/?paused");
+  await openApp(page, "/?paused");
   await page.evaluate(() => window.testHook!.advance(0));
   const start = await onScreen();
   expect(start.x).toBeCloseTo(240);
@@ -159,7 +164,7 @@ test("the camera follows the object, which stays in the middle of the screen", a
 test("holding an arrow key moves the object until the key is released", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openApp(page);
   expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
 
   await page.keyboard.down("ArrowRight");
@@ -176,7 +181,7 @@ test("holding an arrow key moves the object until the key is released", async ({
 test("while paused, only the requested Simulation Steps are advanced", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openApp(page);
   await page.evaluate(() => window.testHook!.pause());
   await page.keyboard.down("ArrowRight");
   await page.waitForTimeout(200);
@@ -189,7 +194,7 @@ test("while paused, only the requested Simulation Steps are advanced", async ({
 test("opened with ?paused, the Simulation waits at its initial state", async ({
   page,
 }) => {
-  await page.goto("/?paused");
+  await openApp(page, "/?paused");
   await page.keyboard.down("ArrowRight");
   await page.waitForTimeout(200);
   expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
@@ -198,7 +203,7 @@ test("opened with ?paused, the Simulation waits at its initial state", async ({
 test("pressing Space jumps and lands, and holding Space gives only one jump", async ({
   page,
 }) => {
-  await page.goto("/?paused");
+  await openApp(page, "/?paused");
   await page.keyboard.down("Space");
   await page.evaluate(() => window.testHook!.advance(18));
   expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
@@ -216,7 +221,7 @@ test("pressing Space jumps and lands, and holding Space gives only one jump", as
 test("a quick Space tap still counts, while shortcuts and blur drop unused presses", async ({
   page,
 }) => {
-  await page.goto("/?paused");
+  await openApp(page, "/?paused");
 
   // Shortcuts containing Space are ignored.
   await page.keyboard.down("Control");
@@ -253,7 +258,7 @@ test("a quick Space tap still counts, while shortcuts and blur drop unused press
 test("pressing R resets position and jump once, ignoring shortcuts and blur", async ({
   page,
 }) => {
-  await page.goto("/?paused");
+  await openApp(page, "/?paused");
   await page.keyboard.down("ArrowRight");
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(10));
@@ -300,7 +305,7 @@ test("pressing R resets position and jump once, ignoring shortcuts and blur", as
 test("holding Shift with an arrow key runs until Shift is released, with both Shift keys and blur", async ({
   page,
 }) => {
-  await page.goto("/?paused");
+  await openApp(page, "/?paused");
 
   // Shift alone does not move the object.
   await page.keyboard.down("ShiftLeft");
@@ -345,8 +350,55 @@ test("holding Shift with an arrow key runs until Shift is released, with both Sh
   await page.keyboard.up("ArrowLeft");
 });
 
-test("the canvas is not blank", async ({ page }) => {
+test("shows a loading display until the model loads, then starts the Simulation", async ({
+  page,
+}) => {
+  let releaseModel!: () => void;
+  const modelPaused = new Promise<void>((resolve) => {
+    releaseModel = resolve;
+  });
+  let modelRequested!: () => void;
+  const sawModelRequest = new Promise<void>((resolve) => {
+    modelRequested = resolve;
+  });
+
+  await page.route("**/*.glb", async (route) => {
+    modelRequested();
+    await modelPaused;
+    await route.continue();
+  });
+
+  const modelResponse = page.waitForResponse(
+    (response) => response.url().endsWith(".glb") && response.status() === 200,
+  );
   await page.goto("/");
+  await sawModelRequest;
+
+  const loading = page.getByRole("status");
+  await expect(loading).toBeVisible();
+  expect(await page.evaluate(() => window.testHook?.ready)).toBe(false);
+
+  // While assets are still loading, holding a key does not move the Simulation.
+  await page.keyboard.down("ArrowRight");
+  await page.waitForTimeout(200);
+  expect(await objectPosition(page)).toEqual(START);
+  await page.keyboard.up("ArrowRight");
+
+  releaseModel();
+  await modelResponse;
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  await expect(loading).toBeHidden();
+
+  // Once ready, the Simulation runs and moves with keyboard input.
+  await page.keyboard.down("ArrowRight");
+  await expect
+    .poll(async () => (await objectPosition(page)).x)
+    .toBeGreaterThan(0.5);
+  await page.keyboard.up("ArrowRight");
+});
+
+test("the canvas is not blank", async ({ page }) => {
+  await openApp(page);
   const colors = await page.evaluate(
     () =>
       new Promise<number>((resolve) => {
@@ -373,6 +425,7 @@ test("the normal build does not contain the test hook", async ({
   const app = await serveBuild(outDir);
   try {
     await page.goto(app.url);
+    await expect(page.getByRole("status")).toBeHidden();
     await expect(page.locator("canvas")).toBeVisible();
     expect(await page.evaluate(() => "testHook" in window)).toBe(false);
   } finally {
@@ -380,10 +433,8 @@ test("the normal build does not contain the test hook", async ({
   }
 });
 
-test("credits can be opened and closed from the game and work with no assets", async ({
-  page,
-}) => {
-  await page.goto("/");
+test("credits can be opened and closed from the game", async ({ page }) => {
+  await openApp(page);
 
   const openButton = page.getByRole("button", { name: "Credits" });
   await expect(openButton).toBeVisible();
@@ -396,7 +447,8 @@ test("credits can be opened and closed from the game and work with no assets", a
   await expect(dialog).toContainText(/publishers/i);
   await expect(dialog).toContainText("Apple");
   await expect(dialog).toContainText(/AI-generated/i);
-  await expect(dialog).toContainText(/no assets/i);
+  await expect(dialog).toContainText("Android");
+  await expect(dialog).toContainText("handmade");
 
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
@@ -411,7 +463,7 @@ test("credits can be opened and closed from the game and work with no assets", a
 test("opening and closing credits does not steer the object or leave a key stuck", async ({
   page,
 }) => {
-  await page.goto("/?paused");
+  await openApp(page, "/?paused");
 
   const openButton = page.getByRole("button", { name: "Credits" });
   const dialog = page.getByRole("dialog", { name: "Credits" });
@@ -546,6 +598,12 @@ test("credits show assets from asset.json without publishing prompts or settings
     execFileSync(process.execPath, [resolvePath("scripts/assets/credits.ts")], {
       cwd: projectDir,
     });
+    const androidDir = join(projectDir, "assets", "android");
+    mkdirSync(androidDir, { recursive: true });
+    writeFileSync(
+      join(androidDir, "android.glb"),
+      readFileSync(resolvePath("assets/android/android.glb")),
+    );
     await build({
       root: projectDir,
       configFile: false,
@@ -560,6 +618,7 @@ test("credits show assets from asset.json without publishing prompts or settings
 
     app = await serveBuild(outDir);
     await page.goto(app.url);
+    await expect(page.getByRole("status")).toBeHidden();
     await page.getByRole("button", { name: "Credits" }).click();
 
     const dialog = page.getByRole("dialog", { name: "Credits" });

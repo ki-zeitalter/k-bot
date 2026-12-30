@@ -1,21 +1,33 @@
 import { mountCredits } from "./credits/index.ts";
 import { createKeyboardInput } from "./input/index.ts";
-import { createRendering } from "./rendering/index.ts";
+import {
+  createRendering,
+  loadAssets,
+  type Rendering,
+} from "./rendering/index.ts";
 import { createSimulation, createStepClock } from "./simulation/index.ts";
 
 const canvas = document.querySelector("canvas");
 if (!canvas) throw new Error("index.html has no canvas");
+const loadingDisplay = document.querySelector(".loading-display");
 
 const simulation = createSimulation();
 const clock = createStepClock();
 const input = createKeyboardInput(window);
-const rendering = createRendering(canvas);
-mountCredits(document.body, (open) => input.setEnabled(!open));
 
+let rendering: Rendering | undefined;
+let ready = false;
+let creditsOpen = false;
 let previous: number | undefined;
 let paused = false;
 
+function syncInput() {
+  input.setEnabled(ready && !creditsOpen);
+}
+syncInput();
+
 function advance(steps: number) {
+  if (!rendering) throw new Error("App is not ready yet");
   for (let i = 0; i < steps; i++) simulation.step(input.read());
   rendering.draw(simulation.state);
 }
@@ -32,6 +44,9 @@ function frame(now: number) {
 if (import.meta.env.MODE !== "production") {
   paused = new URLSearchParams(location.search).has("paused");
   window.testHook = {
+    get ready() {
+      return ready;
+    },
     get state() {
       return simulation.state;
     },
@@ -39,8 +54,25 @@ if (import.meta.env.MODE !== "production") {
       paused = true;
     },
     advance,
-    toScreen: (position) => rendering.toScreen(position),
+    toScreen(position) {
+      if (!rendering) throw new Error("App is not ready yet");
+      return rendering.toScreen(position);
+    },
   };
 }
 
-requestAnimationFrame(frame);
+async function start(targetCanvas: HTMLCanvasElement) {
+  const assets = await loadAssets();
+  rendering = createRendering(targetCanvas, assets);
+  mountCredits(document.body, (open) => {
+    creditsOpen = open;
+    syncInput();
+  });
+  rendering.draw(simulation.state);
+  loadingDisplay?.remove();
+  ready = true;
+  syncInput();
+  requestAnimationFrame(frame);
+}
+
+void start(canvas);

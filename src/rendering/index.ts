@@ -1,9 +1,6 @@
 import {
   ACESFilmicToneMapping,
-  BoxGeometry,
   HalfFloatType,
-  Mesh,
-  MeshStandardMaterial,
   OrthographicCamera,
   PCFShadowMap,
   Vector2,
@@ -20,11 +17,13 @@ import {
   type Position,
   type SimulationState,
 } from "../simulation/index.ts";
+import type { LoadedAssets } from "./assets.ts";
 import { createNightScene } from "./night-scene.ts";
 
-const OBJECT_SIZE = 1;
-// The object's center can reach the edge, so the ground is drawn a little larger.
-const GROUND_SIZE = 2 * GROUND_EXTENT + OBJECT_SIZE;
+export { loadAssets, type LoadedAssets } from "./assets.ts";
+
+// The character's center can reach the edge, so the ground is drawn a little larger.
+const GROUND_SIZE = 2 * GROUND_EXTENT + 1;
 
 /** How many meters fit between the top and the bottom of the screen. */
 const VIEW_HEIGHT = 15;
@@ -39,7 +38,10 @@ export interface Rendering {
   toScreen(position: Position): { x: number; y: number };
 }
 
-export function createRendering(canvas: HTMLCanvasElement): Rendering {
+export function createRendering(
+  canvas: HTMLCanvasElement,
+  assets: LoadedAssets,
+): Rendering {
   const renderer = new WebGLRenderer({ canvas });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
@@ -47,13 +49,8 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
   renderer.toneMappingExposure = 1.25;
 
   const scene = createNightScene(renderer, GROUND_SIZE);
-  const object = new Mesh(
-    new BoxGeometry(OBJECT_SIZE, OBJECT_SIZE, OBJECT_SIZE),
-    new MeshStandardMaterial({ color: 0xe07a3f }),
-  );
-  object.castShadow = true;
-  object.receiveShadow = true;
-  scene.add(object);
+  const character = assets.android;
+  scene.add(character);
 
   const camera = new OrthographicCamera();
   camera.far = 100;
@@ -96,7 +93,7 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
   return {
     draw(state) {
       const { x, y, z } = state.object;
-      object.position.set(x, OBJECT_SIZE / 2 + y, z);
+      character.position.set(x, y, z);
       follow(state.object);
       composer.render();
     },
