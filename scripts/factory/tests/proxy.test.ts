@@ -37,7 +37,8 @@ test.each([
 
   expect(await proxy.tunnel(target, [])).toMatch(/^HTTP\/1\.1 403 /);
   expect(proxy.arrived).toEqual([]);
-  expect(proxy.output()).toContain("Refused: ");
+  // The answer can arrive before the line in the log.
+  await expect.poll(proxy.output).toContain("Refused: ");
 });
 
 test("the name inside the TLS connection has to be the same", async () => {
@@ -67,7 +68,9 @@ test("a hello with a second, encrypted name is refused", async () => {
   expect(await proxy.tunnel(`${NPM}:443`, [await encryptedHello(NPM)])).toBe(
     "",
   );
-  expect(proxy.output()).toContain(`hello for ${NPM} (encrypted hello)`);
+  await expect
+    .poll(proxy.output)
+    .toContain(`hello for ${NPM} (encrypted hello)`);
   expect(proxy.arrived).toEqual([]);
 });
 
