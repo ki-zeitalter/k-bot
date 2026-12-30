@@ -15,7 +15,11 @@ import { build } from "vite";
 import type { Position } from "../src/simulation/index.ts";
 import { serveBuild, TEST_BUILD } from "./serve.ts";
 
-const test = base.extend<{ consoleErrors: void }, { appUrl: string }>({
+const test = base.extend<
+  { consoleErrors: string[]; allowConsoleErrors: boolean },
+  { appUrl: string }
+>({
+  allowConsoleErrors: [false, { option: true }],
   appUrl: [
     // oxlint-disable-next-line no-empty-pattern -- Playwright requires a destructured first argument
     async ({}, use) => {
@@ -28,14 +32,16 @@ const test = base.extend<{ consoleErrors: void }, { appUrl: string }>({
   baseURL: ({ appUrl }, use) => use(appUrl),
   // Applies to every test in this file.
   consoleErrors: [
-    async ({ page }, use) => {
+    async ({ page, allowConsoleErrors }, use) => {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => {
         if (message.type() === "error") errors.push(message.text());
       });
-      await use();
-      expect(errors, "errors in the browser console").toEqual([]);
+      await use(errors);
+      if (!allowConsoleErrors) {
+        expect(errors, "errors in the browser console").toEqual([]);
+      }
     },
     { auto: true },
   ],
@@ -350,6 +356,54 @@ test("holding Shift with an arrow key runs until Shift is released, with both Sh
   await page.keyboard.up("ArrowLeft");
 });
 
+/** Reads the RGBA bytes of the next drawn WebGL frame. */
+async function readCanvasPixels(page: Page): Promise<number[]> {
+  return page.evaluate(
+    () =>
+      new Promise<number[]>((resolve) => {
+        // WebGL pixels can only be read in the same frame, after the app has drawn it.
+        requestAnimationFrame(() => {
+          const canvas = document.querySelector("canvas")!;
+          const copy = new OffscreenCanvas(canvas.width, canvas.height);
+          const context = copy.getContext("2d")!;
+          context.drawImage(canvas, 0, 0);
+          const { data } = context.getImageData(0, 0, copy.width, copy.height);
+          resolve(Array.from(data));
+        });
+      }),
+  );
+}
+
+/** Counts conspicuous magenta placeholder pixels in an RGBA frame. */
+function countMagentaPixels(pixels: readonly number[]): number {
+  let count = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const r = pixels[i] ?? 0;
+    const g = pixels[i + 1] ?? 0;
+    const b = pixels[i + 2] ?? 0;
+    if (r > 150 && b > 150 && g < 100) count++;
+  }
+  return count;
+}
+
+/** Counts pixels whose RGB values differ between two frames of the same size. */
+function countDifferentPixels(
+  first: readonly number[],
+  second: readonly number[],
+): number {
+  let count = 0;
+  for (let i = 0; i < first.length; i += 4) {
+    if (
+      first[i] !== second[i] ||
+      first[i + 1] !== second[i + 1] ||
+      first[i + 2] !== second[i + 2]
+    ) {
+      count++;
+    }
+  }
+  return count;
+}
+
 test("shows a loading display until the model loads, then starts the Simulation", async ({
   page,
 }) => {
@@ -389,12 +443,54 @@ test("shows a loading display until the model loads, then starts the Simulation"
   await page.waitForFunction(() => window.testHook?.ready === true);
   await expect(loading).toBeHidden();
 
-  // Once ready, the Simulation runs and moves with keyboard input.
+  // The loaded model is drawn (not the magenta placeholder) and holds a still pose.
+  const firstFrame = await readCanvasPixels(page);
+  const secondFrame = await readCanvasPixels(page);
+  expect(countMagentaPixels(firstFrame)).toBe(0);
+  expect(countDifferentPixels(firstFrame, secondFrame)).toBe(0);
+
+  // Once ready, the Simulation runs automatically with keyboard input.
   await page.keyboard.down("ArrowRight");
   await expect
     .poll(async () => (await objectPosition(page)).x)
     .toBeGreaterThan(0.5);
   await page.keyboard.up("ArrowRight");
+
+  // Jumping at the origin keeps the camera fixed, so pixel changes prove the model is drawn.
+  await page.evaluate(() => window.testHook!.pause());
+  await page.keyboard.press("KeyR");
+  await page.evaluate(() => window.testHook!.advance(1));
+  const groundFrame = await readCanvasPixels(page);
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(18));
+  const airborneFrame = await readCanvasPixels(page);
+  expect(countDifferentPixels(groundFrame, airborneFrame)).toBeGreaterThan(20);
+});
+
+test.describe("when the model fails to load", () => {
+  test.use({ allowConsoleErrors: true });
+
+  test("shows a conspicuous placeholder, logs an error, and still runs the game", async ({
+    page,
+    consoleErrors,
+  }) => {
+    await page.route("**/*.glb", (route) => route.abort());
+    await openApp(page);
+    await expect(page.getByRole("status")).toBeHidden();
+
+    expect(
+      consoleErrors.some((message) => /failed to load model/i.test(message)),
+    ).toBe(true);
+    expect(countMagentaPixels(await readCanvasPixels(page))).toBeGreaterThan(
+      20,
+    );
+
+    await page.keyboard.down("ArrowRight");
+    await expect
+      .poll(async () => (await objectPosition(page)).x)
+      .toBeGreaterThan(0.5);
+    await page.keyboard.up("ArrowRight");
+  });
 });
 
 test("the canvas is not blank", async ({ page }) => {
@@ -541,6 +637,64 @@ function copyTree(from: string, to: string) {
     writeFileSync(target, readFileSync(source));
   }
 }
+
+function listFilePaths(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)));
+}
+
+test("normal build includes only imported assets and fails when an imported asset is missing", async ({
+  page,
+}, testInfo) => {
+  const projectDir = mkdtempSync(join(tmpdir(), "k-bot-assets-build-"));
+  const outDir = testInfo.outputPath("assets-build");
+  let app: Awaited<ReturnType<typeof serveBuild>> | undefined;
+  try {
+    writeFileSync(join(projectDir, "index.html"), readFileSync("index.html"));
+    writeFileSync(join(projectDir, "CREDITS.md"), readFileSync("CREDITS.md"));
+    copyTree(resolvePath("src"), join(projectDir, "src"));
+    copyTree(resolvePath("assets"), join(projectDir, "assets"));
+    symlinkSync(resolvePath("node_modules"), join(projectDir, "node_modules"));
+
+    // Add an unimported asset alongside the imported android model.
+    const unusedDir = join(projectDir, "assets", "unused-crate");
+    mkdirSync(unusedDir, { recursive: true });
+    writeFileSync(join(unusedDir, "unused-crate.glb"), "unused-asset-bytes");
+
+    await build({
+      root: projectDir,
+      configFile: false,
+      logLevel: "silent",
+      build: { outDir },
+    });
+
+    const emitted = listFilePaths(outDir);
+    expect(emitted.some((file) => /android.*\.glb$/.test(file))).toBe(true);
+    expect(emitted.some((file) => file.includes("unused-crate"))).toBe(false);
+    expect(emitted.some((file) => file.endsWith("asset.json"))).toBe(false);
+
+    // The normal build serves and loads the bundled model without errors.
+    app = await serveBuild(outDir);
+    await page.goto(app.url);
+    await expect(page.getByRole("status")).toBeHidden();
+    expect(countMagentaPixels(await readCanvasPixels(page))).toBe(0);
+
+    // Removing the imported asset file makes the build fail.
+    rmSync(join(projectDir, "assets", "android", "android.glb"));
+    await expect(
+      build({
+        root: projectDir,
+        configFile: false,
+        logLevel: "silent",
+        build: { outDir: testInfo.outputPath("missing-asset-build") },
+      }),
+    ).rejects.toThrow();
+  } finally {
+    await app?.close();
+    rmSync(projectDir, { recursive: true, force: true });
+  }
+});
 
 test("credits show assets from asset.json without publishing prompts or settings", async ({
   page,
