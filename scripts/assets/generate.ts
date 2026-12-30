@@ -24,11 +24,7 @@ import {
   RequestFailed,
   type Fal,
 } from "./fal.ts";
-import {
-  completeSettings,
-  findGenerator,
-  type Generator,
-} from "./generators.ts";
+import { checkPrompt, completeSettings, findGenerator } from "./generators.ts";
 import { readRequestFiles } from "./request-files.ts";
 import {
   formatPrice,
@@ -66,13 +62,6 @@ function parseValue(value: string): unknown {
   } catch {
     return value;
   }
-}
-
-function checkPrompt(model: string, generator: Generator, prompt: string) {
-  if (generator.promptField && !prompt.trim())
-    throw new UsageError(`${model} needs a --prompt.`);
-  if (!generator.promptField && prompt)
-    throw new UsageError(`${model} takes no prompt.`);
 }
 
 /** What the arguments ask for. */
@@ -211,8 +200,8 @@ function saveResult(
 type Account = {
   fal: Fal;
   spending: ReturnType<typeof openSpending>;
-  /** What requests are booked on: the branch, or the relay of this run. */
-  name: string;
+  /** The branch, or the address of the relay of this run. */
+  bookedOn: string;
   /** Throws if the request must not be sent. Amounts are in millionths of a dollar. */
   price: (request: AssetRequest) => Promise<{ price: number; limit: number }>;
   showTotal: () => void;
@@ -225,7 +214,7 @@ function openBranch(): Account {
   return {
     fal,
     spending,
-    name: branch,
+    bookedOn: branch,
     async price(request) {
       const limit = toMicros(readLimit(branch));
       const { micros, isEstimate } = await findPrice(fal, request);
@@ -248,7 +237,7 @@ function openRelay(url: string): Account {
   return {
     fal: connectToRelay(url),
     spending: openSpending(join(RAW, "requests.sqlite")),
-    name: url,
+    bookedOn: url,
     price: () => Promise.resolve({ price: 0, limit: 0 }),
     showTotal: () => {},
   };
@@ -257,18 +246,18 @@ function openRelay(url: string): Account {
 /** Books the request before it is sent. */
 async function bookAndSend(
   request: AssetRequest,
-  { fal, spending, name, price }: Account,
+  { fal, spending, bookedOn, price }: Account,
   replaces?: number,
 ): Promise<Required<Unfinished>> {
   const id = spending.book({
-    branch: name,
+    branch: bookedOn,
     fingerprint: fingerprintOf(request),
     ...(await price(request)),
     replaces,
   });
   if (id === undefined)
     throw new Error(
-      `This request would exceed the limit, so it was not sent. The developer can raise the limit on their computer: scripts/agent-container fal-limit ${name} <amount>`,
+      `This request would exceed the limit, so it was not sent. The developer can raise the limit on their computer: scripts/agent-container fal-limit ${bookedOn} <amount>`,
     );
   try {
     const tracking = await fal.send(request.model, request.input);
@@ -317,7 +306,7 @@ await runCommand(USAGE, async () => {
     );
   try {
     const unfinished = account.spending.findUnfinished(
-      account.name,
+      account.bookedOn,
       fingerprintOf(request),
     );
     if (unfinished && !unfinished.tracking && !request.again)

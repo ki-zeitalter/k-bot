@@ -90,6 +90,7 @@
     "kind": "sound",
     "maxPrice": 0.125,
     "promptField": "text",
+    "maxPromptLength": 5000,
     "files": ["audio_url"]
   }
 }

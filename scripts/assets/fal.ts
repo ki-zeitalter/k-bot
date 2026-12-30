@@ -104,7 +104,7 @@ function connect(queue: string, key?: string) {
       const answer = await call(url);
       if (answer.status === 404)
         throw new RequestFailed(
-          "fal.ai no longer has this request or its result.",
+          `${service} no longer has this request or its result.`,
           false,
         );
       if (answer.status !== 0 && !isPassing(answer)) return answer;
@@ -192,7 +192,8 @@ export type Fal = ReturnType<typeof connect>;
 export const connectToFal = (key: string): Fal => connect(QUEUE, key);
 
 /** The relay answers like fal.ai's queue, but has no estimates. */
-export const connectToRelay = (url: string): Fal => connect(url);
+export const connectToRelay = (url: string): Fal =>
+  connect(url.replace(/\/$/, ""));
 
 /** Whether a failed request is not billed. */
 export const isFree = (

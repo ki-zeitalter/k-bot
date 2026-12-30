@@ -1,17 +1,5 @@
-// Finds what fal.ai or a generator could fetch: an address anywhere in a request, or in a file that a
-// request carries inside itself. Fetching it could tell others what the agent has seen.
-
-/** In any spelling that a program could accept, such as `https:example.com` and `ftp:\\example.com`. */
-const ADDRESS = /\bhttps?:|:[\\/]{2}|^\s*(data:|[\\/]{2})/i;
-
-export function containsAddress(value: unknown): boolean {
-  // Programs that read addresses leave out line ends and tabs.
-  if (typeof value === "string")
-    return ADDRESS.test(value.replaceAll(/[\t\r\n]/g, ""));
-  if (typeof value !== "object" || value === null) return false;
-  return Object.entries(value).flat().some(containsAddress);
-}
-
+// Checks files that a request carries inside itself: they must be what they say, and models must not
+// name further files that a generator could fetch.
 const EMBEDDED = /^data:([\w/-]+);base64,([A-Za-z\d+/]+={0,2})$/;
 
 /** How files of each type begin, as Latin-1. Others, such as SVG, can name further files. */
@@ -26,8 +14,8 @@ const BEGINNINGS: Record<string, RegExp> = {
 
 const JSON_START = 20;
 
-/** Whether a model names another file, such as a texture. In a GLB file, all can be inside. */
-function namesOtherFiles(glb: Buffer): boolean {
+/** Whether a model names a file by a `uri`, even an embedded one. A GLB file needs none. */
+function namesFiles(glb: Buffer): boolean {
   if (glb.length < JSON_START || glb.toString("latin1", 16, 20) !== "JSON")
     return true;
   const json = glb.toString(
@@ -35,16 +23,13 @@ function namesOtherFiles(glb: Buffer): boolean {
     JSON_START,
     JSON_START + glb.readUInt32LE(12),
   );
-  let hasLink = false;
+  // In the text, because a parser hides names that occur twice.
+  const strings = json.match(/"(?:[^"\\]|\\.)*"/gs) ?? [];
   try {
-    JSON.parse(json, (name, value: unknown) => {
-      hasLink ||= name === "uri" && !String(value).startsWith("data:");
-      return value;
-    });
+    return strings.some((text) => JSON.parse(text) === "uri");
   } catch {
     return true;
   }
-  return hasLink;
 }
 
 /** Whether this is a file inside the request that leads to no other one. */
@@ -56,7 +41,7 @@ function isSafeFile(value: unknown): boolean {
     : undefined;
   const file = Buffer.from(content, "base64");
   if (!beginning?.test(file.toString("latin1", 0, 12))) return false;
-  return type !== "model/gltf-binary" || !namesOtherFiles(file);
+  return type !== "model/gltf-binary" || !namesFiles(file);
 }
 
 /** Whether a setting that takes one file or several has only safe ones. */

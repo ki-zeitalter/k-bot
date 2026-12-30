@@ -45,7 +45,7 @@ The first argument is the name of the asset's folder. The page of a model on fal
 
 **In a run of the software factory**, the agent uses the same command without a key. The variable `ASSET_RELAY_URL` names a relay (`scripts/factory/asset-relay/`) that has the factory's key and a limit for the run. No run starts it yet. What differs:
 
-- The relay takes the model list from `main`, whatever the agent's copy says. It refuses addresses anywhere in a request, the prompt and embedded models included.
+- The relay takes the model list from `main`, whatever the agent's copy says. It refuses addresses in settings and in the prompt, and embedded models that name other files.
 - It reserves the maximum price of the list, not the estimate, and refuses all further requests once one would exceed the limit.
 - Prices, totals and the limit are not shown.
 - The command works on any branch.
@@ -60,6 +60,7 @@ The first argument is the name of the asset's folder. The page of a model on fal
 | `kind`            | The kind of asset it makes                                                                           |
 | `maxPrice`        | The highest price of a request with the allowed settings, in US dollars. Dearer requests are refused |
 | `promptField`     | The setting for the prompt, if it takes one                                                          |
+| `maxPromptLength` | The longest prompt in characters, for models whose price depends on it                               |
 | `files`           | Settings that take a file; those whose names end with `_urls` take several                           |
 | `defaults`        | Settings to use unless others are chosen                                                             |
 | `allowed`         | The only values allowed for a setting, above all for those that raise the price                      |

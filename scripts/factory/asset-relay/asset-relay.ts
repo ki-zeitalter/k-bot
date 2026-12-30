@@ -27,8 +27,8 @@ import type { JsonObject } from "../json-files.ts";
 import { listen, readAll } from "../relay/http.ts";
 import type { RelayReport } from "../relay/report.ts";
 import { writeJson } from "../run-files.ts";
-import { startJob, type Job } from "./jobs.ts";
 import { readRequest, Refusal, type AssetRequest } from "./requests.ts";
+import { followRequest, type SentRequest } from "./sent-requests.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -70,7 +70,7 @@ function reserve(price: number): void {
   reserved += price;
 }
 
-const jobs = new Map<string, Job>();
+const sentRequests = new Map<string, SentRequest>();
 
 function sendJson(
   response: ServerResponse,
@@ -84,8 +84,8 @@ function sendJson(
 }
 
 /**
- * The maximum of the list is what counts. The estimate only finds requests that would cost more, such
- * as a very long text to speak, or that are invalid.
+ * The maximum of the list is what counts. The estimate, if there is one, only finds requests that are
+ * invalid, or that would cost more because the list lacks a rule.
  */
 async function checkEstimate(request: AssetRequest): Promise<void> {
   const { model, inputWithoutFiles, maxPrice } = request;
@@ -131,7 +131,7 @@ async function send(path: string, body: string, response: ServerResponse) {
   // Nobody can mistake it for a request of an earlier relay at the same address.
   const id = randomUUID();
   const url = `${ownUrl}/requests/${id}`;
-  const job = startJob({
+  const sent = followRequest({
     filesUrl: `${url}/files/`,
     fal,
     tracking,
@@ -141,15 +141,19 @@ async function send(path: string, body: string, response: ServerResponse) {
       console.log(`${model}: ${hasFailed ? "failed" : "done"}`);
     },
   });
-  jobs.set(id, job);
+  sentRequests.set(id, sent);
   sendJson(response, 200, { status_url: `${url}/status`, response_url: url });
 }
 
 const MISSING = "The relay does not have this.";
 
 /** Like fal.ai, says of a failed request that it is complete, and gives the reason as its result. */
-function answerJob(job: Job, rest: string, response: ServerResponse): void {
-  const progress = job.progress();
+function answerAbout(
+  sent: SentRequest,
+  rest: string,
+  response: ServerResponse,
+): void {
+  const progress = sent.progress();
   if (rest === "/status") {
     sendJson(response, 200, {
       status: progress.name === "running" ? "IN_PROGRESS" : "COMPLETED",
@@ -160,7 +164,7 @@ function answerJob(job: Job, rest: string, response: ServerResponse): void {
   if (progress.name === "failed") throw new Refusal(progress.reason, 422);
   if (progress.name !== "done") {
     // The script asks a few times and then gives up, but resumes the request if it is run again.
-    job.resume();
+    sent.resume();
     throw new Refusal("The relay could not get the result from fal.ai.", 502);
   }
   if (!rest) {
@@ -186,9 +190,9 @@ async function handle(
   }
   const [, id = "", rest = ""] =
     /^\/requests\/([\w-]+)(\/status|\/files\/[\w.-]+)?$/.exec(url) ?? [];
-  const job = method === "GET" ? jobs.get(id) : undefined;
-  if (!job) throw new Refusal(MISSING, 404);
-  answerJob(job, rest, response);
+  const sent = method === "GET" ? sentRequests.get(id) : undefined;
+  if (!sent) throw new Refusal(MISSING, 404);
+  answerAbout(sent, rest, response);
 }
 
 const server = createServer((request, response) => {

@@ -19,13 +19,13 @@ type Progress =
   | { name: "failed"; reason: string }
   | { name: "done"; result: JsonObject; files: Map<string, Uint8Array> };
 
-export type Job = {
+export type SentRequest = {
   progress: () => Progress;
   /** Asks fal.ai again after an interruption. */
   resume: () => void;
 };
 
-type JobOptions = {
+type SentRequestOptions = {
   /** Where the agent gets the files of the result, followed by their names. */
   filesUrl: string;
   fal: Fal;
@@ -49,13 +49,13 @@ function replaceLinks(
   );
 }
 
-export function startJob({
+export function followRequest({
   filesUrl,
   fal,
   tracking,
   generator,
   onEnd,
-}: JobOptions): Job {
+}: SentRequestOptions): SentRequest {
   let progress: Progress = { name: "running" };
 
   async function work(): Promise<void> {

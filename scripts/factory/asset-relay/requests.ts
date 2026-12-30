@@ -1,14 +1,16 @@
 // Decides which requests of the agent go to fal.ai: those to a model of the model list, with
 // settings that keep the price below the list's maximum, and without anything fal.ai would fetch.
 import {
+  checkPrompt,
   completeSettings,
+  containsAddress,
   readGenerators,
   type Generator,
 } from "../../assets/generators.ts";
 import { PLACEHOLDER } from "../../assets/request-files.ts";
 import { toMicros } from "../../assets/spending.ts";
 import { isObject, type JsonObject } from "../json-files.ts";
-import { containsAddress, hasOnlySafeFiles } from "./addresses.ts";
+import { hasOnlySafeFiles } from "./embedded-files.ts";
 
 /** An answer in the form of fal.ai's errors. Its message is for the agent only, never for the log. */
 export class Refusal extends Error {
@@ -48,23 +50,20 @@ function parseBody(text: string): JsonObject {
   throw new Refusal("The body is not a JSON object.");
 }
 
-function checkPrompt({ promptField }: Generator, input: JsonObject): void {
-  if (!promptField) return;
-  const prompt = input[promptField];
-  if (typeof prompt !== "string" || !prompt.trim())
-    throw new Refusal(`"${promptField}" must be a text.`);
-}
-
-/** Everything but the prompt and files. */
-function checkSettings(
-  generator: Generator,
-  settings: [string, unknown][],
-): JsonObject {
+/** The shared checks of the script say in their errors what is wrong. */
+function orRefuse<T>(check: () => T): T {
   try {
-    return completeSettings(generator, Object.fromEntries(settings));
+    return check();
   } catch (error) {
     throw new Refusal(error instanceof Error ? error.message : String(error));
   }
+}
+
+function readPrompt(input: JsonObject, field: string): string {
+  const prompt = input[field] ?? "";
+  if (typeof prompt !== "string")
+    throw new Refusal(`"${field}" must be a text.`);
+  return prompt;
 }
 
 /** Throws a `Refusal` if the request must not be passed on. */
@@ -77,13 +76,12 @@ export function readRequest(path: string, body: string): AssetRequest {
       403,
     );
   const input = parseBody(body);
-  checkPrompt(generator, input);
   const { files: fileSettings = [], promptField } = generator;
-  const [files = [], others = []] = [true, false].map((isFile) =>
-    Object.entries(input).filter(
-      ([name]) => fileSettings.includes(name) === isFile,
-    ),
-  );
+  const prompt = promptField ? readPrompt(input, promptField) : "";
+  orRefuse(() => checkPrompt(model, generator, prompt));
+  const entries = Object.entries(input);
+  const files = entries.filter(([name]) => fileSettings.includes(name));
+  const others = entries.filter(([name]) => !fileSettings.includes(name));
   const wrongFile = files.find(
     ([name, value]) => !hasOnlySafeFiles(name, value),
   );
@@ -95,12 +93,12 @@ export function readRequest(path: string, body: string): AssetRequest {
     throw new Refusal(
       "The relay allows no addresses and no files in other settings or in the prompt.",
     );
+  const settings = others.filter(([name]) => name !== promptField);
   const withoutFiles = {
-    ...checkSettings(
-      generator,
-      others.filter(([name]) => name !== promptField),
+    ...orRefuse(() =>
+      completeSettings(generator, Object.fromEntries(settings)),
     ),
-    ...(promptField && { [promptField]: input[promptField] }),
+    ...(promptField && { [promptField]: prompt }),
   };
   return {
     model,

@@ -1,9 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect } from "vitest";
-import {
-  test as projectTest,
-  type Project,
-} from "../../tests/asset-project.ts";
+import { test, type Project } from "../../tests/asset-project.ts";
 import { asObject } from "../json-files.ts";
 import { KEY } from "../../tests/fal-stand-in.ts";
 import { startAssetRelay, startFalForTest } from "./support/asset-relay.ts";
@@ -11,8 +8,6 @@ import { startAssetRelay, startFalForTest } from "./support/asset-relay.ts";
 const MODEL_LIST = "scripts/assets/generators.json";
 const IMAGES = "fal-ai/nano-banana-2";
 const IMAGE_FILE = "assets-raw/supply-crate/1-nano-banana-2/images.0.png";
-
-const test = projectTest;
 
 /** The project of an agent: without a key, a limit or a Git branch. */
 function useRelay(project: Project, url: string) {
@@ -40,8 +35,10 @@ const embed = (type: string, content: Buffer | string) =>
 const PNG = embed("image/png", Buffer.from("89504e470d0a1a0a00", "hex"));
 
 /** A GLB file with only the part that describes the model. */
-function glb(description: object) {
-  const json = Buffer.from(JSON.stringify(description));
+function glb(description: object | string) {
+  const json = Buffer.from(
+    typeof description === "string" ? description : JSON.stringify(description),
+  );
   const header = Buffer.alloc(20);
   header.write("glTF");
   header.writeUInt32LE(2, 4);
@@ -50,7 +47,7 @@ function glb(description: object) {
   header.write("JSON", 16);
   return Buffer.concat([header, json]);
 }
-const model = (description: object) => ({
+const model = (description: object | string) => ({
   model_url: embed("model/gltf-binary", glb(description)),
 });
 
@@ -116,6 +113,9 @@ describe("the relay refuses", () => {
     ["a prompt", IMAGES, { prompt: "Draw https://example.com/a" }],
     ["an unusual spelling", IMAGES, { prompt: "HTTPS:example.com/a" }],
     ["another unusual spelling", IMAGES, { prompt: "ftp:\\\\a.b\\c" }],
+    ["one slash", IMAGES, { ...PROMPT, image: "ftp:/example.com/a" }],
+    ["a file of the server", IMAGES, { ...PROMPT, image: "file:/etc/passwd" }],
+    ["no protocol", IMAGES, { ...PROMPT, image: "www.example.com/a.png" }],
     ["a broken line", IMAGES, { prompt: "ht\ntp:\n//a.b/c" }],
     ["place of a file", MESHY, { image_url: "https://example.com/a.png" }],
     [
@@ -154,6 +154,18 @@ describe("the relay refuses", () => {
       model({
         images: [{ uri: "https://example.com/a.png" }],
       }),
+    ],
+    [
+      "a texture that a second list hides",
+      RIGGING,
+      model(
+        '{"images":[{"\\u0075ri":"https://example.com/a.png"}],"images":[]}',
+      ),
+    ],
+    [
+      "an embedded file inside a model",
+      RIGGING,
+      model({ images: [{ uri: "data:image/svg+xml,<svg/>" }] }),
     ],
     ["a file beside a model", RIGGING, model({ buffers: [{ uri: "a.bin" }] })],
     [
@@ -197,16 +209,25 @@ describe("the relay refuses", () => {
 
   test("requests that would cost more than the list's maximum", async () => {
     const fal = await startFalForTest();
-    fal.estimate = 0.125;
+    fal.estimate = 0.126;
     const relay = await startAssetRelay(fal.origin);
 
-    const response = await relay.send(`/${SPEECH}`, { text: "A long speech" });
+    const response = await relay.send(`/${SPEECH}`, { text: "Hello" });
 
-    expect(response.status).toBe(200);
-    fal.estimate = 0.126;
-    const dearer = await relay.send(`/${SPEECH}`, { text: "A long speech" });
-    expect(dearer.status).toBe(403);
-    expect(await dearer.text()).not.toMatch(/\d/);
+    expect(response.status).toBe(403);
+    expect(await response.text()).not.toMatch(/\d/);
+    expect(fal.sent).toEqual([]);
+  });
+
+  test("texts to speak that are too long for the maximum price, even without an estimate", async () => {
+    const fal = await startFalForTest();
+    fal.estimateAnswer = { status: 429, body: {} };
+    const relay = await startAssetRelay(fal.origin);
+    const speak = (length: number) =>
+      relay.send(`/${SPEECH}`, { text: "a".repeat(length) });
+
+    expect((await speak(5001)).status).toBe(400);
+    expect((await speak(5000)).status).toBe(200);
     expect(fal.sent).toHaveLength(1);
   });
 
@@ -485,6 +506,14 @@ describe("the script with the relay", () => {
     expect(fal.sent).toHaveLength(1);
 
     expect((await image(project, "--again")).status).toBe(0);
+  });
+
+  test("takes an address that ends with a slash", async ({ project }) => {
+    const fal = await startFalForTest();
+    const relay = await startAssetRelay(fal.origin);
+    useRelay(project, `${relay.url}/`);
+
+    expect((await image(project)).status).toBe(0);
   });
 
   test("says if the relay cannot be reached", async ({ project }) => {
