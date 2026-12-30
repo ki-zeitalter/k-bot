@@ -6,6 +6,8 @@ Each asset has its own folder, `assets/<name>/`, with:
 - **`reference.webp`**, the image it was generated from, if there is one.
 - **`asset.json`**, which says where it came from and under which licence.
 
+Agents follow [their own instructions](../.agents/skills/make-asset/SKILL.md) from the prompt to the PR, with the style description and the rules for retries.
+
 Put raw originals into `assets-raw/`. Git ignores that folder, and you can delete it after the merge. Never commit rejected attempts.
 
 After adding, changing or removing an asset, run `npm run assets:credits`. It builds [CREDITS.md](../CREDITS.md) from all `asset.json` files.

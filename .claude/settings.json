@@ -1,4 +1,16 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(npm run assets:generate *)",
+      "Bash(npm run assets:turn *)",
+      "Bash(npm run assets:prepare *)",
+      "Bash(npm run assets:prepare-sound *)",
+      "Bash(npm run assets:pictures *)",
+      "Bash(npm run assets:view)",
+      "Bash(npm run assets:credits)",
+      "Bash(npm run assets:check)"
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {
