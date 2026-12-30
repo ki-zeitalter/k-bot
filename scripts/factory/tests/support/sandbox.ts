@@ -19,6 +19,7 @@ const { values, positionals } = parseArgs({
     env: { type: "string", multiple: true, default: [] },
     host: { type: "string", multiple: true, default: [] },
     relay: { type: "string" },
+    "asset-relay": { type: "string" },
     "inbound-port": { type: "string" },
     "read-only": { type: "string", multiple: true, default: [] },
     "login-host": { type: "string", multiple: true, default: [] },
@@ -32,6 +33,7 @@ function log(event: "started" | "ended"): void {
   const access = {
     hosts,
     relay,
+    assetRelay: values["asset-relay"],
     inboundPort: values["inbound-port"],
     readOnly: values["read-only"],
     loginHosts: values["login-host"],
@@ -61,9 +63,9 @@ if (isAssetRelay(positionals)) {
   env["FAL_QUEUE_URL"] = fal;
   env["FAL_API_URL"] = `${fal}/v1`;
 }
-// As login/start.sh does for the commands of `agy`.
-if (values["login-host"].length > 0 && values.relay)
-  env["ASSET_RELAY_URL"] = `http://${values.relay}`;
+// As the entrypoint does, and login/start.sh for the commands of `agy`.
+if (values["asset-relay"])
+  env["ASSET_RELAY_URL"] = `http://${values["asset-relay"]}`;
 
 // In a process group of its own, so that everything in the "container" can be stopped at once.
 const child = spawn(command, args, {

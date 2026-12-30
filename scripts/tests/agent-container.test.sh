@@ -129,9 +129,14 @@ expect "a relay is reachable at exactly its address and port" \
 expect "the gateway stays rejected before the relay is allowed" \
     test "$(grep -nF 'ip daddr 10.89.0.1 reject' "$TMP/fw.rules" | cut -d: -f1)" -lt "$(grep -nF 172.17.0.2 "$TMP/fw.rules" | cut -d: -f1)"
 for bad in 172.17.0.2 172.17.0.0/16:8080 relay:8080 '172.17.0.2:8080 accept' $'172.17.0.2:80\nx' 172.17.0.2:; do
-    run_firewall init "FIREWALL_RELAY=$bad"
-    expect "init fails closed for the relay '${bad//$'\n'/ }'" test "$STATUS" -ne 0 -a ! -s "$TMP/fw.rules"
+    for name in FIREWALL_RELAY FIREWALL_ASSET_RELAY; do
+        run_firewall init "$name=$bad"
+        expect "init fails closed for $name '${bad//$'\n'/ }'" test "$STATUS" -ne 0 -a ! -s "$TMP/fw.rules"
+    done
 done
+run_firewall init FIREWALL_RELAY=172.17.0.2:8080 FIREWALL_ASSET_RELAY=172.17.0.3:8081
+expect "the asset relay is reachable beside the other one" \
+    test "$STATUS" -eq 0 -a "$(grep -F 172.17.0. "$TMP/fw.rules" | xargs)" = "ip daddr 172.17.0.2 tcp dport 8080 accept ip daddr 172.17.0.3 tcp dport 8081 accept"
 run_firewall init FIREWALL_INBOUND_PORT=8080
 expect "another inbound port replaces that of the dev server" \
     test "$STATUS" -eq 0 -a "$(grep -E '^ *tcp dport' "$TMP/fw.rules" | xargs)" = "tcp dport 8080 accept"

@@ -70,6 +70,8 @@ export type RunOptions = {
   scenario?: string;
   /** More settings, or other values for the usual ones. */
   settings?: Record<string, string>;
+  /** The secrets on GitHub for runs that generate assets; by default there are none. */
+  assetSecrets?: { FACTORY_FAL_KEY?: string; FACTORY_ASSET_LIMIT_USD?: string };
 };
 
 /** Runs a script without blocking, because the fake GitHub answers from this process. */
@@ -96,6 +98,7 @@ export type ContainerEvent = {
   env: string[];
   hosts: string[];
   relay?: string;
+  assetRelay?: string;
   inboundPort?: string;
   readOnly: string[];
   loginHosts: string[];
@@ -269,11 +272,22 @@ export async function createFactory() {
         ...gitHubEnv,
         GITHUB_TOKEN: READ_TOKEN,
         FACTORY_AGENT: options.settings?.["FACTORY_AGENT"] ?? "fake",
+        HAS_FAL_KEY: String(Boolean(options.assetSecrets?.FACTORY_FAL_KEY)),
+        HAS_ASSET_LIMIT: String(
+          Boolean(options.assetSecrets?.FACTORY_ASSET_LIMIT_USD),
+        ),
       }),
+    );
+    // Only then does the workflow pass these secrets on.
+    const makesAssets = readFileSync(outputFile, "utf8").includes(
+      "assets=true\n",
     );
     const secrets = {
       FACTORY_MODEL_KEY: DUMMY_MODEL_KEY,
       FACTORY_SPEND_LIMIT_USD: DUMMY_SPEND_LIMIT,
+      FACTORY_FAL_KEY: "",
+      FACTORY_ASSET_LIMIT_USD: "",
+      ...(makesAssets && options.assetSecrets),
     };
     // Gets nothing about GitHub. Publish has to cope with a failure of this stage.
     await stage("agent-run.ts", {

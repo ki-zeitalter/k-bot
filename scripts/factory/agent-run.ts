@@ -36,7 +36,7 @@ import {
   type Run,
 } from "./run-files.ts";
 import { runInSandbox, startInSandbox, type SandboxResult } from "./sandbox.ts";
-import { requireSecrets } from "./secrets.ts";
+import { hasValidAssetLimit, requireSecrets } from "./secrets.ts";
 import {
   agentTime,
   COLLECT_LIMIT_MS,
@@ -148,10 +148,10 @@ async function runAgent(
     env: [...Object.keys(settings), ...secretsOf(agent)],
     hosts: [...hostsOf(agent), NPM_REGISTRY],
     ...(relay && { relay: relay.address }),
+    ...(assetRelay && { assetRelay: assetRelay.address }),
     ...(usesLogin(agent) && {
       readOnly: readOnlyFolders(),
       login: { hosts: LOGIN_HOSTS, volume: LOGIN_VOLUME },
-      ...(assetRelay && { relay: assetRelay.address }),
     }),
     timeLimitMs: time.limitMs,
     command: [
@@ -368,6 +368,12 @@ async function checkWork(run: Run, agentRun: AgentRun): Promise<AgentRun> {
 }
 
 async function work(run: Run): Promise<AgentRun> {
+  if (!hasValidAssetLimit(run))
+    return {
+      outcome: "error",
+      reason:
+        "The asset limit in `FACTORY_ASSET_LIMIT_USD` is not written as docs/software-factory/configuration.md says.",
+    };
   if (!(await installDependencies()))
     return {
       outcome: "error",

@@ -23,6 +23,7 @@ const { values, positionals: command } = parseArgs({
     env: { type: "string", multiple: true, default: [] },
     host: { type: "string", multiple: true, default: [] },
     relay: { type: "string" },
+    "asset-relay": { type: "string" },
     "inbound-port": { type: "string" },
     "read-only": { type: "string", multiple: true, default: [] },
     "login-host": { type: "string", multiple: true, default: [] },
@@ -50,7 +51,9 @@ function firewallOption(variable: string, value: string | undefined) {
  * Podman's gives each container a network of its own.
  */
 const network =
-  values.relay || values["inbound-port"] ? ["--network", "bridge"] : [];
+  values.relay || values["asset-relay"] || values["inbound-port"]
+    ? ["--network", "bridge"]
+    : [];
 
 const readOnly = values["read-only"];
 
@@ -145,6 +148,7 @@ const client = spawn(
     "--env",
     hostsVariable(values.host),
     ...firewallOption("FIREWALL_RELAY", values.relay),
+    ...firewallOption("FIREWALL_ASSET_RELAY", values["asset-relay"]),
     ...firewallOption("FIREWALL_INBOUND_PORT", values["inbound-port"]),
     // Only the names: docker takes the values from its own environment.
     ...values.env.flatMap((variable) => ["--env", variable]),

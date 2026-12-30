@@ -91,6 +91,9 @@ jobs:
         env:
           FACTORY_AGENT: ${{ vars.FACTORY_AGENT }}
           GITHUB_TOKEN: ${{ github.token }}
+          # Only a ticket that asks for assets is refused without them.
+          HAS_FAL_KEY: ${{ secrets.FACTORY_FAL_KEY != '' }}
+          HAS_ASSET_LIMIT: ${{ secrets.FACTORY_ASSET_LIMIT_USD != '' }}
 
       # If one of the next three steps fails, publish reports an error to the ticket.
       - name: Build the factory image
@@ -101,14 +104,16 @@ jobs:
       - name: Check the factory container
         if: steps.prepare.outputs.refused == 'false'
         # More than the limits inside the script add up to.
-        timeout-minutes: 7
+        timeout-minutes: 9
         run: node scripts/factory/check-image.ts
         env:
+          FACTORY_MAKES_ASSETS: ${{ steps.prepare.outputs.assets }}
           FACTORY_AGENT: ${{ vars.FACTORY_AGENT }}
 
       # The key goes to the script, which passes it on only to the relay or, for an agent without
       # one, to the agent itself: neither the installation of the dependencies nor the checks after
-      # the agent get it.
+      # the agent get it. The fal.ai key goes only to the asset relay, and only if the ticket
+      # asks for assets: other runs do not get it at all.
       - name: Run the agent and the checks
         if: steps.prepare.outputs.refused == 'false'
         run: |
@@ -131,6 +136,8 @@ jobs:
           FACTORY_AGENT_TIME_LIMIT_MINUTES: ${{ vars.FACTORY_AGENT_TIME_LIMIT_MINUTES }}
           FACTORY_MODEL_KEY: ${{ secrets.FACTORY_MODEL_KEY }}
           FACTORY_SPEND_LIMIT_USD: ${{ secrets.FACTORY_SPEND_LIMIT_USD }}
+          FACTORY_FAL_KEY: ${{ steps.prepare.outputs.assets == 'true' && secrets.FACTORY_FAL_KEY || '' }}
+          FACTORY_ASSET_LIMIT_USD: ${{ steps.prepare.outputs.assets == 'true' && secrets.FACTORY_ASSET_LIMIT_USD || '' }}
 
       # From here on, steps run even if an earlier one failed, but only if prepare got through and
       # nobody cancelled the run: cancelling is part of the emergency procedure.
@@ -179,6 +186,8 @@ jobs:
           # Only to keep them out of everything that is published.
           FACTORY_MODEL_KEY: ${{ secrets.FACTORY_MODEL_KEY }}
           FACTORY_SPEND_LIMIT_USD: ${{ secrets.FACTORY_SPEND_LIMIT_USD }}
+          FACTORY_FAL_KEY: ${{ steps.prepare.outputs.assets == 'true' && secrets.FACTORY_FAL_KEY || '' }}
+          FACTORY_ASSET_LIMIT_USD: ${{ steps.prepare.outputs.assets == 'true' && secrets.FACTORY_ASSET_LIMIT_USD || '' }}
 
       # Only this folder: publish alone fills it, after searching the files for the key. The rest
       # of the run's files has not been searched.

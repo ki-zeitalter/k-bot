@@ -1,11 +1,23 @@
-// Whole runs that may generate assets, or must not. The asset relay and the script for assets are the
-// real ones; fal.ai, GitHub, `agy`, the containers and the keychain are stand-ins.
+// Whole runs on the Mac that may generate assets, or must not; assets-on-github.test.ts has those on
+// GitHub. The asset relay and the script for assets are the real ones; fal.ai, GitHub, `agy`, the
+// containers and the keychain are stand-ins.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { KEY } from "../../tests/fal-stand-in.ts";
 import { startFalForTest } from "./support/asset-relay.ts";
+import {
+  expectNoAmounts,
+  filesForAssets,
+  generateCrate,
+  LIMIT,
+  LIMIT_FOR_ONE,
+  LINE,
+  MAKE_CRATE,
+  TRY_DOOR,
+  type AgyWork,
+} from "./support/asset-tickets.ts";
 import { createFactory, type ContainerEvent } from "./support/factory.ts";
 import { LABELLED_AT, MAC_LABEL, TRUSTED_AUTHOR } from "./support/github.ts";
 import { createMac, start } from "./support/mac.ts";
@@ -13,19 +25,6 @@ import { isAgent, isAssetRelay } from "./support/relay-command.ts";
 
 const program = (name: string) =>
   fileURLToPath(new URL(`../${name}`, import.meta.url));
-const GENERATE = program("../assets/generate.ts");
-
-const GENERATORS = program("../assets/generators.json");
-
-const LIMIT = "43.21";
-const LINE = "Assets: supply-crate";
-const generateCrate = (prompt: string) =>
-  `node ${GENERATE} supply-crate --model=fal-ai/nano-banana-2 --prompt="${prompt}"`;
-/** What the agent does to make the asset. */
-const MAKE_CRATE = [
-  generateCrate("A crate"),
-  "git add assets && git commit --quiet --message 'Add the crate'",
-];
 
 type Mac = Awaited<ReturnType<typeof createMac>>;
 
@@ -36,13 +35,8 @@ async function storeKey(env: Mac, limit = LIMIT, key = KEY) {
   return { status: await command.ended, output: command.output() };
 }
 
-type Options = {
+type Options = AgyWork & {
   body?: string;
-  commands?: string[];
-  /** How the agent ends, by default with success. */
-  ending?: string;
-  /** What the agent writes in its result: why it gives up, or in the description of the PR. */
-  text?: string;
   limit?: string;
   hasKey?: boolean;
   variables?: Record<string, string>;
@@ -60,11 +54,7 @@ async function build({
 }: Options = {}) {
   const fal = await startFalForTest();
   const factory = await createFactory();
-  factory.push({
-    "fake-agy.json": JSON.stringify({ commands, ending, text }),
-    ".gitignore": "node_modules\nassets-raw\n",
-    "scripts/assets/generators.json": readFileSync(GENERATORS, "utf8"),
-  });
+  factory.push(filesForAssets({ commands, ending, text }));
   factory.github.tickets.set(30, {
     number: 30,
     title: "Make a crate",
@@ -145,7 +135,9 @@ test("only the asset relay gets the key and reaches fal.ai, and only the agent r
     expect(hosts).toEqual(["registry.npmjs.org"]);
     expect(inboundPort).toBeUndefined();
   }
-  const reachRelay = others.filter(({ relay }) => relay !== undefined);
+  const reachRelay = others.filter(
+    ({ assetRelay }) => assetRelay !== undefined,
+  );
   expect(reachRelay.map(({ command }) => isAgent(command))).toEqual([true]);
 
   const order = events
@@ -167,23 +159,13 @@ test("only the asset relay gets the key and reaches fal.ai, and only the agent r
     for (const secret of [KEY, LIMIT]) expect(text).not.toContain(secret);
 });
 
-/** Enough for one image at the maximum price of the model list, but not for two. */
-const LIMIT_FOR_ONE = "0.13";
-/** Asks for a second asset, and goes on if that is refused. */
-const TRY_DOOR = `node ${GENERATE} door --model=fal-ai/nano-banana-2 --prompt="A door" || true`;
-
-/** Neither the limit nor any price is in what a run shows. */
-function expectNoAmounts(
-  { comment, output, pullRequest, run }: FinishedRun,
-  limit: string,
-) {
-  const transcript = readFileSync(join(run, "transcript.txt"), "utf8");
-  const amount = new RegExp(
-    String.raw`(?<![\d.])${limit.replace(".", String.raw`\.`)}(?!\d)|\$\d+\.\d`,
-  );
-  for (const text of [comment, output, pullRequest, transcript])
-    expect(text).not.toMatch(amount);
-}
+/** Everything that a run shows. */
+const shownBy = ({ comment, output, pullRequest, run }: FinishedRun) => [
+  comment,
+  output,
+  pullRequest,
+  readFileSync(join(run, "transcript.txt"), "utf8"),
+];
 
 test("after three failed attempts at an asset, the rest is kept and the ticket gets the attempts", async () => {
   const built = await build({
@@ -204,7 +186,7 @@ test("after three failed attempts at an asset, the rest is kept and the ticket g
   for (const fault of ["1. It had a logo.", "2. It had two lids.", "3. It had"])
     expect(comment).toContain(fault);
   expect(factory.git("show", "factory/30:gemini.txt")).toContain("Started");
-  expectNoAmounts(built, LIMIT);
+  expectNoAmounts(shownBy(built), LIMIT);
 });
 
 test("at the asset limit, the agent goes on, and the run ends as limit reached with its report", async () => {
@@ -226,7 +208,7 @@ test("at the asset limit, the agent goes on, and the run ends as limit reached w
   // Both what was made before the refusal and what was built after it.
   for (const file of ["assets/supply-crate/asset.json", "gemini.txt"])
     expect(factory.git("show", `factory/30:${file}`)).not.toBe("");
-  expectNoAmounts(built, LIMIT_FOR_ONE);
+  expectNoAmounts(shownBy(built), LIMIT_FOR_ONE);
 });
 
 test("an agent that says it is done although the asset limit stopped a request gets no PR", async () => {
@@ -254,7 +236,7 @@ test("an agent that finishes with the last request that the asset limit allows i
   expect(factory.github.pullRequests, output).toHaveLength(1);
   expect(factory.github.comments).toEqual([]);
   expect(pullRequest).toContain("a limit of [amount removed]");
-  expectNoAmounts(built, LIMIT_FOR_ONE);
+  expectNoAmounts(shownBy(built), LIMIT_FOR_ONE);
 });
 
 test.each([
@@ -299,7 +281,9 @@ test.each([
 
     expect(factory.github.pullRequests).toHaveLength(1);
     expect(containers.some(({ command }) => isAssetRelay(command))).toBe(false);
-    expect(containers.every(({ relay }) => relay === undefined)).toBe(true);
+    expect(containers.every(({ assetRelay }) => assetRelay === undefined)).toBe(
+      true,
+    );
     expect(prompt()).toContain("This run **cannot** generate assets");
     expect(prompt()).toContain("this run cannot generate any");
     expect(pullRequest).not.toContain("Assets to judge");
@@ -360,27 +344,6 @@ test("an agent whose asset relay ends by itself is stopped at once", async () =>
   expect(comment).toContain("Outcome: **error**");
   expect(comment).toContain("The asset relay broke");
 });
-
-test.each([
-  ["fake", "cannot look at images"],
-  ["claude", "whether it can look at images"],
-  ["gemini", "no asset relay on GitHub yet"],
-])(
-  "a run on GitHub with the agent %s refuses the line and says why",
-  async (agent, reason) => {
-    const factory = await createFactory();
-    const { containers } = await factory.run({
-      ticket: { body: `A crate.\n\n${LINE}` },
-      settings: { FACTORY_AGENT: agent },
-    });
-
-    expect(factory.github.comments[0]?.body).toContain(
-      "The factory refused this ticket",
-    );
-    expect(factory.github.comments[0]?.body).toContain(reason);
-    expect(containers).toEqual([]);
-  },
-);
 
 test.each([
   ["a limit that logs could show", "5", KEY],

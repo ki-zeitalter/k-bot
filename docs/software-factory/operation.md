@@ -91,12 +91,17 @@ Ctrl-C cancels the run. Until the agent and the checks have ended, nothing is pu
 
 **On GitHub**, look at the log of the run under **Actions**.
 
-| What you see                                               | What it means and what to do                                                                                                 |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| No run, or only the trust check                            | The label was applied by somebody who is not in `trusted-authors.json`                                                       |
-| "These settings are missing or invalid"                    | Correct the settings named there: [Configuration](configuration.md#runs-on-github). Then remove the label and apply it again |
-| The label stays although no run is active                  | The run ended before it could publish. Remove the label by hand before you apply it again                                    |
-| `error`, and the transcript says that the model is unknown | `agy` no longer accepts the model. See [`gemini-helium` with a key](setup.md#3-create-the-environment-and-the-model-key)     |
+| What you see                                                   | What it means and what to do                                                                                                                                                                                                                    |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No run, or only the trust check                                | The label was applied by somebody who is not in `trusted-authors.json`                                                                                                                                                                          |
+| "These settings are missing or invalid"                        | Correct the settings named there: [Configuration](configuration.md#runs-on-github). Then remove the label and apply it again                                                                                                                    |
+| "has no secret `FACTORY_FAL_KEY`" or `FACTORY_ASSET_LIMIT_USD` | The ticket has a line `Assets:` and was refused. Add the secret: [step 10](setup.md#10-allow-runs-on-github-to-generate-assets). Then apply the label again                                                                                     |
+| "The asset limit … is not written as"                          | Correct the secret `FACTORY_ASSET_LIMIT_USD`: [its format](configuration.md#the-asset-limit). Then apply the label again                                                                                                                        |
+| "The asset relay did not start"                                | The log says why, usually that a host of fal.ai was not found or reached. If the step "Check the factory container" has failed, the comment says only that the agent stage failed, and the log "The relay did not start". Apply the label again |
+| The relay says that fal.ai answered with status 401            | The fal.ai key has expired or was deleted. Create a new one and replace the secret: [step 10](setup.md#10-allow-runs-on-github-to-generate-assets)                                                                                              |
+| "The agent may have read the fal.ai key"                       | See [If the fal.ai key may have leaked](#if-the-falai-key-may-have-leaked)                                                                                                                                                                      |
+| The label stays although no run is active                      | The run ended before it could publish. Remove the label by hand before you apply it again                                                                                                                                                       |
+| `error`, and the transcript says that the model is unknown     | `agy` no longer accepts the model. See [`gemini-helium` with a key](setup.md#3-create-the-environment-and-the-model-key)                                                                                                                        |
 
 What the outcomes on the ticket mean is in [When a run opens no PR](../software-factory.md#when-a-run-opens-no-pr).
 
@@ -105,7 +110,7 @@ What the outcomes on the ticket mean is in [When a run opens no PR](../software-
 Use it if a key may have leaked, the factory posts or pushes something it should not, or runs start that you did not start. Keep to this order: stop first, clean up last. Assume that anything that was public for a moment has been copied; deleting it does not make a key safe again.
 
 1. **Stop the factory.** On the Mac, run `node scripts/factory/watch-tickets.ts uninstall`. For GitHub, disable the workflow: in the repo, open **Actions**, click **Factory implement** in the left sidebar, open the **...** menu and click **Disable workflow**. This does not stop runs that have already started: open each queued or running one and click **Cancel workflow**.
-2. **Revoke the model key, and on the Mac the login and the fal.ai key.** For the Mac, see below: [the login](#if-the-google-login-may-have-leaked), [the fal.ai key](#if-the-falai-key-may-have-leaked). For Gemini, open [API keys](https://aistudio.google.com/api-keys) in AI Studio and delete the factory's key; it can take a few minutes until it stops working. For Claude, open [API keys](https://platform.claude.com/keys/api-keys) in the Console and delete the key `k-bot-factory`. **Disable** also stops it, but can be undone.
+2. **Revoke the model key, the fal.ai keys, and on the Mac the login.** See below for [the login](#if-the-google-login-may-have-leaked) and [the fal.ai keys](#if-the-falai-key-may-have-leaked). For Gemini, open [API keys](https://aistudio.google.com/api-keys) in AI Studio and delete the factory's key; it can take a few minutes until it stops working. For Claude, open [API keys](https://platform.claude.com/keys/api-keys) in the Console and delete the key `k-bot-factory`. **Disable** also stops it, but can be undone.
 3. **Suspend the App.** Click your profile picture, then **Settings** > **Applications** > **Installed GitHub Apps** > **Configure** next to the App > **Suspend**.
 4. **Delete what was published**: the comment, or the PR's branch after closing the PR. If the text is in a log or an attached file, delete the Actions run: **...** menu next to the run > **Delete workflow run**. Save what you need for the investigation first, outside the repo.
 
@@ -132,6 +137,8 @@ If the App's key may have leaked, delete it on the settings page of the App.
 
 ### If the fal.ai key may have leaked
 
-1. Delete the key at <https://fal.ai/dashboard/keys>. Only this makes it useless: `fal-key.ts delete` removes it only from this Mac.
+The Mac and GitHub have a key each. If you do not know which one it is, do this for both.
+
+1. Delete the key at <https://fal.ai/dashboard/keys>. Only this makes it useless: `fal-key.ts delete` removes it only from the Mac, and deleting the secret only from GitHub.
 2. Look at the usage there for requests that no run has sent.
-3. Create and store a new key as in [step 9](setup.md#9-allow-runs-on-the-mac-to-generate-assets), or run `node scripts/factory/fal-key.ts delete` if runs are to generate no more assets. Tickets with a line `Assets:` are then refused.
+3. Create and store a new key as in [step 9](setup.md#9-allow-runs-on-the-mac-to-generate-assets) for the Mac or [step 10](setup.md#10-allow-runs-on-github-to-generate-assets) for GitHub. If runs are to generate no more assets, run `node scripts/factory/fal-key.ts delete` or delete the two secrets instead. Tickets with a line `Assets:` are then refused.

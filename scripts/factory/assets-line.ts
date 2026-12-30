@@ -3,6 +3,12 @@
 //     Assets: supply-crate, door-sound
 import { selectedAgent } from "./agents.ts";
 
+/** The secrets on GitHub that only runs with such a line need. */
+const SECRETS = {
+  HAS_FAL_KEY: "FACTORY_FAL_KEY",
+  HAS_ASSET_LIMIT: "FACTORY_ASSET_LIMIT_USD",
+};
+
 const NAME = "[a-z\\d]+(?:-[a-z\\d]+)*";
 const LINE = new RegExp(
   `^Assets:[ \\t]*(${NAME}(?:[ \\t]*,[ \\t]*${NAME})*)[ \\t]*$`,
@@ -35,4 +41,19 @@ export function findAssetRefusals(ticket: string): string[] {
         `The ticket has a line \`Assets:\`, but a run with the agent \`${name}\` cannot make assets: ${cannotMakeAssets}.`,
       ]
     : [];
+}
+
+/**
+ * Why a run on GitHub cannot make the assets of the ticket. Whether the secrets exist comes in as `true`
+ * or `false`, because prepare does not need the values.
+ */
+export function findAssetRefusalsOnGitHub(ticket: string): string[] {
+  const refusals = findAssetRefusals(ticket);
+  if (refusals.length > 0 || namedAssets(ticket).length === 0) return refusals;
+  return Object.entries(SECRETS)
+    .filter(([variable]) => process.env[variable] !== "true")
+    .map(
+      ([, name]) =>
+        `The ticket has a line \`Assets:\`, but the environment \`factory\` has no secret \`${name}\`. docs/software-factory/setup.md says how to add it.`,
+    );
 }
