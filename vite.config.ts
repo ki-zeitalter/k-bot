@@ -20,7 +20,7 @@ const address = process.env["AGENT_WORKSPACE"]
   : { host: "127.0.0.1", port: 5174 };
 
 export default defineConfig({
-  optimizeDeps: { entries: ["index.html"] },
+  optimizeDeps: { entries: ["index.html", "src/viewer/index.html"] },
   // three.js alone is larger than Vite's default limit of 500 kB.
   build: { chunkSizeWarningLimit: 1000 },
   server: {

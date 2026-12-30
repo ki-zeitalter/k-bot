@@ -1,6 +1,5 @@
 import landingSoundUrl from "../../assets/landing/landing.mp3?url&no-inline";
 import stationHumSoundUrl from "../../assets/station-hum/station-hum.mp3?url&no-inline";
-import type { SoundName } from "./types.ts";
 
 export interface LoadedSounds {
   readonly landing: AudioBuffer | undefined;
@@ -9,11 +8,13 @@ export interface LoadedSounds {
 
 const DECODE_SAMPLE_RATE = 44_100;
 
-async function loadSound(
-  decoder: BaseAudioContext,
+/** A sound that fails to load is undefined, with an error in the console. */
+export async function loadSound(
   url: string,
-  name: SoundName,
+  name: string,
 ): Promise<AudioBuffer | undefined> {
+  // OfflineAudioContext decodes sounds before the first user gesture without an autoplay warning.
+  const decoder = new OfflineAudioContext(1, 1, DECODE_SAMPLE_RATE);
   try {
     const response = await fetch(url);
     if (!response.ok) {
@@ -28,11 +29,9 @@ async function loadSound(
 }
 
 export async function loadSounds(): Promise<LoadedSounds> {
-  // OfflineAudioContext decodes sounds before the first user gesture without an autoplay warning.
-  const decoder = new OfflineAudioContext(1, 1, DECODE_SAMPLE_RATE);
   const [landing, stationHum] = await Promise.all([
-    loadSound(decoder, landingSoundUrl, "landing"),
-    loadSound(decoder, stationHumSoundUrl, "station-hum"),
+    loadSound(landingSoundUrl, "landing"),
+    loadSound(stationHumSoundUrl, "station-hum"),
   ]);
   return { landing, stationHum };
 }

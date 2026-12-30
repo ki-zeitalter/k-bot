@@ -1,0 +1,108 @@
+body {
+  display: flex;
+  height: 100vh;
+  margin: 0;
+  background: #0b1016;
+  color: #e6eef8;
+  font:
+    500 14px/1.4 system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+aside {
+  box-sizing: border-box;
+  flex: 0 0 180px;
+  padding: 12px;
+  overflow-y: auto;
+  background: #141c26;
+}
+
+nav,
+#clip-buttons {
+  display: grid;
+  gap: 4px;
+}
+
+button {
+  padding: 6px 10px;
+  border: 1px solid #2c3a4a;
+  border-radius: 6px;
+  background: #1b2633;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+button[aria-pressed="true"] {
+  border-color: #9fd0ff;
+  background: #28405a;
+}
+
+fieldset {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  margin-bottom: 4px;
+  color: #9fb2c8;
+}
+
+main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+#stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+canvas {
+  display: block;
+}
+
+.guide-label {
+  position: absolute;
+  padding: 0 4px;
+  transform: translate(-50%, -50%);
+  background: #0b1016b0;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+#sound-controls {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 60px 12px;
+}
+
+#caption {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 6px 12px;
+  background: #0b1016b0;
+  pointer-events: none;
+}
+
+/* For pictures, the stage fills the window. */
+body.picture aside {
+  display: none;
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>k-bot asset viewer</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./viewer.css" />
+  </head>
+  <body>
+    <aside>
+      <nav aria-label="Assets"></nav>
+      <form id="model-controls" hidden>
+        <fieldset>
+          <legend>View</legend>
+          <label>
+            <input type="radio" name="view" value="game-size" checked />
+            Game size
+          </label>
+          <label>
+            <input type="radio" name="view" value="close-up" />
+            Close up
+          </label>
+          <label><input type="checkbox" id="guides" checked /> Guides</label>
+        </fieldset>
+        <fieldset id="clips">
+          <legend>Clip</legend>
+          <div id="clip-buttons"></div>
+        </fieldset>
+      </form>
+    </aside>
+    <main aria-busy="true">
+      <div id="stage" hidden><canvas></canvas></div>
+      <form id="sound-controls" hidden>
+        <button type="button" id="play">Play</button>
+        <label><input type="checkbox" id="loop" /> Loop</label>
+      </form>
+      <p id="caption"></p>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

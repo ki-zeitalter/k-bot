@@ -14,6 +14,7 @@ import { Document, NodeIO } from "@gltf-transform/core";
 import { test as base, expect, type Page } from "@playwright/test";
 import { build } from "vite";
 import type { Position } from "../src/simulation/index.ts";
+import { collectConsoleErrors } from "./console-errors.ts";
 import { serveBuild, TEST_BUILD } from "./serve.ts";
 
 const test = base.extend<
@@ -34,11 +35,7 @@ const test = base.extend<
   // Applies to every test in this file.
   consoleErrors: [
     async ({ page, allowConsoleErrors }, use) => {
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      page.on("console", (message) => {
-        if (message.type() === "error") errors.push(message.text());
-      });
+      const errors = collectConsoleErrors(page);
       await use(errors);
       if (!allowConsoleErrors) {
         expect(errors, "errors in the browser console").toEqual([]);

@@ -40,7 +40,11 @@ function createPlaceholderBox(): Object3D {
   return placeholder;
 }
 
-async function loadModel(url: string, name: string): Promise<LoadedModel> {
+/** A model that fails to load becomes a conspicuous box, with an error in the console. */
+export async function loadModel(
+  url: string,
+  name: string,
+): Promise<LoadedModel> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   try {
     const { scene, animations } = await loader.loadAsync(url);
