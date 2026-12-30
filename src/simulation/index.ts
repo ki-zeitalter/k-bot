@@ -1,6 +1,10 @@
 import { STEPS_PER_SECOND } from "./step-clock.ts";
 
-export { createStepClock, type StepClock } from "./step-clock.ts";
+export {
+  createStepClock,
+  STEPS_PER_SECOND,
+  type StepClock,
+} from "./step-clock.ts";
 
 /** The ground is a square around the origin; this is the distance in meters from its center to each edge. */
 export const GROUND_EXTENT = 10;
@@ -18,8 +22,26 @@ export interface Position {
   readonly z: number;
 }
 
+/** Unit direction on the ground along the x and z axes. */
+export interface Direction {
+  readonly x: number;
+  readonly z: number;
+}
+
+export type Movement = "standing" | "walking" | "running";
+
+const INITIAL_FACING: Direction = { x: 0, z: 1 };
+
 export interface SimulationState {
   readonly object: Position;
+  /** Direction on the ground that the figure faces. Starts facing +Z. */
+  readonly facing: Direction;
+  /** Whether the figure is standing, walking or running on the current Simulation Step. */
+  readonly movement: Movement;
+  /** Horizontal distance moved in meters since start or the last reset. */
+  readonly distance: number;
+  /** Simulation Steps elapsed since start or the last reset. */
+  readonly step: number;
 }
 
 export interface LandingEvent {
@@ -45,8 +67,18 @@ export interface Simulation {
   step(input: SimulationInput): readonly SimulationEvent[];
 }
 
+function initialState(): SimulationState {
+  return {
+    object: { x: 0, y: 0, z: 0 },
+    facing: INITIAL_FACING,
+    movement: "standing",
+    distance: 0,
+    step: 0,
+  };
+}
+
 export function createSimulation(): Simulation {
-  let state: SimulationState = { object: { x: 0, y: 0, z: 0 } };
+  let state: SimulationState = initialState();
   let jumpStep = 0;
 
   return {
@@ -56,12 +88,12 @@ export function createSimulation(): Simulation {
     step(input) {
       if (input.reset) {
         jumpStep = 0;
-        state = { object: { x: 0, y: 0, z: 0 } };
+        state = initialState();
         return [];
       }
       const speed = input.run ? RUN_SPEED : SPEED;
       // An input longer than 1, such as a diagonal one, must not make the object faster.
-      const distance =
+      const stepDistance =
         speed / STEPS_PER_SECOND / Math.max(1, Math.hypot(input.x, input.z));
       if (input.jump && jumpStep === 0) jumpStep = 1;
       let y = 0;
@@ -77,14 +109,41 @@ export function createSimulation(): Simulation {
           landed = true;
         }
       }
-      const object: Position = {
-        x: keepOnGround(state.object.x + input.x * distance),
-        y,
-        z: keepOnGround(state.object.z + input.z * distance),
+      const x = keepOnGround(state.object.x + input.x * stepDistance);
+      const z = keepOnGround(state.object.z + input.z * stepDistance);
+      const { facing, movement, moved } = stepMovement(
+        x - state.object.x,
+        z - state.object.z,
+        input.run,
+        state.facing,
+      );
+      const object: Position = { x, y, z };
+      state = {
+        object,
+        facing,
+        movement,
+        distance: state.distance + moved,
+        step: state.step + 1,
       };
-      state = { object };
       return landed ? [{ type: "landing", position: object }] : [];
     },
+  };
+}
+
+function stepMovement(
+  dx: number,
+  dz: number,
+  run: boolean,
+  previousFacing: Direction,
+): { facing: Direction; movement: Movement; moved: number } {
+  const moved = Math.hypot(dx, dz);
+  if (moved === 0) {
+    return { facing: previousFacing, movement: "standing", moved: 0 };
+  }
+  return {
+    facing: { x: dx / moved + 0, z: dz / moved + 0 },
+    movement: run ? "running" : "walking",
+    moved,
   };
 }
 

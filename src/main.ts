@@ -66,6 +66,9 @@ if (import.meta.env.MODE !== "production") {
     get startedSounds() {
       return sound?.started ?? [];
     },
+    get clip() {
+      return rendering?.clip ?? null;
+    },
     pause() {
       paused = true;
     },

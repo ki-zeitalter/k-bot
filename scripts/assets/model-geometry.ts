@@ -2,6 +2,7 @@
 import {
   Primitive,
   type Document,
+  type Material,
   type Mesh,
   type Node,
   type Scene,
@@ -38,6 +39,14 @@ export const listPrimitives = (model: Document) =>
     .getRoot()
     .listMeshes()
     .flatMap((mesh) => mesh.listPrimitives());
+
+export const listShownMaterials = (model: Document): Material[] => [
+  ...new Set(
+    listShownMeshes(model)
+      .flatMap(({ mesh }) => mesh.listPrimitives())
+      .flatMap((primitive) => primitive.getMaterial() ?? []),
+  ),
+];
 
 export function countTriangles(model: Document): number {
   return listShownMeshes(model)
