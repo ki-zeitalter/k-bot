@@ -25,7 +25,6 @@ import {
 import { createNightScene } from "./night-scene.ts";
 
 export { loadAssets, type LoadedAssets } from "./assets.ts";
-export type { ClipName } from "./character-animation.ts";
 
 // The character's center can reach the edge, so the ground is drawn a little larger.
 const GROUND_SIZE = 2 * GROUND_EXTENT + 1;
@@ -106,7 +105,7 @@ export function createRendering(
       const { x, y, z } = state.object;
       character.position.set(x, y, z);
       character.rotation.y = Math.atan2(state.facing.x, state.facing.z);
-      animation.update(state);
+      animation.apply(state);
       follow(state.object);
       composer.render();
     },

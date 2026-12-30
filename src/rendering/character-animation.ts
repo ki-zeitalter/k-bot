@@ -32,8 +32,8 @@ function clipTimeFor(clip: ClipName, state: SimulationState): number {
 export interface CharacterAnimation {
   /** Name of the clip currently playing, or null when the model holds a still pose. */
   readonly clip: ClipName | null;
-  /** Samples the matching clip at the Simulation's game time, or restores the rest pose. */
-  update(state: SimulationState): void;
+  /** Applies the matching clip at the Simulation's game time, or restores the rest pose. */
+  apply(state: SimulationState): void;
 }
 
 export function createCharacterAnimation(
@@ -45,26 +45,27 @@ export function createCharacterAnimation(
     if (isClipName(clip.name)) actions.set(clip.name, mixer.clipAction(clip));
   }
 
-  let activeName: ClipName | null = null;
-  let activeAction: AnimationAction | null = null;
+  let active: {
+    readonly name: ClipName;
+    readonly action: AnimationAction;
+  } | null = null;
 
   return {
     get clip() {
-      return activeName;
+      return active?.name ?? null;
     },
-    update(state) {
+    apply(state) {
       const wanted = CLIP_FOR_MOVEMENT[state.movement];
       const nextAction = actions.get(wanted) ?? null;
 
-      if (nextAction !== activeAction) {
-        activeAction?.stop();
-        activeAction = nextAction;
-        activeName = nextAction ? wanted : null;
-        activeAction?.play();
+      if (nextAction !== (active?.action ?? null)) {
+        active?.action.stop();
+        active = nextAction ? { name: wanted, action: nextAction } : null;
+        active?.action.play();
       }
 
-      if (activeAction && activeName) {
-        mixer.setTime(clipTimeFor(activeName, state));
+      if (active) {
+        mixer.setTime(clipTimeFor(active.name, state));
       } else {
         mixer.update(0);
       }
