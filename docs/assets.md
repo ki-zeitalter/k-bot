@@ -104,6 +104,16 @@ Hue, saturation and brightness are those of the HSV (or HSB) colour picker in im
 npm run assets:turn -- assets-raw/android.glb assets-raw/android-turned.glb --turn=-90
 ```
 
+## Preparing an image
+
+One command turns a raw image or texture into a WebP file, and also shrinks the reference image of a model:
+
+```sh
+npm run assets:prepare-image -- assets-raw/crate.png assets/supply-crate/reference.webp --size=768
+```
+
+The result is at most `--size` pixels wide and high, or 1024 without the option. The image keeps its shape, and a smaller one is not enlarged.
+
 ## Preparing a sound
 
 One command turns a raw sound into an MP3 for the game and reports what can be measured about it, because an agent cannot hear:

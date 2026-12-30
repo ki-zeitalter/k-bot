@@ -37,7 +37,7 @@ For a character, use `aspect_ratio=3:4` and ask for the full body from the front
 Look at the image: it must show the whole object as the task describes it, in the style, evenly lit, without text or logos. Then store it, shrunk, beside the asset:
 
 ```sh
-node -e 'require("sharp")(process.argv[1]).resize(768, 768, { fit: "inside" }).webp().toFile(process.argv[2])' assets-raw/supply-crate/<attempt>/images.0.png assets/supply-crate/reference.webp
+npm run assets:prepare-image -- assets-raw/supply-crate/<attempt>/images.0.png assets/supply-crate/reference.webp --size=768
 ```
 
 Done when an image that passes is stored as `reference.webp`.
@@ -92,10 +92,10 @@ npm run assets:prepare -- assets-raw/<name>/<attempt>/basic_animations.walking_g
 npm run assets:prepare-sound -- assets-raw/<name>/<attempt>/audio.wav assets/<name>/<name>.mp3
 ```
 
-**Texture or image**, as WebP, at most 1024 pixels wide and high unless the task needs a larger image:
+**Texture or image**; add `--size=<pixels>` if the task needs an image larger than 1024 pixels:
 
 ```sh
-node -e 'require("sharp")(process.argv[1]).resize(1024, 1024, { fit: "inside", withoutEnlargement: true }).webp().toFile(process.argv[2])' assets-raw/<name>/<attempt>/images.0.png assets/<name>/<name>.webp
+npm run assets:prepare-image -- assets-raw/<name>/<attempt>/images.0.png assets/<name>/<name>.webp
 ```
 
 Patina delivers several images: first the plain picture of the surface, then its maps for colour, normals, roughness, metalness and height. The file names do not say which is which and the order can differ, so look at them. Keep only the maps the task needs: the colour map as `<name>.webp`, each other map as `<name>-<map>.webp`.
