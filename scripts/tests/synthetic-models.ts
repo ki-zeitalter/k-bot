@@ -88,10 +88,8 @@ export type ModelOptions = {
   jointNames?: [string, string];
   /** Sets of four joints per vertex. */
   jointSets?: number;
-  /** Tangents, as generators deliver them. */
-  tangents?: boolean;
-  /** One of the tangents has no length, as riggers deliver them. */
-  emptyTangent?: boolean;
+  /** Tangents, as generators and riggers deliver them. */
+  tangents?: boolean | "one without length";
   /** With a normal map, without which tangents are unused. */
   normalMap?: boolean;
   /** Hard edges: each triangle has a normal of its own. */
@@ -209,7 +207,7 @@ export async function createModel(options: ModelOptions = {}) {
     );
   if (options.tangents) {
     const tangents = Array.from({ length: count }, () => [1, 0, 0, 1]);
-    if (options.emptyTangent) tangents[0] = [0, 0, 0, 1];
+    if (options.tangents !== true) tangents[0] = [0, 0, 0, 1];
     primitive.setAttribute(
       "TANGENT",
       accessor("VEC4", new Float32Array(tangents.flat())),

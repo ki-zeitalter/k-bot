@@ -2,7 +2,7 @@
 
 Each asset has its own folder, `assets/<name>/`, with:
 
-- **The prepared file** that the game loads. To replace an asset, keep the names of the folder and the file.
+- **The prepared file** that the game loads. To replace an asset, keep the names of the folder and the file. If a model gets new walk or run clips, adjust their speeds in `src/rendering/character-animation.ts`, too, or its feet slide.
 - **`reference.webp`**, the image it was generated from, if there is one.
 - **`asset.json`**, which says where it came from and under which licence.
 
@@ -97,6 +97,8 @@ npm run assets:prepare -- assets-raw/walking.glb assets/android/android.glb --wa
 | `--glow-map=<image>`          | A map painted by hand instead, for a model with one material: the lights in their colours on black, laid out like the colour texture. An all-black one turns the glow off | none      |
 
 Hue, saturation and brightness are those of the HSV (or HSB) colour picker in image editors. Look at the result: a deep orange light has the same hue as rust-orange paint, so it needs a map painted by hand if `--glow-amber=20-65` makes paint glow, too.
+
+**Broken tangents**, which riggers deliver now and then, would show as white flashes in the game. The command leaves out the tangents of such a mesh, and the game calculates its own.
 
 **Before rigging**, a model must already face +Z, because the rigger expects it. This command turns the vertices themselves, but does not simplify, scale or compress anything. It does not take models that already have a skeleton or clips.
 

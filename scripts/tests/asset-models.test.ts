@@ -585,22 +585,22 @@ describe("preparing a model", { concurrent: true }, () => {
   );
 
   test.for([
-    ["keeps tangents", false, true],
-    [
-      "drops tangents if one has no length, which would blind the glow",
-      true,
-      false,
-    ],
-  ] as const)("%s", async ([, emptyTangent, kept], { project }) => {
-    const raw = { tangents: true, normalMap: true, flat: true, emptyTangent };
-    project.write("raw.glb", await createModel(raw));
-    expect(await project.run("prepare", "raw.glb", "crate.glb")).toMatchObject({
-      status: 0,
-    });
-    const { attributes } = await readModel(project.path("crate.glb"));
-    expect(attributes).toContain("NORMAL");
-    expect(attributes.includes("TANGENT")).toBe(kept);
-  });
+    { tangents: true, kept: true },
+    // The shader would make an invalid pixel of it, which the glow spreads.
+    { tangents: "one without length", kept: false },
+  ] as const)(
+    "keeps tangents only if all are valid: $tangents",
+    async ({ tangents, kept }, { project }) => {
+      const raw = { tangents, normalMap: true, flat: true };
+      project.write("raw.glb", await createModel(raw));
+      expect(
+        await project.run("prepare", "raw.glb", "crate.glb"),
+      ).toMatchObject({ status: 0 });
+      const { attributes } = await readModel(project.path("crate.glb"));
+      expect(attributes).toContain("NORMAL");
+      expect(attributes.includes("TANGENT")).toBe(kept);
+    },
+  );
 
   test("makes cyan and amber lights glow, but nothing else", async ({
     project,
