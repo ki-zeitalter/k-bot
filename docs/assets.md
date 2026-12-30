@@ -136,11 +136,11 @@ One command starts the asset viewer, a page that shows the assets of the branch 
 npm run assets:view
 ```
 
-It prints its address, also for the [Agent Dev Container](agent-container.md), where the page opens in the host's browser. Add `?asset=<name>` to open one asset at once. It uses the port of `npm run dev`; if that already runs in the same folder, open `/src/viewer/` there instead. The page is not part of the published game.
+It prints its address. Started in the [Agent Dev Container](agent-container.md), the page opens in the host's browser, too; if you set `AGENT_DEV_PORT`, use that port there. Add `?asset=<name>` to open one asset at once. It uses the port of `npm run dev`; if that already runs in the same folder, open `/src/viewer/` there instead. The page is not part of the published game.
 
 - **Models** are shown at game size, where an android is about 110 pixels tall as on a screen 1080 pixels high, or close up. Drag to turn a close-up, scroll to zoom. The guides show the direction +Z, the height and a grid of 1 m squares. Each clip has a button.
 - **Sounds** have a play button, and can be looped to hear whether end and start fit together. They play at full volume; the game may play them more quietly.
-- **Textures and images** are not shown yet.
+- **Textures and images** are in the list, but not shown yet.
 
 After preparing an asset again, reload the page.
 

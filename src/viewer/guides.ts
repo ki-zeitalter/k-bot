@@ -10,6 +10,7 @@ import {
   type Camera,
   type Object3D,
 } from "three";
+import { toScreen } from "../rendering/index.ts";
 
 const COLOR = 0x9fd0ff;
 /** Just above the ground, so that the two do not flicker. */
@@ -88,9 +89,9 @@ export function createGuides(bounds: Box3, container: HTMLElement): Guides {
     },
     placeLabels(camera, width, height) {
       for (const { element, place } of labels) {
-        const { x, y } = place.clone().project(camera);
-        element.style.left = `${((1 + x) / 2) * width}px`;
-        element.style.top = `${((1 - y) / 2) * height}px`;
+        const { x, y } = toScreen(place, camera, width, height);
+        element.style.left = `${x}px`;
+        element.style.top = `${y}px`;
       }
     },
     remove() {

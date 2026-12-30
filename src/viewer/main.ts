@@ -30,7 +30,8 @@ const player = createSoundPlayer(() => {
   playButton.textContent = "Play";
 });
 
-let selected: ViewedAsset | undefined;
+/** Counts the choices, so that what loads too late is not shown. */
+let choice = 0;
 let shownModel: LoadedModel | undefined;
 let shownSound: AudioBuffer | undefined;
 /** True once a picture was posed: from then on, nothing moves by itself. */
@@ -80,7 +81,8 @@ function clear() {
 }
 
 async function select(asset: ViewedAsset) {
-  selected = asset;
+  choice += 1;
+  const chosen = choice;
   clear();
   main.ariaBusy = "true";
   caption.textContent = `${asset.name}: loading…`;
@@ -89,15 +91,17 @@ async function select(asset: ViewedAsset) {
 
   if (asset.kind === "model") {
     const model = await loadModel(asset.url, asset.name);
-    if (selected !== asset) return;
+    if (chosen !== choice) return;
     stageElement.hidden = false;
     modelControls.hidden = false;
     showModel(asset.name, model);
-  } else {
+  } else if (asset.kind === "sound") {
     const sound = await loadSound(asset.url, asset.name);
-    if (selected !== asset) return;
+    if (chosen !== choice) return;
     showSound(asset.name, sound);
     soundControls.hidden = false;
+  } else {
+    caption.textContent = `${asset.name}: the viewer shows only models and sounds`;
   }
   main.ariaBusy = "false";
 }

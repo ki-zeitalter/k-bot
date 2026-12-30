@@ -3,11 +3,16 @@ import { createServer } from "vite";
 
 const VIEWER = "src/viewer/";
 
-/** On the port of `npm run dev`, or for port 0 on any free one that only this machine reaches. */
+/**
+ * Without a port, on that of `npm run dev`. Port 0 means any free one, for tests and pictures, which
+ * nothing outside this machine needs to reach.
+ */
 export async function serveViewer(port?: number) {
   const server = await createServer({
     logLevel: "error",
-    ...(port !== undefined && { server: { host: "127.0.0.1", port } }),
+    ...(port !== undefined && {
+      server: { port, ...(port === 0 && { host: "127.0.0.1" }) },
+    }),
   });
   await server.listen();
   const url = server.resolvedUrls?.local[0];

@@ -6,6 +6,7 @@ import { chromium, type Page } from "@playwright/test";
 import { runCommand, UsageError } from "../scripts/assets/command.ts";
 import { serveViewer } from "../scripts/assets/viewer-server.ts";
 import type { Picture } from "../src/viewer/viewer-hook.ts";
+import { collectConsoleErrors } from "./console-errors.ts";
 
 const FOLDER = "screenshots/assets";
 /** Shows the asset at the size it has on a screen 1080 pixels high, with fewer pixels to draw. */
@@ -51,11 +52,7 @@ async function listPictures(page: Page): Promise<Record<string, Picture>> {
 }
 
 async function openAsset(page: Page, url: string, asset: string) {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
+  const errors = collectConsoleErrors(page);
   await page.goto(`${url}?asset=${encodeURIComponent(asset)}`);
   await page.waitForSelector("main[aria-busy=false]");
   const models = await page.evaluate(() => window.assetViewer!.models);

@@ -11,6 +11,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { build } from "vite";
+import { collectConsoleErrors } from "./console-errors.ts";
 
 /** Starts the viewer as the code owner does, on any free port, and waits until it names its address. */
 async function startViewer(): Promise<{ url: string; process: ChildProcess }> {
@@ -40,11 +41,7 @@ const test = base.extend<{ consoleErrors: void }, { viewerUrl: string }>({
   baseURL: ({ viewerUrl }, use) => use(viewerUrl),
   consoleErrors: [
     async ({ page }, use) => {
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      page.on("console", (message) => {
-        if (message.type() === "error") errors.push(message.text());
-      });
+      const errors = collectConsoleErrors(page);
       await use();
       expect(errors, "errors in the browser console").toEqual([]);
     },
@@ -70,11 +67,12 @@ test("shows every asset of the repo, and the android at the size it has in the g
 }) => {
   await openViewer(page);
   const assets = page.getByRole("navigation", { name: "Assets" });
-  await expect(assets.getByRole("button")).toHaveText([
-    "android",
-    "landing",
-    "station-hum",
-  ]);
+  await expect(assets.getByRole("button")).toHaveText(
+    readdirSync("assets", { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .toSorted(),
+  );
 
   await assets.getByRole("button", { name: "android" }).click();
   await expect(page.getByRole("main")).toContainText("1.85 m high");
@@ -126,6 +124,15 @@ test("plays each clip of a model until the still pose is chosen", async ({
   await expect
     .poll(async () => (await canvas.screenshot()).equals(still))
     .toBe(true);
+});
+
+test("a model chosen again while it loads is shown once", async ({ page }) => {
+  await openViewer(page, "?asset=landing");
+  await page.getByRole("button", { name: "android" }).dblclick();
+  const clips = page.getByRole("group", { name: "Clip" });
+  await expect(clips.getByRole("button", { name: "run" })).toBeVisible();
+  await page.waitForTimeout(1000);
+  await expect(clips.getByRole("button")).toHaveCount(3);
 });
 
 test("plays a sound to its end, or in a loop until it is stopped", async ({

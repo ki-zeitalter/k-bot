@@ -46,8 +46,8 @@ export function createStage(
   container: HTMLElement,
 ): Stage {
   const night = createNightView(canvas);
-  const game = createGameCamera();
-  game.follow({ x: 0, y: 0, z: 0 });
+  const gameCamera = createGameCamera();
+  gameCamera.follow({ x: 0, y: 0, z: 0 });
   const closeUp = new PerspectiveCamera(CLOSE_UP_ANGLE, 1, 0.05, 300);
   const controls = new OrbitControls(closeUp, canvas);
 
@@ -71,7 +71,7 @@ export function createStage(
     if (size === fitted) return;
     fitted = size;
     night.setSize(width, height);
-    game.fit(width / height, (VIEW_HEIGHT * height) / SCREEN_HEIGHT);
+    gameCamera.fit(width / height, (VIEW_HEIGHT * height) / SCREEN_HEIGHT);
     closeUp.aspect = width / height;
     closeUp.updateProjectionMatrix();
   }
@@ -130,7 +130,7 @@ export function createStage(
       const { clientWidth: width, clientHeight: height } = container;
       if (width === 0 || height === 0) return;
       fit(width, height);
-      const camera = view === "game-size" ? game.camera : closeUp;
+      const camera = view === "game-size" ? gameCamera.camera : closeUp;
       night.draw(camera);
       guides?.placeLabels(camera, width, height);
     },
