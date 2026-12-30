@@ -10,7 +10,7 @@ import type { RunSource } from "./run-source.ts";
 import { describeWork, listSection, writtenBy } from "./work-text.ts";
 
 /**
- * The comment about a run that would have published the model key. It gives no reason, and names
+ * The comment about a run that would have published a credential. It gives no reason, and names
  * nothing the agent did.
  */
 export function describeBlockedRun(source: RunSource): string {

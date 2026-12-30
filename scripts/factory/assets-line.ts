@@ -9,14 +9,25 @@ const LINE = new RegExp(
   "gm",
 );
 
+/** Looks as if it was meant to be such a line, for example with other names or as a list item. */
+const SIMILAR = /^[\s>*_`#-]*assets[*_`]*:.*$/gim;
+
 /** The assets that the approved text of a ticket names, or none. */
 export const namedAssets = (ticket: string): string[] =>
   [...ticket.matchAll(LINE)].flatMap(([, names = ""]) =>
     names.split(",").map((name) => name.trim()),
   );
 
-/** Why the agent of this run cannot make the assets of the ticket; one full sentence each. */
+/**
+ * Why this run cannot make the assets of the ticket; one full sentence each. A line that is almost right
+ * counts, too: without a refusal, the agent would start and then have to give up.
+ */
 export function findAssetRefusals(ticket: string): string[] {
+  const similar = ticket.replaceAll(LINE, "").match(SIMILAR);
+  if (similar)
+    return [
+      "A line that starts with `Assets:` has to name the assets in lower case, separated by commas and without anything else, such as `Assets: supply-crate, door-sound`.",
+    ];
   if (namedAssets(ticket).length === 0) return [];
   const { name, cannotMakeAssets } = selectedAgent();
   return cannotMakeAssets

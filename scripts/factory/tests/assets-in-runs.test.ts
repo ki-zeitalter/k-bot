@@ -166,7 +166,7 @@ test("the agent is told the rules for assets", async () => {
 test.each([
   ["has no line", "Make it nice."],
   ["names the line only in a sentence", "Add `Assets: supply-crate` later."],
-  ["has an empty line", "Assets:"],
+  ["has it only in a hidden comment", "<!--\nAssets: supply-crate\n-->"],
 ])(
   "a ticket that %s starts no asset relay and needs no key",
   async (_, body) => {
@@ -179,22 +179,29 @@ test.each([
     expect(containers.some(({ command }) => isAssetRelay(command))).toBe(false);
     expect(containers.every(({ relay }) => relay === undefined)).toBe(true);
     expect(prompt()).toContain("This run **cannot** generate assets");
-    expect(prompt()).toContain("give up");
+    expect(prompt()).toContain("this run cannot generate any");
     expect(pullRequest).not.toContain("Assets to judge");
   },
 );
 
-test("without key and limit, a ticket with the line does not start and keeps its label", async () => {
-  const { factory, status, output, containers } = await build({
-    hasKey: false,
-  });
+test.each<[string, Options, string]>([
+  ["without key and limit", { hasKey: false }, "fal-key.ts store"],
+  ["with other names", { body: "Assets: Supply Crate" }, "in lower case"],
+  ["with a list item", { body: "- Assets: supply-crate" }, "in lower case"],
+  ["with code", { body: "`Assets: supply-crate`" }, "in lower case"],
+  ["with no names", { body: "**Assets:**" }, "in lower case"],
+])(
+  "%s, the ticket is refused and does not hold up others",
+  async (_, options, reason) => {
+    const { factory, status, comment, containers } = await build(options);
 
-  expect(status).toBe(1);
-  expect(output).toContain("fal-key.ts store");
-  expect(containers).toEqual([]);
-  expect(factory.github.labels.get(30)).toEqual([MAC_LABEL]);
-  expect(factory.github.comments).toEqual([]);
-});
+    expect(status).toBe(0);
+    expect(comment).toContain("The factory refused this ticket");
+    expect(comment).toContain(reason);
+    expect(containers).toEqual([]);
+    expect(factory.github.labels.get(30)).toEqual([]);
+  },
+);
 
 test("a run with the fal.ai key in its commits is blocked, and the login does not count as leaked", async () => {
   const { factory, output, home, comment } = await build({

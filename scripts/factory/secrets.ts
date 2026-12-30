@@ -20,6 +20,12 @@ function runHasLogin(): boolean {
   return agent !== undefined && usesLogin(agent);
 }
 
+/**
+ * How the spend limit and the asset limit have to be written, so that they can be found in logs:
+ * docs/software-factory/configuration.md says why.
+ */
+export const LIMIT_FORMAT = /^\d+\.\d[1-9]$/;
+
 /** Fails if one is missing: without them, nothing could tell whether a text contains them. */
 export function requireSecrets({ assets }: Run): void {
   if (assets.length > 0) {

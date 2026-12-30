@@ -10,11 +10,10 @@ import {
   readFromKeychain,
   storeInKeychain,
 } from "./keychain.ts";
+import { LIMIT_FORMAT } from "./secrets.ts";
 
 const KEYCHAIN_ITEM = "k-bot-factory-fal";
 
-/** Like the spend limit, so that a log can be searched for it: docs/software-factory/configuration.md. */
-const LIMIT = /^\d+\.\d[1-9]$/;
 const KEY = /^[^\s:]+:[^\s:]+$/;
 
 /** What a run that generates assets needs, as variables of its stages. */
@@ -33,7 +32,7 @@ export function readAssetSecrets(): AssetSecrets {
     };
   } catch (error) {
     throw new Error(
-      "The ticket asks for assets, but the factory's fal.ai key and the asset limit could not be read from the keychain. Store them: node scripts/factory/fal-key.ts store",
+      "The ticket asks for assets, but the factory's fal.ai key and the asset limit could not be read from the keychain of the code owner's Mac. Store them there with `node scripts/factory/fal-key.ts store`.",
       { cause: error },
     );
   }
@@ -57,7 +56,7 @@ function ask(question: string, isSecret = false): string {
 
 function store(): void {
   const limit = ask("Asset limit for each run, in US dollars: ");
-  if (!LIMIT.test(limit))
+  if (!LIMIT_FORMAT.test(limit))
     throw new Error(
       "The limit needs two decimals, the last one not 0, such as 1.23. Nothing was stored.",
     );

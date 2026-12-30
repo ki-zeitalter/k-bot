@@ -28,15 +28,15 @@ flowchart TD
 
 The label decides where a ticket is built and what that costs:
 
-|                    | `factory:implement-mac`                                          | `factory:implement`                       |
-| ------------------ | ---------------------------------------------------------------- | ----------------------------------------- |
-| Runs on            | the code owner's Mac                                             | GitHub Actions                            |
-| Uses               | the quota of the Google subscription                             | an API key; each run costs money          |
-| Agent              | Gemini, in Google's agent CLI `agy`                              | Gemini, Claude or a fake agent for trials |
-| Starts             | within about a minute, if the Mac is awake and you are logged in | at once                                   |
-| Several tickets    | one after the other                                              | in parallel                               |
-| Limit              | the quota; if none is left, the ticket waits with its label      | a spend limit for each run                |
-| Transcript and log | stay on the Mac                                                  | public, on the Actions run                |
+|                    | `factory:implement-mac`                                                                       | `factory:implement`                       |
+| ------------------ | --------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Runs on            | the code owner's Mac                                                                          | GitHub Actions                            |
+| Uses               | the quota of the Google subscription; assets cost money                                       | an API key; each run costs money          |
+| Agent              | Gemini, in Google's agent CLI `agy`                                                           | Gemini, Claude or a fake agent for trials |
+| Starts             | within about a minute, if the Mac is awake and you are logged in                              | at once                                   |
+| Several tickets    | one after the other                                                                           | in parallel                               |
+| Limit              | the quota; if none is left, the ticket waits with its label. For assets, a limit for each run | a spend limit for each run                |
+| Transcript and log | stay on the Mac                                                                               | public, on the Actions run                |
 
 A ticket with both labels is refused. To switch, replace the label.
 
@@ -95,6 +95,7 @@ A run also refuses a ticket, before the agent starts, if it
 - **already has an open PR from the factory**: merge or close it first. PRs from forks do not count.
 - **also has the label of the other kind of run**: use only one of `factory:implement` and `factory:implement-mac`.
 - **has a line `Assets:`, but its route cannot make assets**: use `factory:implement-mac`
+- **has a line `Assets:` that is not written as [described](#tickets-that-need-assets)**, or no fal.ai key is stored on the Mac: the comment says what to do
 - **has the label `interactive-only`**: build it in an interactive session, or remove the label if the factory may build it after all
 
 If GitHub does not fully answer these questions, the run fails and the label stays.

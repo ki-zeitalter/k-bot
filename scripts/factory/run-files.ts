@@ -62,11 +62,11 @@ export function runFiles() {
     assetRelay: join(dir, "asset-relay"),
     /** Publish's own clone. */
     publishRepo: join(dir, "publish.git"),
-    /** What the agent did, without cost figures; missing if there is none. May hold the model key. */
+    /** What the agent did, without cost figures; missing if there is none. May hold a credential. */
     transcript: join(dir, "transcript.txt"),
     /**
      * Files in here are attached to the Actions run, and therefore public. Only `outgoing.ts` writes
-     * here, after its search for the model key.
+     * here, after its search for credentials.
      */
     attachments: join(dir, "attachments"),
 

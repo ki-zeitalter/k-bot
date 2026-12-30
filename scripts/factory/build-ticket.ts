@@ -103,6 +103,23 @@ function stopIfRefused(refusals: string[]): void {
     );
 }
 
+/** Why the text cannot be built, and why it cannot be built now. */
+function findRefusals(text: TrustedText, obstacles: string[]): string[] {
+  const refusals = [
+    ...text.refusals,
+    ...findAssetRefusals(text.ticket),
+    ...obstacles,
+  ];
+  if (namedAssets(text.ticket).length > 0)
+    try {
+      readAssetSecrets();
+    } catch (error) {
+      // Not left waiting with its label: that would hold up all tickets after it.
+      refusals.push(error instanceof Error ? error.message : String(error));
+    }
+  return refusals;
+}
+
 async function readTicket(
   github: GitHub,
   number: number,
@@ -117,11 +134,7 @@ async function readTicket(
     name: "this run started",
     unapprovedChange: "while this run started",
   });
-  const refusals = [
-    ...text.refusals,
-    ...findAssetRefusals(text.ticket),
-    ...(await findObstacles(github, number)),
-  ];
+  const refusals = findRefusals(text, await findObstacles(github, number));
   const renames = (await github.events(number)).filter(
     ({ type }) => type === "RenamedTitleEvent",
   );
@@ -318,11 +331,7 @@ async function prepareByLabel(github: GitHub, number: number): Promise<Run> {
   return writeRun({
     ticket: number,
     text,
-    refusals: [
-      ...text.refusals,
-      ...findAssetRefusals(text.ticket),
-      ...obstacles,
-    ],
+    refusals: findRefusals(text, obstacles),
     label: MAC_LABEL,
   });
 }
@@ -337,16 +346,6 @@ function rememberStart(ticket: number, labelTime: string) {
       writeFileSync(file, labelTime);
     },
   };
-}
-
-/** Only for a run that generates assets. Without them, it does not start. */
-function readSecrets({ assets }: Run): Partial<AssetSecrets> {
-  if (assets.length === 0) return {};
-  try {
-    return readAssetSecrets();
-  } catch (error) {
-    throw new Stop(error instanceof Error ? error.message : String(error));
-  }
 }
 
 /** Publishes the run, or the reasons why it was refused. */
@@ -373,7 +372,7 @@ async function work(
   folder: string,
   onStart: () => void,
 ): Promise<void> {
-  const secrets = readSecrets(run);
+  const secrets = run.assets.length > 0 ? readAssetSecrets() : {};
   keepAwake();
   // The stages get the signal, too, because they belong to the same terminal.
   process.on("SIGINT", () => {

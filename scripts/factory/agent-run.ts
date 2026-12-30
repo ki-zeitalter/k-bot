@@ -106,8 +106,8 @@ type Relays = {
  *   the quota) or `error`. Between `done` and `gave up`, the result file decides. All of this is
  *   written where the agent could change it, so the texts for GitHub say that the adapter reported it.
  * - It prints neither the transcript nor costs, because its output goes to the public log.
- * - The time limit is enforced here: it ends the adapter without a warning. So does the end of the
- *   a relay, without which the agent cannot go on.
+ * - The time limit is enforced here: it ends the adapter without a warning. So does the end of a
+ *   relay, without which the agent cannot go on.
  */
 async function runAgent(
   run: Run,

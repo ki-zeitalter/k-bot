@@ -2,12 +2,13 @@
 // with a clear message. Never prints a value: logs are public. Whether a key exists comes in as
 // `true` or `false`, because this step does not need the key itself.
 import { AGENTS, usesLogin } from "./agents.ts";
+import { LIMIT_FORMAT } from "./secrets.ts";
 
 const COMMON = {
   HAS_APP_PRIVATE_KEY: /^true$/,
   // The run searches its output for these two, whatever the agent.
   HAS_MODEL_KEY: /^true$/,
-  FACTORY_SPEND_LIMIT_USD: /^\d+\.\d[1-9]$/,
+  FACTORY_SPEND_LIMIT_USD: LIMIT_FORMAT,
   FACTORY_APP_CLIENT_ID: /^\S+$/,
   FACTORY_AGENT_TIME_LIMIT_MINUTES: /^([1-9]|[1-5]\d|60)$/,
 };

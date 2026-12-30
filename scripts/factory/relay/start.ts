@@ -48,6 +48,7 @@ export const startRelay = (folder: string): Promise<Relay> =>
     hosts: [API_HOST],
   });
 
+/** Starts one of the relays. What `startRelay` says about the folder and a second call applies to both. */
 export async function startRelayProgram(
   folder: string,
   { program, settings, hosts }: RelayProgram,

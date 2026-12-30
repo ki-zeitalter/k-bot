@@ -30,6 +30,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // In a run of the software factory, it leads to a relay that spends real money (ADR 0008).
+    env: { ASSET_RELAY_URL: "" },
     include: ["tests/**/*.test.ts", "scripts/**/*.test.ts"],
     ...(reportDir && {
       reporters: ["default", "json"],
