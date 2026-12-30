@@ -1,10 +1,13 @@
 // What must not become public: the credential of the agent, which is the model key or a Google login,
-// and the spend limit, which a run with a login does not have.
+// the fal.ai key of a run that generates assets, and the limits. A run with a login has no spend limit.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { requireEnv } from "./actions.ts";
 import { AGENTS, usesLogin } from "./agents.ts";
 import { TOKEN_IN_TEXT } from "./login/agy.ts";
 import { LEAK_MARKER, MAC_HOME } from "./mac-lock.ts";
+import type { Run } from "./run-files.ts";
+
+export type Credential = "Google login" | "model key" | "fal.ai key";
 
 /** What is kept of the data before, to find a token that arrives in two parts. */
 const LOGIN_OVERLAP = 256;
@@ -17,8 +20,18 @@ function runHasLogin(): boolean {
   return agent !== undefined && usesLogin(agent);
 }
 
+/**
+ * How the spend limit and the asset limit have to be written, so that they can be found in logs:
+ * docs/software-factory/configuration.md says why.
+ */
+export const LIMIT_FORMAT = /^\d+\.\d[1-9]$/;
+
 /** Fails if one is missing: without them, nothing could tell whether a text contains them. */
-export function requireSecrets(): void {
+export function requireSecrets({ assets }: Run): void {
+  if (assets.length > 0) {
+    requireEnv("FACTORY_FAL_KEY");
+    requireEnv("FACTORY_ASSET_LIMIT_USD");
+  }
   if (runHasLogin()) return;
   requireEnv("FACTORY_MODEL_KEY");
   requireEnv("FACTORY_SPEND_LIMIT_USD");
@@ -31,13 +44,19 @@ function modelKey(): string {
   return key;
 }
 
-/** For messages on the terminal and in the log. */
-export const credentialName = (): string =>
-  runHasLogin() ? "Google login" : "model key";
+/** Only runs that generate assets have one. */
+const falKey = () => process.env["FACTORY_FAL_KEY"]?.trim();
 
-/** Says what to do if the login was found where it must not be, and prevents further runs until then. */
-export function warnAboutLogin(): void {
-  if (!runHasLogin()) return;
+/**
+ * Says what to do about credentials that were found where they must not be. After a login, it also
+ * prevents further runs until then.
+ */
+export function warnAboutLeak(found: Credential[]): void {
+  if (found.includes("fal.ai key"))
+    console.log(
+      "WARNING: The agent may have read the fal.ai key. Delete it now at https://fal.ai/dashboard/keys, then store a new one: node scripts/factory/fal-key.ts store",
+    );
+  if (!found.includes("Google login")) return;
   console.log(
     "WARNING: The agent may have read the Google login. End it now: node scripts/factory/google-login.ts revoke",
   );
@@ -64,12 +83,11 @@ function searchLogin() {
   };
 }
 
-/** Searches data of any length, given in parts, for plain copies of the credential. */
-export function searchCredential() {
-  if (runHasLogin()) return searchLogin();
-  const utf16 = Buffer.from(modelKey(), "utf16le");
+/** Searches data of any length, given in parts, for plain copies of a key. */
+function searchKey(key: string) {
+  const utf16 = Buffer.from(key, "utf16le");
   const copies = [
-    Buffer.from(modelKey()),
+    Buffer.from(key),
     utf16,
     // The other byte order.
     Buffer.from(utf16).swap16(),
@@ -88,8 +106,27 @@ export function searchCredential() {
   };
 }
 
-export function containsCredential(data: string | Buffer): boolean {
-  const search = searchCredential();
+/** Searches data of any length, given in parts, for all credentials of the run. */
+export function searchCredentials() {
+  const fal = falKey();
+  const searches: { name: Credential; search: ReturnType<typeof searchKey> }[] =
+    [
+      runHasLogin()
+        ? { name: "Google login", search: searchLogin() }
+        : { name: "model key", search: searchKey(modelKey()) },
+    ];
+  if (fal) searches.push({ name: "fal.ai key", search: searchKey(fal) });
+  return {
+    add(part: Buffer): void {
+      for (const { search } of searches) search.add(part);
+    },
+    found: (): Credential[] =>
+      searches.filter(({ search }) => search.found()).map(({ name }) => name),
+  };
+}
+
+export function findCredentials(data: string | Buffer): Credential[] {
+  const search = searchCredentials();
   search.add(Buffer.from(data));
   return search.found();
 }
@@ -98,24 +135,32 @@ function escapeForRegExp(text: string): string {
   return text.replaceAll(/[^A-Za-z0-9]/g, String.raw`\$&`);
 }
 
-/** Replaces the spend limit, but not the same digits within another number or version. */
-export function hideSpendLimit(text: string): string {
-  // Not set in stage 1, which has no agent-written text.
-  const limit = process.env["FACTORY_SPEND_LIMIT_USD"]?.trim();
-  if (!limit) return text;
-  const amount = new RegExp(
-    String.raw`(?<![0-9]|[0-9]\.)${escapeForRegExp(limit)}(?!\.?[0-9])`,
+/** Replaces an amount, but not the same digits within another number or version. */
+function hideAmount(text: string, amount: string): string {
+  const pattern = new RegExp(
+    String.raw`(?<![0-9]|[0-9]\.)${escapeForRegExp(amount)}(?!\.?[0-9])`,
     "g",
   );
-  return text.replaceAll(amount, "[amount removed]");
+  return text.replaceAll(pattern, "[amount removed]");
+}
+
+/** Replaces the spend limit and the asset limit. */
+export function hideLimits(text: string): string {
+  // Not set in stage 1, which has no agent-written text, and not every run has both.
+  const limits = ["FACTORY_SPEND_LIMIT_USD", "FACTORY_ASSET_LIMIT_USD"]
+    .map((name) => process.env[name]?.trim() ?? "")
+    .filter(Boolean);
+  return limits.reduce(hideAmount, text);
 }
 
 /**
  * For text that goes to the log, and for errors of Google that the relay passes on to the agent.
  * Text that is posted blocks the run instead.
  */
-export function hideCredential(text: string): string {
-  if (runHasLogin()) return text.replaceAll(TOKEN_IN_TEXT, "[login removed]");
+export function hideCredentials(text: string): string {
+  const fal = falKey();
+  const rest = fal ? text.replaceAll(fal, "[fal.ai key removed]") : text;
+  if (runHasLogin()) return rest.replaceAll(TOKEN_IN_TEXT, "[login removed]");
   const key = process.env["FACTORY_MODEL_KEY"]?.trim();
-  return key ? text.replaceAll(key, "[model key removed]") : text;
+  return key ? rest.replaceAll(key, "[model key removed]") : rest;
 }

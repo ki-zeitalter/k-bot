@@ -1,17 +1,17 @@
 // The one place where text an agent wrote becomes Markdown. Everything the agent could have chosen
 // passes through here before it is posted: its report, and also names and versions from its commits.
 import { makeInactive, makeMarkdownInactive } from "./inactive-text.ts";
-import { hideSpendLimit } from "./secrets.ts";
+import { hideLimits } from "./secrets.ts";
 
 /** Longer names are cut. They only point the reviewer to a place in the diff. */
 const MAX_CODE_LENGTH = 150;
 
 /**
- * Removes the spend limit and what no text needs, such as control characters. Every function below
+ * Removes the limits and what no text needs, such as control characters. Every function below
  * starts with it, and disables mentions and closing keywords afterwards.
  */
 function clean(text: string): string {
-  return hideSpendLimit(
+  return hideLimits(
     text
       .toWellFormed()
       .replaceAll(/\r\n?/g, "\n")

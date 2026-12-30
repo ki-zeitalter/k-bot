@@ -28,15 +28,15 @@ flowchart TD
 
 The label decides where a ticket is built and what that costs:
 
-|                    | `factory:implement-mac`                                          | `factory:implement`                       |
-| ------------------ | ---------------------------------------------------------------- | ----------------------------------------- |
-| Runs on            | the code owner's Mac                                             | GitHub Actions                            |
-| Uses               | the quota of the Google subscription                             | an API key; each run costs money          |
-| Agent              | Gemini, in Google's agent CLI `agy`                              | Gemini, Claude or a fake agent for trials |
-| Starts             | within about a minute, if the Mac is awake and you are logged in | at once                                   |
-| Several tickets    | one after the other                                              | in parallel                               |
-| Limit              | the quota; if none is left, the ticket waits with its label      | a spend limit for each run                |
-| Transcript and log | stay on the Mac                                                  | public, on the Actions run                |
+|                    | `factory:implement-mac`                                                                       | `factory:implement`                       |
+| ------------------ | --------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Runs on            | the code owner's Mac                                                                          | GitHub Actions                            |
+| Uses               | the quota of the Google subscription; assets cost money                                       | an API key; each run costs money          |
+| Agent              | Gemini, in Google's agent CLI `agy`                                                           | Gemini, Claude or a fake agent for trials |
+| Starts             | within about a minute, if the Mac is awake and you are logged in                              | at once                                   |
+| Several tickets    | one after the other                                                                           | in parallel                               |
+| Limit              | the quota; if none is left, the ticket waits with its label. For assets, a limit for each run | a spend limit for each run                |
+| Transcript and log | stay on the Mac                                                                               | public, on the Actions run                |
 
 A ticket with both labels is refused. To switch, replace the label.
 
@@ -58,7 +58,23 @@ Google asks for an API key for runs that nobody starts by hand. You start each r
 - **Claude never applies a `factory:` label**, not even when asked to. In the Agent Dev Container it acts with your account, so GitHub cannot tell the two of you apart.
 - **The label approves one version.** Later edits do not reach the run. To use them, wait for the run to end and apply the label again. The Mac refuses a ticket whose title or text was edited between the label and the start of the run.
 - **Review the PR as you would a stranger's.** Nothing the factory writes is merged without a human.
-- **If the comment says only that the run was blocked**, the model key or, on the Mac, the Google login was in the agent's commits or report. Nothing was pushed or attached. The agent had no reason to copy it, so [replace the key or end the login](software-factory/operation.md#emergency-procedure) and look at the ticket's text before you start another run.
+- **If the comment says only that the run was blocked**, the model key or, on the Mac, the Google login or the fal.ai key was in the agent's commits or report. Nothing was pushed or attached. The agent had no reason to copy it, so [replace the key or end the login; the log on the Mac says which](software-factory/operation.md#emergency-procedure) and look at the ticket's text before you start another run.
+
+### Tickets that need assets
+
+If a ticket needs new or changed [assets](assets.md), name them in a line of its own, in lower case and separated by commas:
+
+```text
+Assets: supply-crate, door-sound
+```
+
+- **The line lets the run spend money** on fal.ai, up to [the asset limit](software-factory/configuration.md#the-asset-limit). Applying the label approves that, too. A line in the parent does not count.
+- **It works only with `factory:implement-mac`.** Runs on GitHub have no access to fal.ai yet and refuse such a ticket.
+- **Without the line**, an agent that needs an asset gives up.
+- **Judge the assets before you merge.** The PR lists those that are new or changed. Check out its branch and run `npm run assets:view`.
+- **A new run pays again** for assets that an earlier run made but did not get merged.
+
+Before the first such ticket, [store the factory's fal.ai key](software-factory/setup.md#9-allow-runs-on-the-mac-to-generate-assets) on the Mac.
 
 ### The size rule
 
@@ -78,6 +94,8 @@ A run also refuses a ticket, before the agent starts, if it
 - **has sub-issues**, open or closed: label those instead
 - **already has an open PR from the factory**: merge or close it first. PRs from forks do not count.
 - **also has the label of the other kind of run**: use only one of `factory:implement` and `factory:implement-mac`.
+- **has a line `Assets:`, but its route cannot make assets**: use `factory:implement-mac`
+- **has a line `Assets:` that is not written as [described](#tickets-that-need-assets)**, or no fal.ai key is stored on the Mac: the comment says what to do
 - **has the label `interactive-only`**: build it in an interactive session, or remove the label if the factory may build it after all
 
 If GitHub does not fully answer these questions, the run fails and the label stays.
@@ -111,6 +129,7 @@ After `refused changes`, nothing is pushed either. The comment lists the files, 
    - **An agent with access of its own**, such as Claude: its container also reaches the hosts that `scripts/factory/agents.ts` lists for it.
    - **An agent that uses the relay**, such as Gemini and the fake agent: while it works, the relay runs in a second container, which reaches only the Gemini API and alone has the model key and the spend limit. The agent's container also reaches the relay. If the relay does not start, breaks or cannot tell what an answer cost, the run ends as `error`.
    - **An agent with a Google login**, on the Mac: `agy` reaches a few hosts of Google, but the commands it runs reach only the npm registry and cannot read the login ([ADR 0007](adr/0007-subscription-runs-on-the-code-owners-mac.md)).
+   - **A run whose ticket has a line `Assets:`**, on the Mac: while the agent works, the asset relay runs in a container of its own, which reaches only fal.ai and alone has the fal.ai key and the asset limit. The agent's commands also reach this relay, but `agy` itself does not. If the relay does not start or breaks, the run ends as `error` ([ADR 0008](adr/0008-factory-runs-generate-assets-through-a-relay.md)).
 
    The agent follows `scripts/factory/run-prompt.md`, which names the skills it has to read and wins over them. With the API, Gemini never gets the model key: its container has only a dummy, and `agy` cannot search the web, because the relay refuses that. Claude Code gets the model key, but the commands it runs do not get it in their environment; a command that searches for it can still find it. It loads neither the settings in `.claude/` nor any `CLAUDE.md`, because they are for work in the Agent Dev Container, and it has no web search, which would bypass the firewall.
 
@@ -160,31 +179,32 @@ These rules bind only agents in a run. CI does not enforce them, so your own PRs
 The agent reads text and runs code that could be manipulated, so the factory does not rely on its good behaviour:
 
 - **A sealed-off container.** The agent sees only its copy of the repo and reaches only the hosts it needs. It has no access to GitHub.
-- **Credentials out of reach.** With the API, only the relay has Gemini's key. On the Mac, only `agy` can read the Google login, not the commands it runs. Everything that would be published is searched for them.
+- **Credentials out of reach.** With the API, only the relay has Gemini's key. On the Mac, only `agy` can read the Google login, not the commands it runs, and only the asset relay has the fal.ai key. Everything that would be published is searched for them.
 - **Text by trusted people only**, in the version that was approved.
 - **Its own guardrails are out of bounds.** The agent cannot change the factory, the checks or the instructions for agents.
 - **An App with few rights.** It can write only branches under `factory/`, and `main` needs your approval.
 
 The reasons are in the ADRs:
 
-| ADR                                                          | Question                                                      |
-| ------------------------------------------------------------ | ------------------------------------------------------------- |
-| [0003](adr/0003-factory-runs-in-three-stages.md)             | Why does a run have three stages, and what may the agent do?  |
-| [0004](adr/0004-factory-acts-as-one-github-app.md)           | Under whose name does it act, and what can it not change?     |
-| [0005](adr/0005-runs-trust-text-by-author.md)                | Whose text does the agent get?                                |
-| [0006](adr/0006-relay-between-gemini-and-google.md)          | How are the costs of Gemini limited?                          |
-| [0007](adr/0007-subscription-runs-on-the-code-owners-mac.md) | How does it work with a subscription, and what are the risks? |
+| ADR                                                              | Question                                                      |
+| ---------------------------------------------------------------- | ------------------------------------------------------------- |
+| [0003](adr/0003-factory-runs-in-three-stages.md)                 | Why does a run have three stages, and what may the agent do?  |
+| [0004](adr/0004-factory-acts-as-one-github-app.md)               | Under whose name does it act, and what can it not change?     |
+| [0005](adr/0005-runs-trust-text-by-author.md)                    | Whose text does the agent get?                                |
+| [0006](adr/0006-relay-between-gemini-and-google.md)              | How are the costs of Gemini limited?                          |
+| [0007](adr/0007-subscription-runs-on-the-code-owners-mac.md)     | How does it work with a subscription, and what are the risks? |
+| [0008](adr/0008-factory-runs-generate-assets-through-a-relay.md) | How can a run generate assets, and what may that cost?        |
 
 ### Where the code is
 
-| Path                                             | Content                                                                         |
-| ------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `.github/workflows/factory-implement.yml`        | The run on GitHub                                                               |
-| `scripts/factory/watch-tickets.ts`               | Looks for labelled tickets on the Mac and starts `build-ticket.ts`              |
-| `scripts/factory/build-ticket.ts`                | The run on the Mac                                                              |
-| `scripts/factory/{prepare,agent-run,publish}.ts` | The three stages                                                                |
-| `scripts/factory/agents/`                        | One adapter for each agent                                                      |
-| `scripts/factory/relay/`                         | The relay between Gemini and Google, with the spend limit                       |
-| `scripts/factory/asset-relay/`                   | The relay between an agent and fal.ai, with the asset limit; no run uses it yet |
-| `scripts/factory/login/`                         | Protection of the Google login, and the attack that tests it                    |
-| `.devcontainer/factory/`                         | The factory image                                                               |
+| Path                                             | Content                                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------ |
+| `.github/workflows/factory-implement.yml`        | The run on GitHub                                                  |
+| `scripts/factory/watch-tickets.ts`               | Looks for labelled tickets on the Mac and starts `build-ticket.ts` |
+| `scripts/factory/build-ticket.ts`                | The run on the Mac                                                 |
+| `scripts/factory/{prepare,agent-run,publish}.ts` | The three stages                                                   |
+| `scripts/factory/agents/`                        | One adapter for each agent                                         |
+| `scripts/factory/relay/`                         | The relay between Gemini and Google, with the spend limit          |
+| `scripts/factory/asset-relay/`                   | The relay between an agent and fal.ai, with the asset limit        |
+| `scripts/factory/login/`                         | Protection of the Google login, and the attack that tests it       |
+| `.devcontainer/factory/`                         | The factory image                                                  |

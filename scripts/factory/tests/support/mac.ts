@@ -60,6 +60,7 @@ export async function createMac(factory: Factory) {
   const bin = join(factory.root, "mac-bin");
   const keychain = join(factory.root, "keychain");
   mkdirSync(bin);
+  mkdirSync(keychain);
   writeBashScript(join(bin, "caffeinate"), "exit 0");
   // Keeps what would be shown.
   writeBashScript(
@@ -72,8 +73,17 @@ export async function createMac(factory: Factory) {
   );
   writeBashScript(
     join(bin, "security"),
-    `if [[ "$1" == -i ]]; then read -r line; echo "\${line##* }" > ${keychain}
-else cat ${keychain}; fi`,
+    // One file for each item, named by the word after \`-s\`.
+    `action=$1; [[ "$1" != -i ]] || read -ra line
+words=("$@" "\${line[@]}")
+for ((i = 0; i < \${#words[@]}; i++)); do
+  [[ "\${words[i]}" != -s ]] || item=${keychain}/\${words[i + 1]}
+done
+case "$action" in
+  -i) echo "\${words[-1]}" > "$item" ;;
+  delete-generic-password) rm "$item" ;;
+  *) cat "$item" ;;
+esac`,
   );
   const env = {
     ...factory.baseEnv,

@@ -265,7 +265,11 @@ export async function createFactory() {
         return result();
     }
     mustSucceed(
-      await stage("prepare.ts", { ...gitHubEnv, GITHUB_TOKEN: READ_TOKEN }),
+      await stage("prepare.ts", {
+        ...gitHubEnv,
+        GITHUB_TOKEN: READ_TOKEN,
+        FACTORY_AGENT: options.settings?.["FACTORY_AGENT"] ?? "fake",
+      }),
     );
     const secrets = {
       FACTORY_MODEL_KEY: DUMMY_MODEL_KEY,

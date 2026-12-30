@@ -1,9 +1,9 @@
 // The search for a Google login in what a run would publish.
 import { afterEach, expect, test, vi } from "vitest";
 import {
-  containsCredential,
-  hideCredential,
-  searchCredential,
+  findCredentials,
+  hideCredentials,
+  searchCredentials,
 } from "../secrets.ts";
 
 const ACCESS = `ya29.a0${"Ab-_9".repeat(20)}`;
@@ -25,17 +25,17 @@ test.each([
 ])("the login is found: %s", (_, data) => {
   useLogin();
 
-  expect(containsCredential(data)).toBe(true);
+  expect(findCredentials(data)).toEqual(["Google login"]);
 });
 
 test("a login that arrives in two parts is found", () => {
   useLogin();
-  const search = searchCredential();
+  const search = searchCredentials();
   const data = Buffer.from(`text ${REFRESH} text`);
   search.add(data.subarray(0, 12));
   search.add(data.subarray(12));
 
-  expect(search.found()).toBe(true);
+  expect(search.found()).toEqual(["Google login"]);
 });
 
 test.each([
@@ -48,7 +48,7 @@ test.each([
 ])("other text is no login: %s", (text) => {
   useLogin();
 
-  expect(containsCredential(text)).toBe(false);
+  expect(findCredentials(text)).toEqual([]);
 });
 
 test("a checksum that arrives in parts is no login, wherever they are cut", () => {
@@ -56,10 +56,10 @@ test("a checksum that arrives in parts is no login, wherever they are cut", () =
   const checksum = `sha512-${"aB3d".repeat(9)}1//0${"cD3e".repeat(12)}==`;
   const data = Buffer.from(`${"-".repeat(300)}${checksum}${" ".repeat(300)}`);
   for (let cut = 0; cut < data.length; cut++) {
-    const search = searchCredential();
+    const search = searchCredentials();
     search.add(data.subarray(0, cut));
     search.add(data.subarray(cut));
-    expect(search.found()).toBe(false);
+    expect(search.found()).toEqual([]);
   }
 });
 
@@ -70,17 +70,17 @@ test("a login is found wherever its parts are cut", () => {
     "utf16le",
   );
   for (let cut = 0; cut < data.length; cut++) {
-    const search = searchCredential();
+    const search = searchCredentials();
     search.add(data.subarray(0, cut));
     search.add(data.subarray(cut));
-    expect(search.found()).toBe(true);
+    expect(search.found()).toEqual(["Google login"]);
   }
 });
 
 test("the login is removed from the log", () => {
   useLogin();
 
-  expect(hideCredential(`a ${ACCESS} b ${REFRESH} c`)).toBe(
+  expect(hideCredentials(`a ${ACCESS} b ${REFRESH} c`)).toBe(
     "a [login removed] b [login removed] c",
   );
 });

@@ -29,6 +29,8 @@ type Agent = {
   /** The settings that only this agent needs, with a test for their permitted values. */
   settings: Record<string, { test: (value: string) => boolean }>;
   access: Access;
+  /** Why it cannot generate and judge assets (ADR 0008), as the end of a sentence; missing if it can. */
+  cannotMakeAssets?: string;
 };
 
 /** The agents that FACTORY_AGENT can name. */
@@ -41,6 +43,8 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
         secrets: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
         hosts: ["api.anthropic.com"],
       },
+      cannotMakeAssets:
+        "nobody has tested whether it can look at images there, which it has to do to judge them",
     },
   ],
   [
@@ -49,6 +53,8 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
       // The relay refuses models without a price.
       settings: { FACTORY_MODEL: { test: (model) => Boolean(priceOf(model)) } },
       access: "relay",
+      cannotMakeAssets:
+        "there is no asset relay on GitHub yet. On the code owner's Mac, it works with the label `factory:implement-mac`",
     },
   ],
   ["gemini-login", { settings: {}, access: "login" }],
@@ -62,6 +68,8 @@ export const AGENTS: ReadonlyMap<string, Agent> = new Map<string, Agent>([
       },
       // It needs no model, but shows in every run that the relay works.
       access: "relay",
+      cannotMakeAssets:
+        "it cannot look at images, which it has to do to judge them",
     },
   ],
 ]);

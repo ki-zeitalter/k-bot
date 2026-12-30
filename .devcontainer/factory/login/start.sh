@@ -14,6 +14,8 @@
 #
 #   LOGIN_HOSTS     hosts that `agy` itself may reach, separated by spaces
 #   FIREWALL_HOSTS  hosts that the commands may reach
+#   FIREWALL_RELAY  <IPv4 address>:<port> of the asset relay (ADR 0008), which only the commands may
+#                   reach; can be missing. They find its URL in ASSET_RELAY_URL
 #   LOGIN_SHARED    the folder in which both work
 #   LOGIN_PROXY     the program of the proxy
 #   LOGIN_READ_ONLY folders in LOGIN_SHARED that nobody may change, separated by colons; can be missing
@@ -35,6 +37,7 @@ stop() { echo "login: $1" >&2; exit 1; }
 agy_uid=$(id -u agy) dev_uid=$(id -u dev) dev_gid=$(id -g dev) proxy_uid=$(id -u agy-proxy)
 read -ra agy_hosts <<< "$LOGIN_HOSTS"
 read -ra dev_hosts <<< "$FIREWALL_HOSTS"
+relay=${FIREWALL_RELAY:-}
 shared=$LOGIN_SHARED proxy=$LOGIN_PROXY
 IFS=: read -ra read_only <<< "${LOGIN_READ_ONLY:-}"
 unset LOGIN_HOSTS LOGIN_SHARED LOGIN_PROXY LOGIN_READ_ONLY FIREWALL_HOSTS FIREWALL_RELAY FIREWALL_INBOUND_PORT
@@ -42,7 +45,7 @@ unset LOGIN_HOSTS LOGIN_SHARED LOGIN_PROXY LOGIN_READ_ONLY FIREWALL_HOSTS FIREWA
 variables_for_proxy() {
     echo "HTTPS_PROXY=http://127.0.0.1:$1 https_proxy=http://127.0.0.1:$1 NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1"
 }
-read -ra dev_variables <<< "HOME=/home/dev USER=dev LOGNAME=dev PATH=$PATH LANG=C.UTF-8 TERM=dumb PAGER=cat GIT_PAGER=cat PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH $(variables_for_proxy "$DEV_PORT")"
+read -ra dev_variables <<< "HOME=/home/dev USER=dev LOGNAME=dev PATH=$PATH LANG=C.UTF-8 TERM=dumb PAGER=cat GIT_PAGER=cat PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH $(variables_for_proxy "$DEV_PORT")${relay:+ ASSET_RELAY_URL=http://$relay}"
 read -ra agy_variables <<< "HOME=$AGY_HOME USER=agy LOGNAME=agy $(variables_for_proxy "$AGY_PORT")"
 
 as_dev() {
@@ -54,8 +57,15 @@ as_agy=(setpriv "--reuid=$agy_uid" "--regid=$dev_gid" --clear-groups
     env "${agy_variables[@]}")
 
 # ── Network ──────────────────────────────────────────────────────────────
+relay_rule() {
+    [[ -n "$relay" ]] || return 0
+    [[ "$relay" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3}):([0-9]{1,5})$ ]] || stop "FIREWALL_RELAY is not an IPv4 address and a port"
+    echo "meta skuid $dev_uid ip daddr ${BASH_REMATCH[1]} tcp dport ${BASH_REMATCH[3]} accept"
+}
+
 start_firewall() {
-    local resolvers
+    local resolvers allow_relay
+    allow_relay=$(relay_rule)
     resolvers=$(awk '/^nameserver/ && $2 ~ /^[0-9.]+$/ {print $2}' /etc/resolv.conf | paste -sd, -)
     [[ -n "$resolvers" ]] || stop "cannot determine the resolvers"
     nft -f - <<RULES
@@ -68,6 +78,7 @@ table inet agent_egress {
         meta skuid $proxy_uid ip daddr { $resolvers } udp dport 53 accept
         meta skuid $proxy_uid ip daddr { $resolvers } tcp dport 53 accept
         meta skuid $proxy_uid tcp dport 443 accept
+        $allow_relay
         reject with icmpx type admin-prohibited
     }
     chain input {
@@ -204,6 +215,10 @@ check_network() {
     fi
     if as_dev curl -s --max-time 5 -o /dev/null --noproxy '*' "$dev_host"; then stop "commands get around the proxy"; fi
     if "${as_agy[@]}" curl -s --max-time 5 -o /dev/null --noproxy '*' "$agy_only"; then stop "agy gets around the proxy"; fi
+    [[ -n "$relay" ]] || return 0
+    # Any answer will do, even a refusal.
+    as_dev curl -sS --max-time 15 -o /dev/null "http://$relay" || stop "commands do not reach the asset relay"
+    if "${as_agy[@]}" curl -s --max-time 5 -o /dev/null "http://$relay"; then stop "agy reaches the asset relay"; fi
 }
 
 umask 002
@@ -221,7 +236,7 @@ check_login
 check_shared_files
 check_read_only
 check_network
-echo "login: protected (agy reaches ${agy_hosts[*]}; its commands reach ${dev_hosts[*]})"
+echo "login: protected (agy reaches ${agy_hosts[*]}; its commands reach ${dev_hosts[*]}${relay:+ and the asset relay $relay})"
 
 # The command itself is agy's side: the adapter, which starts agy.
 command=$(command -v "$1")

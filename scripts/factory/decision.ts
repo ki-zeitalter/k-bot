@@ -2,10 +2,11 @@
 import type { DoneResult } from "./result.ts";
 import type { RefusedChange } from "./refused-changes.ts";
 import type { AgentRun } from "./run-files.ts";
+import type { Credential } from "./secrets.ts";
 
 export type Situation = {
-  /** Whether the model key is in the commits or in text or files to be published. */
-  keyFound: boolean;
+  /** The credentials that are in the commits or in text or files to be published. */
+  found: Credential[];
   agentRun: AgentRun;
   /** Whether the agent left commits that can be pushed. */
   hasCommits: boolean;
@@ -33,8 +34,8 @@ export type Decision = {
 
 /** The first matching row applies, so rows that prevent a push belong at the top. */
 export function decide(situation: Situation): Decision {
-  const { keyFound, agentRun, hasCommits, refusedChanges } = situation;
-  if (keyFound) return { push: false, blocked: true };
+  const { found, agentRun, hasCommits, refusedChanges } = situation;
+  if (found.length > 0) return { push: false, blocked: true };
   if (refusedChanges.length > 0)
     return {
       push: false,

@@ -12,6 +12,8 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { MAC_LABEL } from "./actions.ts";
+import { findAssetRefusals, namedAssets } from "./assets-line.ts";
+import { readAssetSecrets, type AssetSecrets } from "./fal-key.ts";
 import { createGit } from "./git.ts";
 import { createAppToken } from "./github-app.ts";
 import type { GitHub } from "./github.ts";
@@ -101,6 +103,23 @@ function stopIfRefused(refusals: string[]): void {
     );
 }
 
+/** Why the text cannot be built, and why it cannot be built now. */
+function findRefusals(text: TrustedText, obstacles: string[]): string[] {
+  const refusals = [
+    ...text.refusals,
+    ...findAssetRefusals(text.ticket),
+    ...obstacles,
+  ];
+  if (namedAssets(text.ticket).length > 0)
+    try {
+      readAssetSecrets();
+    } catch (error) {
+      // Not left waiting with its label: that would hold up all tickets after it.
+      refusals.push(error instanceof Error ? error.message : String(error));
+    }
+  return refusals;
+}
+
 async function readTicket(
   github: GitHub,
   number: number,
@@ -115,7 +134,7 @@ async function readTicket(
     name: "this run started",
     unapprovedChange: "while this run started",
   });
-  const refusals = [...text.refusals, ...(await findObstacles(github, number))];
+  const refusals = findRefusals(text, await findObstacles(github, number));
   const renames = (await github.events(number)).filter(
     ({ type }) => type === "RenamedTitleEvent",
   );
@@ -138,6 +157,11 @@ async function isConfirmed({ text }: ShownTicket): Promise<boolean> {
   console.log(forTerminal(text.ticket));
   if (text.parent)
     console.log(`\n--- The parent ticket ---\n\n${forTerminal(text.parent)}`);
+  const assets = namedAssets(text.ticket);
+  if (assets.length > 0)
+    console.log(
+      `\nThis run may spend money on assets, up to the asset limit. The ticket names: ${assets.join(", ")}`,
+    );
   const terminal = createInterface({
     input: process.stdin,
     output: process.stdout,
@@ -232,6 +256,7 @@ function removeContainers(): void {
  */
 async function letAgentWork(
   folder: string,
+  secrets: Partial<AssetSecrets>,
   onStart: () => void,
 ): Promise<void> {
   if (usesImage) {
@@ -253,6 +278,7 @@ async function letAgentWork(
   onStart();
   await runStage("agent-run.ts", {
     variables: {
+      ...secrets,
       FACTORY_DEADLINE: String(
         Math.floor((Date.now() + STAGE_LIMIT_MS) / 1000),
       ),
@@ -305,7 +331,7 @@ async function prepareByLabel(github: GitHub, number: number): Promise<Run> {
   return writeRun({
     ticket: number,
     text,
-    refusals: [...text.refusals, ...obstacles],
+    refusals: findRefusals(text, obstacles),
     label: MAC_LABEL,
   });
 }
@@ -323,10 +349,12 @@ function rememberStart(ticket: number, labelTime: string) {
 }
 
 /** Publishes the run, or the reasons why it was refused. */
-async function publish(): Promise<void> {
+async function publish(secrets: Partial<AssetSecrets> = {}): Promise<void> {
   announce("Stage", "Publish");
   const isPublished = await runStage("publish.ts", {
     variables: {
+      // Only to keep them out of everything that is published.
+      ...secrets,
       GITHUB_TOKEN: await createAppToken({
         contents: "write",
         issues: "write",
@@ -344,13 +372,14 @@ async function work(
   folder: string,
   onStart: () => void,
 ): Promise<void> {
+  const secrets = run.assets.length > 0 ? readAssetSecrets() : {};
   keepAwake();
   // The stages get the signal, too, because they belong to the same terminal.
   process.on("SIGINT", () => {
     isCancelled = true;
   });
   try {
-    await letAgentWork(folder, () => {
+    await letAgentWork(folder, secrets, () => {
       hasStarted = true;
       onStart();
     });
@@ -362,7 +391,7 @@ async function work(
     throw new Stop("Cancelled. Nothing was published.");
   }
   try {
-    await publish();
+    await publish(secrets);
     runLog?.end("published");
   } finally {
     if (existsSync(runFiles().agentRun))

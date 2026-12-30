@@ -19,6 +19,8 @@ export type Run = {
   startCommit: string;
   /** Why prepare refused the ticket, one full sentence each. If there are any, no agent runs. */
   refusals: string[];
+  /** The assets that the ticket names. Without any, the run generates none and has no asset relay. */
+  assets: string[];
 };
 
 /** A check after the agent that did not pass. */
@@ -56,13 +58,15 @@ export function runFiles() {
     startRepo: join(dir, "start"),
     /** For the relay's report, which the agent cannot see. */
     relay: join(dir, "relay"),
+    /** The same for the asset relay. */
+    assetRelay: join(dir, "asset-relay"),
     /** Publish's own clone. */
     publishRepo: join(dir, "publish.git"),
-    /** What the agent did, without cost figures; missing if there is none. May hold the model key. */
+    /** What the agent did, without cost figures; missing if there is none. May hold a credential. */
     transcript: join(dir, "transcript.txt"),
     /**
      * Files in here are attached to the Actions run, and therefore public. Only `outgoing.ts` writes
-     * here, after its search for the model key.
+     * here, after its search for credentials.
      */
     attachments: join(dir, "attachments"),
 

@@ -25,7 +25,7 @@ import { request as requestHttps } from "node:https";
 import { parseArgs } from "node:util";
 import { requireEnv } from "../actions.ts";
 import { writeJson } from "../run-files.ts";
-import { hideCredential } from "../secrets.ts";
+import { hideCredentials } from "../secrets.ts";
 import { API_HOST, readCall, Refusal, type Call } from "./calls.ts";
 import { costsOf } from "./costs.ts";
 import { listen, readAll } from "./http.ts";
@@ -142,7 +142,7 @@ async function answerCall(call: Call, response: ServerResponse): Promise<void> {
   if (status !== 200) {
     // Google does not charge for errors, but their texts may repeat the key.
     const text = await readAll(answer);
-    response.end(hideCredential(text.toString("utf8")));
+    response.end(hideCredentials(text.toString("utf8")));
     return;
   }
   const body = await passOn(answer, response);

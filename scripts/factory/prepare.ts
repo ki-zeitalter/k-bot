@@ -1,6 +1,7 @@
 // Stage 1: turns the label event into files for the agent, or refuses the ticket. Needs only read
 // access to GitHub. Sets the step output `refused` to `true` or `false`.
 import { readLabelEvent, setOutput, TRIGGER_LABEL } from "./actions.ts";
+import { findAssetRefusals } from "./assets-line.ts";
 import { connectToGitHub } from "./github.ts";
 import { branchOf, writeRun } from "./prepared-run.ts";
 import { findStateRefusals } from "./ticket-state.ts";
@@ -25,7 +26,11 @@ const stateRefusals = await findStateRefusals(
 const run = writeRun({
   ticket: issue.number,
   text,
-  refusals: [...text.refusals, ...stateRefusals],
+  refusals: [
+    ...text.refusals,
+    ...findAssetRefusals(text.ticket),
+    ...stateRefusals,
+  ],
   label: TRIGGER_LABEL,
 });
 const refused = run.refusals.length > 0;

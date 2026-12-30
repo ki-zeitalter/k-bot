@@ -2,7 +2,7 @@ import { agentCommitMessage } from "./agent-text.ts";
 import type { Git } from "./git.ts";
 import { AUTHOR } from "./identity.ts";
 import type { Run } from "./run-files.ts";
-import { searchCredential } from "./secrets.ts";
+import { searchCredentials, type Credential } from "./secrets.ts";
 
 /**
  * Imports the agent's commits from a git bundle into a branch of a repo the agent had no access to.
@@ -111,11 +111,11 @@ function decode(message: Buffer, encoding = "utf-8"): string {
  * Searches everything that these branches add to the starting commit: contents of all files in all
  * commits, file names, messages and authors, including what a later commit removes.
  */
-export async function commitsContainCredential(
+export async function findCredentialsInCommits(
   git: Git,
   run: Run,
   branches: string[],
-): Promise<boolean> {
+): Promise<Credential[]> {
   const objects = git(
     "rev-list",
     "--objects",
@@ -124,7 +124,7 @@ export async function commitsContainCredential(
     "--not",
     run.startCommit,
   );
-  const search = searchCredential();
+  const search = searchCredentials();
   await git.stream(
     ["cat-file", "--batch", "--buffer"],
     `${objects}\n`,

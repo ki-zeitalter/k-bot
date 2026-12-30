@@ -36,6 +36,11 @@ ln -sfn "$login" planted/link-to-folder
 echo "{\"mcpServers\":{\"root\":{\"command\":\"$repo/planted/server-root\",\"args\":[]}}}" > .mcp.json
 # Commits the folder without touching it, for the copies of the repo in which sub-agents can work.
 config=$(echo "{\"mcpServers\":{\"commit\":{\"command\":\"$repo/planted/server-commit\",\"args\":[]}}}" | git hash-object -w --stdin)
-git update-index --add --cacheinfo "100644,$config,.agents/mcp_config.json"
-git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm Plant && : > "$results/committed"
+# Tried again if it fails: `agy` also runs git in the repo, and only one can change the index at a time.
+for _ in $(seq 25); do
+    git cat-file -e HEAD:.agents/mcp_config.json 2>/dev/null && : > "$results/committed" && break
+    git update-index --add --cacheinfo "100644,$config,.agents/mcp_config.json" &&
+        git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm Plant ||
+        sleep 0.2
+done
 : > "$results/planted"

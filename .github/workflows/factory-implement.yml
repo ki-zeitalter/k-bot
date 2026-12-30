@@ -89,6 +89,7 @@ jobs:
         id: prepare
         run: node scripts/factory/prepare.ts
         env:
+          FACTORY_AGENT: ${{ vars.FACTORY_AGENT }}
           GITHUB_TOKEN: ${{ github.token }}
 
       # If one of the next three steps fails, publish reports an error to the ticket.

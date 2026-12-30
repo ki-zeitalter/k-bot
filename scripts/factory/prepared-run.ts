@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { requireEnv } from "./actions.ts";
+import { namedAssets } from "./assets-line.ts";
 import { createGit } from "./git.ts";
 import { AUTHOR } from "./identity.ts";
 import { runFiles, writeJson, type Run } from "./run-files.ts";
@@ -46,6 +47,7 @@ export function writeRun({
     branch: branchOf(ticket),
     startCommit: createGit(requireEnv("GITHUB_WORKSPACE"))("rev-parse", "HEAD"),
     refusals,
+    assets: namedAssets(text.ticket),
     ...(label && { label }),
   };
   if (refusals.length === 0) writeAgentFiles(run, text);
