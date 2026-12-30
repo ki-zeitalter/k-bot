@@ -244,7 +244,7 @@ To try it, write a small ticket and give it that label. The dashboard at <http:/
 
 Only needed for tickets with [a line `Assets:`](../software-factory.md#tickets-that-need-assets). Run the commands on the Mac, outside the Agent Dev Container, in a checkout of `main`.
 
-1. At <https://fal.ai/dashboard/keys>, create a key that only the factory uses, not the one for your interactive sessions. Give it only the `API` permissions and let it expire after at most 90 days. In the billing settings, check that automatic top-up is off.
+1. At <https://fal.ai/dashboard/keys>, create a key that only the factory's runs on the Mac use, neither the one for your interactive sessions nor the one on GitHub. Give it only the `API` permissions and let it expire after at most 90 days. In the billing settings, check that automatic top-up is off.
 2. Store the key and [the asset limit](configuration.md#the-asset-limit) for each run. The command asks for both and does not show the key:
 
    ```bash

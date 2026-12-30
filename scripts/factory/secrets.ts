@@ -60,9 +60,13 @@ const falKey = () => process.env["FACTORY_FAL_KEY"]?.trim();
  * prevents further runs until then.
  */
 export function warnAboutLeak(found: Credential[]): void {
+  // Only runs on the code owner's Mac have a login, and only there is the key in the keychain.
+  const replaceFalKey = runHasLogin()
+    ? "store a new one: node scripts/factory/fal-key.ts store"
+    : "create a new one and replace the secret FACTORY_FAL_KEY";
   if (found.includes("fal.ai key"))
     console.log(
-      `WARNING: The agent may have read the fal.ai key. Delete it now at https://fal.ai/dashboard/keys, then ${runHasLogin() ? "store a new one: node scripts/factory/fal-key.ts store" : "create a new one and replace the secret FACTORY_FAL_KEY"}`,
+      `WARNING: The agent may have read the fal.ai key. Delete it now at https://fal.ai/dashboard/keys, then ${replaceFalKey}`,
     );
   if (!found.includes("Google login")) return;
   console.log(

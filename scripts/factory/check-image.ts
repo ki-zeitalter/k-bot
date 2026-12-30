@@ -1,7 +1,8 @@
 // Checks the factory image before it gets a ticket: that no container starts without the firewall,
 // and from the inside what .devcontainer/factory/verify.sh lists, with the network access of the
-// agent that FACTORY_AGENT names, and with the asset relay if FACTORY_MAKES_ASSETS is `true`. It does not start a container for a login: there,
-// .devcontainer/factory/login/start.sh checks the protection itself, each time.
+// agent that FACTORY_AGENT names, and with the asset relay if FACTORY_MAKES_ASSETS is `true`. It does
+// not start a container for a login: there, .devcontainer/factory/login/start.sh checks the protection
+// itself, each time.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
