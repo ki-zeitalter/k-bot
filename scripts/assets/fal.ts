@@ -91,7 +91,7 @@ export function connectToFal(key: string) {
   /** Reads something about a request that fal.ai has. `isPassing` tells whether to try again. */
   async function read(
     url: string,
-    isPassing: (status: number) => boolean = (status) => status >= 500,
+    isPassing: (answer: Answer) => boolean = ({ status }) => status >= 500,
   ) {
     for (let failures = 1, pause = FIRST_PAUSE; ; failures += 1, pause *= 2) {
       const answer = await call(url);
@@ -100,7 +100,7 @@ export function connectToFal(key: string) {
           "fal.ai no longer has this request or its result.",
           false,
         );
-      if (answer.status !== 0 && !isPassing(answer.status)) return answer;
+      if (answer.status !== 0 && !isPassing(answer)) return answer;
       if (failures === MAX_FAILURES) throw new Error(describe(answer));
       await sleep(pause);
     }
@@ -132,7 +132,7 @@ export function connectToFal(key: string) {
     async send(model: string, input: JsonObject): Promise<Tracking> {
       const answer = await call(`${QUEUE}/${model}`, input);
       const { status, body, code } = answer;
-      const isRefused = status >= 400 && status <= 500;
+      const isRefused = status >= 400 && status < 500;
       if (isRefused || NOT_CONNECTED.includes(code ?? ""))
         throw new RequestFailed(describe(answer), true);
       const statusUrl = String(body["status_url"]);
@@ -165,10 +165,11 @@ export function connectToFal(key: string) {
         if (body["status"] === "COMPLETED") break;
         await sleep(pause);
       }
-      // The answer to a failed request has the status of its error.
+      // The answer to a failed request has the status and the details of its error. Without them, the
+      // error is one on the way, and does not say whether the request is billed.
       const answer = await read(
         responseUrl,
-        (status) => status >= 500 && !hasFailed,
+        ({ status, body }) => status >= 500 && !(hasFailed && body["detail"]),
       );
       const { status, body } = answer;
       if (status === 200 && !hasFailed) return body;
@@ -203,6 +204,8 @@ export function listFiles(result: JsonObject): ResultFile[] {
 
 export async function download({ name, url }: ResultFile) {
   const response = await fetch(url).catch(() => undefined);
+  if (response && [404, 410].includes(response.status))
+    throw new RequestFailed(`fal.ai no longer has ${name}.`, false);
   if (!response?.ok) throw new Error(`${name} could not be downloaded.`);
   return { name, content: new Uint8Array(await response.arrayBuffer()) };
 }

@@ -1,6 +1,6 @@
 {
   "meshy/t2.5/image-to-3d": {
-    "generator": "Meshy T2.5",
+    "name": "Meshy T2.5",
     "kind": "model",
     "maxPrice": 0.8,
     "files": ["image_url", "texture_image_url"],
@@ -9,14 +9,14 @@
     "failuresAreFree": true
   },
   "meshy/rigging": {
-    "generator": "Meshy rigging",
+    "name": "Meshy rigging",
     "kind": "model",
     "maxPrice": 0.2,
     "files": ["model_url"],
     "allowed": { "enable_animation": [false] }
   },
   "tripo3d/h3.5/image-to-3d": {
-    "generator": "Tripo H3.5",
+    "name": "Tripo H3.5",
     "kind": "model",
     "maxPrice": 0.4,
     "files": ["image_url"],
@@ -27,12 +27,13 @@
     }
   },
   "fal-ai/nano-banana-2": {
-    "generator": "Nano Banana 2",
+    "name": "Nano Banana 2",
     "kind": "image",
     "maxPrice": 0.12,
     "promptField": "prompt",
     "allowed": {
       "num_images": [1],
+      "limit_generations": [true],
       "resolution": ["0.5K", "1K", "2K"],
       "thinking_level": ["minimal"],
       "enable_web_search": [false],
@@ -41,13 +42,14 @@
     }
   },
   "fal-ai/nano-banana-2/edit": {
-    "generator": "Nano Banana 2",
+    "name": "Nano Banana 2",
     "kind": "image",
     "maxPrice": 0.12,
     "promptField": "prompt",
     "files": ["image_urls"],
     "allowed": {
       "num_images": [1],
+      "limit_generations": [true],
       "resolution": ["0.5K", "1K", "2K"],
       "thinking_level": ["minimal"],
       "enable_web_search": [false],
@@ -56,7 +58,7 @@
     }
   },
   "fal-ai/patina/material": {
-    "generator": "Patina",
+    "name": "Patina",
     "kind": "texture",
     "maxPrice": 0.09,
     "promptField": "prompt",
@@ -68,7 +70,7 @@
     }
   },
   "fal-ai/stable-audio-3/small/sfx/text-to-audio": {
-    "generator": "Stable Audio 3",
+    "name": "Stable Audio 3",
     "kind": "sound",
     "maxPrice": 0.022,
     "promptField": "prompt",
@@ -76,7 +78,7 @@
     "allowed": { "sync_mode": [false] }
   },
   "fal-ai/stable-audio-3/small/music/text-to-audio": {
-    "generator": "Stable Audio 3",
+    "name": "Stable Audio 3",
     "kind": "music",
     "maxPrice": 0.022,
     "promptField": "prompt",
@@ -84,7 +86,7 @@
     "allowed": { "sync_mode": [false] }
   },
   "fal-ai/chatterbox/text-to-speech": {
-    "generator": "Chatterbox",
+    "name": "Chatterbox",
     "kind": "sound",
     "maxPrice": 0.125,
     "promptField": "text",

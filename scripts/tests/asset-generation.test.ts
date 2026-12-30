@@ -103,6 +103,7 @@ describe("generating an asset", { concurrent: true }, () => {
 
   test.for<[string, string[], string]>([
     ["settings that raise the price", ["num_images=4"], "num_images"],
+    ["more images than one", ["limit_generations=false"], "limit_generations"],
     ["links", ["image=https://example.com/a.png"], "--file"],
     ["links inside of lists", ['history=[{"a":"http://b.c/d"}]'], "--file"],
     ["embedded files", ["image=data:image/png;base64,AA"], "--file"],
@@ -168,7 +169,7 @@ describe("the price of a request", { concurrent: true }, () => {
 
   test("must be known", async ({ project, fal }) => {
     project.write(MODEL_LIST, {
-      [IMAGES]: { generator: "Images", kind: "image", promptField: "prompt" },
+      [IMAGES]: { name: "Images", kind: "image", promptField: "prompt" },
     });
     const { status, output } = await image(project);
     expect(status).toBe(1);
@@ -313,6 +314,21 @@ describe("generating from files", { concurrent: true }, () => {
     });
   });
 
+  test("sends a model inside the request", async ({ project, fal }) => {
+    project.write("android.glb", "glTF");
+    fal.result.body = { rigged_character_glb: { url: "<file:rigged.glb>" } };
+    const { status } = await project.run(
+      "generate",
+      "android",
+      "--model=meshy/rigging",
+      "--file=model_url=android.glb",
+    );
+    expect(status).toBe(0);
+    expect(fal.sent[0]?.input).toEqual({
+      model_url: "data:model/gltf-binary;base64,Z2xURg==",
+    });
+  });
+
   test("sends several files for a setting that takes several", async ({
     project,
     fal,
@@ -451,8 +467,29 @@ describe("a failed request", { concurrent: true }, () => {
     expect(project.has("assets/supply-crate/asset.json")).toBe(false);
   });
 
+  test("stays booked if the answer does not say who failed", async ({
+    project,
+    fal,
+  }) => {
+    fal.result = { status: 502, body: {} };
+    const { status, output } = await image(project);
+    expect(status).toBe(1);
+    expect(output).toContain("Run the same command again");
+    expect(output).toContain("Spent on the branch crate: $0.12");
+  });
+
+  test("stays booked if fal.ai fails while it takes the request", async ({
+    project,
+    fal,
+  }) => {
+    fal.submitAnswer = { status: 500, body: { detail: "Broken" } };
+    const { status, output } = await image(project);
+    expect(status).toBe(1);
+    expect(output).toContain("Spent on the branch crate: $0.12");
+  });
+
   test("can be sent again", async ({ project, fal }) => {
-    fal.result = { status: 500, body: {} };
+    fal.result = { status: 500, body: { detail: "Broken" } };
     await image(project);
     fal.result = { status: 200, body: IMAGE_RESULT };
     expect((await image(project)).status).toBe(0);
@@ -543,6 +580,34 @@ describe("an interrupted request", { concurrent: true }, () => {
     expect(again.output).toContain("Spent on the branch crate: $0.24");
   });
 
+  test("is resumed with --again, too, if fal.ai has it", async ({
+    project,
+    fal,
+  }) => {
+    fal.filesFail = true;
+    await image(project);
+    fal.filesFail = false;
+    const { status, output } = await image(project, "A crate", "--again");
+    expect(status).toBe(0);
+    expect(output).toContain("Spent on the branch crate: $0.12");
+    expect(fal.sent).toHaveLength(1);
+  });
+
+  test("still needs --again after --again was refused at the limit", async ({
+    project,
+    fal,
+  }) => {
+    project.write(".config/fal/limits.json", { default: 0.12, branches: {} });
+    fal.submitAnswer = "cut off";
+    await image(project);
+    fal.submitAnswer = undefined;
+    const refused = await image(project, "A crate", "--again");
+    expect(refused.output).toContain("exceed the limit");
+    project.write(".config/fal/limits.json", { default: 1, branches: {} });
+    expect((await image(project)).output).toContain("add --again");
+    expect(fal.sent).toHaveLength(1);
+  });
+
   test("is given up if fal.ai no longer has its result", async ({
     project,
     fal,
@@ -561,7 +626,7 @@ describe("the model list", { concurrent: true }, () => {
   test("holds every generator of the spec with a maximum price", () => {
     const list: unknown = JSON.parse(readFileSync(MODEL_LIST, "utf8"));
     const generators = Object.values(asObject(list)).map(asObject);
-    expect(new Set(generators.map(({ generator }) => generator))).toEqual(
+    expect(new Set(generators.map(({ name }) => name))).toEqual(
       new Set([
         "Meshy T2.5",
         "Meshy rigging",

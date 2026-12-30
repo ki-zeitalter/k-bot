@@ -5,7 +5,8 @@ import { asObject, isObject, type JsonObject } from "../factory/json-files.ts";
 import type { AssetData } from "./asset-data.ts";
 
 export type Generator = {
-  generator: string;
+  /** As `asset.json` names it. */
+  name: string;
   /** What it makes. */
   kind: AssetData["kind"];
   /** In US dollars, for a request with the allowed settings. */
@@ -25,7 +26,7 @@ const LIST_FILE = "scripts/assets/generators.json";
 
 const isGenerator = (value: unknown): value is Generator =>
   // The rest is written by us, and protected from others.
-  isObject(value) && typeof value["generator"] === "string";
+  isObject(value) && typeof value["name"] === "string";
 
 export function findGenerator(model: string): Generator {
   const list = asObject(JSON.parse(readFileSync(LIST_FILE, "utf8")));

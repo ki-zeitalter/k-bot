@@ -5,11 +5,13 @@ import { DatabaseSync } from "node:sqlite";
 import type { Tracking } from "./fal.ts";
 
 /** `price` and `limit`, that of the branch, are in millionths of a dollar. */
-export type Request = {
+export type Booking = {
   branch: string;
   fingerprint: string;
   price: number;
   limit: number;
+  /** An unfinished request that fal.ai may have or not. Both stay booked. */
+  replaces?: number | undefined;
 };
 
 /** Amounts are whole millionths of a dollar, so that sums are exact. */
@@ -89,11 +91,17 @@ export function openSpending(file: string) {
       fingerprint,
       price,
       limit,
-    }: Request): number | undefined =>
+      replaces,
+    }: Booking): number | undefined =>
       exclusively(() => {
+        if (spentOn(branch) + price > limit) return undefined;
+        // Unless fal.ai has confirmed it meanwhile
+        if (replaces !== undefined)
+          db.prepare(
+            "UPDATE requests SET state = 'closed' WHERE id = ? AND state = 'sending'",
+          ).run(replaces);
         if (findUnfinished(branch, fingerprint))
           throw new Error("Another process is sending the same request.");
-        if (spentOn(branch) + price > limit) return undefined;
         const { lastInsertRowid } = db
           .prepare(
             "INSERT INTO requests (branch, fingerprint, micros, state, created_at) VALUES (?, ?, ?, 'sending', ?)",

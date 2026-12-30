@@ -15,7 +15,7 @@ import { ASSETS, DATA_FILE } from "./asset-folders.ts";
 
 const OUR_LICENCE = "CC BY-NC-SA 4.0";
 
-const dataFile = (asset: string) => join(ASSETS, asset, DATA_FILE);
+export const dataFile = (asset: string) => join(ASSETS, asset, DATA_FILE);
 
 /** `supply-crate` becomes "Supply crate". */
 const titleOf = (asset: string) =>

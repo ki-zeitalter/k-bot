@@ -10,7 +10,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { Step } from "./asset-data.ts";
-import { readRecord, recordSteps, saveSteps } from "./asset-steps.ts";
+import { dataFile, readRecord, recordSteps, saveSteps } from "./asset-steps.ts";
 import { runCommand, UsageError } from "./command.ts";
 import { readKey, readLimit, SPENDING_FILE } from "./fal-config.ts";
 import {
@@ -188,7 +188,7 @@ function saveResult(
     console.log(`Saved ${join(folder, name)}`);
   }
   const step: Step = {
-    generator: generator.generator,
+    generator: generator.name,
     model,
     date: new Date().toISOString().slice(0, 10),
     prompt,
@@ -197,8 +197,7 @@ function saveResult(
   const steps = [...earlierSteps, step];
   saveSteps(folder, steps);
   const problems = recordSteps(asset, generator.kind, steps);
-  for (const problem of problems)
-    console.log(`assets/${asset}/asset.json: ${problem}`);
+  for (const problem of problems) console.log(`${dataFile(asset)}: ${problem}`);
 }
 
 type Spending = ReturnType<typeof openSpending>;
@@ -209,6 +208,7 @@ async function bookAndSend(
   branch: string,
   fal: Fal,
   spending: Spending,
+  replaces?: number,
 ): Promise<Required<Unfinished>> {
   const limit = toMicros(readLimit(branch));
   const { micros, isEstimate } = await findPrice(fal, request);
@@ -218,6 +218,7 @@ async function bookAndSend(
     fingerprint: fingerprintOf(request),
     price: micros,
     limit,
+    replaces,
   });
   if (id === undefined)
     throw new Error(
@@ -274,18 +275,14 @@ await runCommand(USAGE, async () => {
       `${path}: unknown how it was made. If it was generated, add its steps to asset.json yourself.`,
     );
   try {
-    let unfinished = spending.findUnfinished(branch, fingerprintOf(request));
-    if (unfinished && request.again) {
-      spending.giveUp(unfinished.id, false);
-      unfinished = undefined;
-    }
-    if (unfinished && !unfinished.tracking)
+    const unfinished = spending.findUnfinished(branch, fingerprintOf(request));
+    if (unfinished && !unfinished.tracking && !request.again)
       throw new Error(
         "The same request was interrupted while it was sent, or another process is sending it. fal.ai may have it, so it stays booked. To send and pay it again, add --again.",
       );
     const sent = unfinished?.tracking
       ? { id: unfinished.id, tracking: unfinished.tracking }
-      : await bookAndSend(request, branch, fal, spending);
+      : await bookAndSend(request, branch, fal, spending, unfinished?.id);
     await finish(request, sent, fal, spending);
   } finally {
     console.log(
