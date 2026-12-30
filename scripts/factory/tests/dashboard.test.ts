@@ -224,6 +224,18 @@ test("what the agent does can be seen while it works", async () => {
   ]);
 });
 
+test("a run that was seen before it had written anything is shown once it has", async () => {
+  const startedAt = new Date().toISOString();
+  const id = `30-${startedAt.replaceAll(/[:.]/g, "-")}`;
+  const { state, write } = await openDashboard({ [id]: {} });
+  write("lock", String(process.pid));
+  expect((await state()).runs).toEqual([]);
+
+  const record = { ticket: 30, title: "Jump", pid: process.pid, startedAt };
+  write(`runs/${id}/record.json`, JSON.stringify(record));
+  expect((await state()).runs).toMatchObject([{ status: "Preparing" }]);
+});
+
 test("a command that failed is marked, with its output", async () => {
   const { run } = await openDashboard({
     [ID]: {

@@ -1,15 +1,11 @@
 // What a run on the code owner's Mac writes down about itself in its folder, for the dashboard. The
 // container cannot see these files.
-import {
-  appendFileSync,
-  existsSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { MAC_HOME } from "./mac-lock.ts";
+import { replaceFile } from "./replace-file.ts";
 
 /** Has a folder for each run, named `<ticket>-<time>`. */
 export const RUNS = join(MAC_HOME, "runs");
@@ -70,7 +66,7 @@ export function createRunLog(folder: string, ticket: number) {
   };
   const update = (more: Partial<RunRecord>) => {
     record = { ...record, ...more };
-    writeFileSync(recordFile(folder), JSON.stringify(record));
+    replaceFile(recordFile(folder), JSON.stringify(record));
   };
   const add = (line: string) =>
     appendFileSync(

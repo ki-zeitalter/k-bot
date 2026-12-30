@@ -96,23 +96,34 @@ type Facts = {
   folder: string;
   record: RunRecord;
   isRunning: boolean;
+  /** Whether nothing about it changes any more. */
+  isFinal: boolean;
   log: LogLine[];
   agentRun: AgentRun | undefined;
 };
+
+/** A run writes its record much sooner. */
+const NEW_MS = 60_000;
 
 function readFacts(id: string): Facts | undefined {
   const name = parseName(id);
   const folder = join(RUNS, id);
   if (!name || !existsSync(folder)) return undefined;
+  // In this order: a program that has ended by now has already written down how the run ended.
+  const running = runningPid();
   const record = readRecord(folder);
   const isRunning =
-    record !== undefined && !record.end && record.pid === runningPid();
+    record !== undefined && !record.end && record.pid === running;
   const log = readLog(folder);
   return {
     id,
     folder,
     record: record ?? reconstructRecord(folder, name),
     isRunning,
+    // Without a record, it is old, or has just got its folder.
+    isFinal: record
+      ? record.end !== undefined
+      : Date.now() - Date.parse(name.time) > NEW_MS,
     log: record ? log : readOldLog(name.ticket, name.time),
     agentRun: readJson(filesOf(folder).agentRun),
   };
@@ -442,7 +453,7 @@ function readKnown(id: string): Known | undefined {
     isRun: endOf(facts) !== "not started",
     quota: findQuota(facts),
   };
-  if (!facts.isRunning) ended.set(id, read);
+  if (facts.isFinal) ended.set(id, read);
   return read;
 }
 
