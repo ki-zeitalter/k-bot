@@ -15,7 +15,7 @@
     "format:check": "prettier --check .",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
-    "typecheck": "tsc -p src && tsc -p src/simulation && tsc -p e2e && tsc -p .",
+    "typecheck": "tsc -p src && tsc -p src/simulation && tsc -p e2e && tsc -p scripts/factory/dashboard/page && tsc -p .",
     "test": "vitest run",
     "test:e2e": "npm run build:test && playwright test",
     "screenshot": "npm run build:test && node e2e/screenshot.ts",

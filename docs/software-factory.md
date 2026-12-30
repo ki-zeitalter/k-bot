@@ -48,7 +48,7 @@ Google asks for an API key for runs that nobody starts by hand. You start each r
 2. **Read it on GitHub**, and its parent if it has one.
 3. **Check that the factory may build it.** If it needs a file from [What agents may not change](#what-agents-may-not-change), give it the label `interactive-only` and build it in an interactive session.
 4. **Apply one of the two labels.** This is your approval.
-5. **Wait for the PR or a comment** by `k-bot-factory`. The label is then gone.
+5. **Wait for the PR or a comment** by `k-bot-factory`. The label is then gone. On the Mac, [the dashboard](software-factory/operation.md#the-dashboard) shows what the agent is doing.
 6. **Review the PR and merge it.** If there is a comment instead, it says what to do.
 
 ### Rules for humans

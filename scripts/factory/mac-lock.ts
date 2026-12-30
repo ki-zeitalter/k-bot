@@ -33,6 +33,17 @@ function create(file: string): boolean {
   }
 }
 
+/** The program that has the lock, if it is still running. */
+export function runningPid(): number | undefined {
+  try {
+    const pid = Number(readFileSync(LOCK, "utf8"));
+    return pid > 0 && isRunning(pid) ? pid : undefined;
+  } catch {
+    // There is no lock.
+    return undefined;
+  }
+}
+
 /** Fails if the lock belongs to a program that is still running. */
 function requireLeftBehind(): void {
   const pid = Number(readFileSync(LOCK, "utf8"));

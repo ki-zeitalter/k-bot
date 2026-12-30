@@ -4,7 +4,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { writeBashScript } from "./bash-script.ts";
 import type { Factory } from "./factory.ts";
 
@@ -15,13 +15,27 @@ const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
 });
 
+/** Sends a signal to a process group; 0 only asks. Returns whether there still was a program in it. */
+function signalGroup(group: number, signal: "SIGTERM" | 0): boolean {
+  try {
+    process.kill(-group, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Starts a script of the factory. */
 export function start(
   script: string,
   args: string[],
   env: Record<string, string>,
 ) {
-  const child = spawn(process.execPath, [script, ...args], { env });
+  const child = spawn(process.execPath, [script, ...args], {
+    env,
+    // A process group of its own, as macOS gives a service.
+    detached: true,
+  });
   let output = "";
   child.stdout.on("data", (chunk) => (output += String(chunk)));
   child.stderr.on("data", (chunk) => (output += String(chunk)));
@@ -29,7 +43,16 @@ export function start(
     child.on("error", reject);
     child.on("close", (status) => resolve(status ?? 1));
   });
-  return { child, ended, output: () => output };
+  /**
+   * Ends it with all programs that it has started, and waits for that. Otherwise, for example a `git`
+   * that outlives it could still write into a folder that the test deletes.
+   */
+  const stop = async () => {
+    const { pid } = child;
+    if (!pid || !signalGroup(pid, "SIGTERM")) return;
+    await vi.waitUntil(() => !signalGroup(pid, 0), { timeout: 10_000 });
+  };
+  return { child, ended, stop, output: () => output };
 }
 
 /** The environment of the Mac, with the App's key in its keychain. */

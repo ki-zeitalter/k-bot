@@ -4,7 +4,8 @@
 //   node scripts/factory/watch-tickets.ts uninstall   ends it, with a run that is going on
 //
 // macOS runs it with `run`, from a clone of `main` of its own, so that it does not depend on what the
-// code owner has checked out. It follows `main` by itself. The work is done by build-ticket.ts.
+// code owner has checked out. It follows `main` by itself. The work is done by build-ticket.ts, and
+// dashboard/ shows it.
 import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
@@ -19,6 +20,9 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { MAC_LABEL } from "./actions.ts";
+import { DASHBOARD_URL } from "./dashboard/address.ts";
+import { listRuns } from "./dashboard/runs.ts";
+import { startDashboard } from "./dashboard/start.ts";
 import { createGit } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import { ENGINE } from "./image.ts";
@@ -30,20 +34,29 @@ import {
   setVariables,
   usesImage,
 } from "./mac.ts";
+import { LOGS, writeStatus, type ServiceStatus } from "./service-status.ts";
 
 const SERVICE = "k-bot-factory";
 const CLONE = join(MAC_HOME, "main");
-const LOGS = join(MAC_HOME, "logs");
 const PLIST = join(homedir(), "Library", "LaunchAgents", `${SERVICE}.plist`);
 
 const POLL_MS = Number(process.env["FACTORY_TEST_POLL_MS"] ?? 60_000);
 /** After a run that could not start, for example because the quota is used up. */
 const RETRY_MS = 30 * POLL_MS;
+/** How often it looks for a new `main` while no ticket waits. */
+const UPDATE_MS = 10 * POLL_MS;
 /** A token of the App lasts an hour. */
 const TOKEN_MS = 50 * 60_000;
 
 function log(text: string): void {
   console.log(`${new Date().toISOString()} ${text}`);
+}
+
+let serviceStatus: ServiceStatus = { waiting: [] };
+
+function setStatus(more: Partial<ServiceStatus>): void {
+  serviceStatus = { ...serviceStatus, ...more };
+  writeStatus(serviceStatus);
 }
 
 /** Shows a message on the Mac, because nobody reads the log. */
@@ -79,11 +92,19 @@ function startEngine(): void {
   if (!engineAnswers()) throw new Error(`${ENGINE} is not running.`);
 }
 
-/** Builds one ticket, with a log of its own. Returns whether the run ended as it should. */
-async function build(ticket: number): Promise<boolean> {
+type Build = {
+  /** Whether the run ended as it should. */
+  isDone: boolean;
+  /** File in `LOGS`. */
+  log: string;
+};
+
+/** Builds one ticket, with a log of its own. */
+async function build(ticket: number): Promise<Build> {
   mkdirSync(LOGS, { recursive: true, mode: 0o700 });
   const time = new Date().toISOString().replaceAll(/[:.]/g, "-");
-  const file = join(LOGS, `${ticket}-${time}.log`);
+  const name = `${ticket}-${time}.log`;
+  const file = join(LOGS, name);
   log(`Building ticket #${ticket}. Log: ${file}`);
   const output = openSync(file, "w", 0o600);
   try {
@@ -96,11 +117,11 @@ async function build(ticket: number): Promise<boolean> {
       ],
       { stdio: ["ignore", output, output] },
     );
-    const status = await new Promise((resolve, reject) => {
+    const exitCode = await new Promise((resolve, reject) => {
       child.on("error", reject);
       child.on("exit", resolve);
     });
-    return status === 0;
+    return { isDone: exitCode === 0, log: name };
   } finally {
     closeSync(output);
   }
@@ -112,11 +133,20 @@ async function build(ticket: number): Promise<boolean> {
  */
 async function findLabelled(
   github: GitHub,
-  listed: number[],
+  listed: { number: number }[],
 ): Promise<number | undefined> {
-  for (const ticket of listed)
-    if ((await github.labels(ticket)).includes(MAC_LABEL)) return ticket;
+  for (const { number } of listed)
+    if ((await github.labels(number)).includes(MAC_LABEL)) return number;
   return undefined;
+}
+
+/** Says how the run of a ticket ended, so that the code owner knows when there is a PR to review. */
+function reportEnd(ticket: number): void {
+  const run = listRuns().runs.find((other) => other.ticket === ticket);
+  const result = run
+    ? `${run.title}: ${run.status}.${run.pullRequest ? "" : " There is no PR."}`
+    : "The ticket says how it ended.";
+  notify(`Ticket #${ticket} is done. ${result}`);
 }
 
 function createConnection(): () => Promise<GitHub> {
@@ -136,7 +166,60 @@ async function watch(): Promise<void> {
   // It resets this folder, so it must never be one in which somebody works.
   if (LOCAL_REPO !== CLONE)
     throw new Error("Start it with `watch-tickets.ts install`.");
+  // Not what it was doing before a restart.
+  setStatus({});
+  const dashboard = startDashboard({
+    retryMs: POLL_MS / 6,
+    onFailure: () =>
+      notify(
+        `The dashboard does not start. The factory works without it. The reason is in ${join(MAC_HOME, "watch.log")}.`,
+      ),
+  });
+  try {
+    await work();
+  } finally {
+    dashboard.stop();
+  }
+}
+
+/** The tickets that have the label, for the dashboard, too. */
+async function askForTickets(github: GitHub, building?: number) {
+  const listed = await github.ticketsWith(MAC_LABEL);
+  setStatus({
+    checkedAt: new Date().toISOString(),
+    waiting: listed.filter(({ number }) => number !== building),
+  });
+  return listed;
+}
+
+/** Builds a ticket and keeps the dashboard up to date meanwhile. */
+async function buildAndWatch(
+  ticket: number,
+  connect: () => Promise<GitHub>,
+): Promise<Build> {
+  setStatus({
+    building: ticket,
+    problem: undefined,
+    waiting: serviceStatus.waiting.filter(({ number }) => number !== ticket),
+  });
+  const timer = setInterval(() => {
+    connect()
+      .then((github) => askForTickets(github, ticket))
+      // The dashboard shows how old the last answer is.
+      .catch(() => {});
+  }, POLL_MS);
+  try {
+    return await build(ticket);
+  } finally {
+    clearInterval(timer);
+    setStatus({ building: undefined });
+  }
+}
+
+/** Looks for tickets and builds them, until there is a new version. */
+async function work(): Promise<void> {
   const connect = createConnection();
+  let updatedAt = Date.now();
   let problem = "";
   /** Tells the code owner once, not again and again while it lasts. */
   const report = (text: string) => {
@@ -148,28 +231,45 @@ async function watch(): Promise<void> {
     let waitMs = POLL_MS;
     try {
       const github = await connect();
-      const listed = await github.ticketsWith(MAC_LABEL);
-      if (listed.length > 0) {
+      const listed = await askForTickets(github);
+      if (listed.length > 0 || Date.now() - updatedAt > UPDATE_MS) {
         if (updateClone()) return log("There is a new version of main.");
-        startEngine();
+        updatedAt = Date.now();
       }
+      if (listed.length > 0) startEngine();
+      setStatus({ problem: undefined });
       // Only now, because the label may have been removed in the meantime.
       const ticket = await findLabelled(github, listed);
       if (ticket !== undefined) {
-        if (await build(ticket)) {
-          log(`Ticket #${ticket} is done.`);
+        const { isDone, log: name } = await buildAndWatch(ticket, connect);
+        if (isDone) {
+          reportEnd(ticket);
           problem = "";
           waitMs = 0;
         } else {
           report(
-            `Ticket #${ticket} could not be built. The reason is in ${LOGS}. The factory tries again every half hour.`,
+            `Ticket #${ticket} could not be built. The reason is at ${DASHBOARD_URL}. The factory tries again every half hour.`,
           );
           waitMs = RETRY_MS;
+          setStatus({
+            problem: {
+              text: `Ticket #${ticket} could not be built.`,
+              log: name,
+              retryAt: new Date(Date.now() + waitMs).toISOString(),
+            },
+          });
         }
       }
     } catch (error) {
       // For example, there is no network. The next round may work.
-      report(error instanceof Error ? error.message : String(error));
+      const text = error instanceof Error ? error.message : String(error);
+      report(text);
+      setStatus({
+        problem: {
+          text,
+          retryAt: new Date(Date.now() + waitMs).toISOString(),
+        },
+      });
     }
     await sleep(waitMs);
   }
@@ -241,7 +341,7 @@ async function install(): Promise<void> {
     if (error) throw new Error("This works only on a Mac.");
     if (status === 0) {
       console.log(
-        `The factory now builds tickets with the label ${MAC_LABEL}, also after a restart.`,
+        `The factory now builds tickets with the label ${MAC_LABEL}, also after a restart.\nThe dashboard is at ${DASHBOARD_URL}`,
       );
       return;
     }

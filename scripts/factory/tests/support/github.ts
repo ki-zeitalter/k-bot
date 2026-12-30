@@ -253,7 +253,10 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
             ([number, names]) =>
               names.includes(label) || state.listedWithoutLabel.has(number),
           )
-          .map(([number]) => ({ number }));
+          .map(([number]) => ({
+            number,
+            title: state.tickets.get(number)?.title,
+          }));
         // GitHub lists PRs, too.
         return {
           status: 200,

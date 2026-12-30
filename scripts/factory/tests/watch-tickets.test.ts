@@ -1,6 +1,7 @@
 // Tickets that the code owner's Mac builds by itself once they have the label.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test, vi } from "vitest";
@@ -31,7 +32,10 @@ function addTicket(factory: Factory, number: number, more: Partial<Ticket>) {
 }
 
 /** Starts the program as macOS does, from its own clone of `main`. */
-async function startWatching(factory: Factory) {
+async function startWatching(
+  factory: Factory,
+  variables: Record<string, string> = {},
+) {
   const home = join(factory.baseEnv.HOME, ".k-bot-factory");
   const clone = join(home, "main");
   execFileSync("git", ["clone", "--quiet", factory.remote, clone]);
@@ -40,8 +44,11 @@ async function startWatching(factory: Factory) {
     ...env,
     FACTORY_TEST_REPO: clone,
     FACTORY_TEST_POLL_MS: "100",
+    // Any free one, because tests run at the same time.
+    FACTORY_TEST_DASHBOARD_PORT: "0",
+    ...variables,
   });
-  onTestFinished(() => void program.child.kill());
+  onTestFinished(program.stop);
   const notifications = () => {
     const file = join(factory.root, "notifications");
     return existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -211,7 +218,10 @@ test("a built ticket that GitHub still lists is not started again, and does not 
   });
 
   expect(output().split("Building ticket #30")).toHaveLength(2);
-  expect(notifications()).toBe("");
+  expect(notifications().trim().split("\n")).toEqual([
+    "Ticket #30 is done. Make it jump: PR ready.",
+    "Ticket #31 is done. Make it jump: PR ready.",
+  ]);
   expect(factory.github.pullRequests).toHaveLength(2);
 });
 
@@ -225,6 +235,41 @@ test("it ends when main has changed, so that macOS starts the new version", asyn
   expect(await ended).toBe(0);
   expect(existsSync(join(home, "main", "new.txt"))).toBe(true);
   expect(hasLabel(factory, 30)).toBe(true);
+});
+
+test("a new version is also started while no ticket waits", async () => {
+  const factory = await createFactory();
+  const { ended, output } = await startWatching(factory);
+  await vi.waitUntil(() => output().includes("Waiting for tickets"));
+  factory.push({ "new.txt": "new\n" });
+
+  expect(await ended).toBe(0);
+  expect(output()).toContain("There is a new version of main.");
+});
+
+test("a ticket is built without the dashboard, too, and the Mac says once that it is missing", async () => {
+  const factory = await createFactory();
+  const other = createServer();
+  await new Promise<void>((resolve) => {
+    other.listen(0, "127.0.0.1", resolve);
+  });
+  onTestFinished(() => void other.close());
+  const address = other.address();
+  const port = typeof address === "object" ? address?.port : undefined;
+  const { output, notifications } = await startWatching(factory, {
+    FACTORY_TEST_DASHBOARD_PORT: String(port),
+  });
+  await vi.waitUntil(
+    () => output().split("The dashboard did not start").length > 5,
+    { timeout: 50_000 },
+  );
+  addTicket(factory, 30, {});
+  await vi.waitUntil(() => output().includes("#30 is done"), {
+    timeout: 50_000,
+  });
+
+  expect(notifications().split("The dashboard does not start")).toHaveLength(2);
+  expect(factory.github.pullRequests).toHaveLength(1);
 });
 
 test("it does not work in a folder that is not its own", async () => {

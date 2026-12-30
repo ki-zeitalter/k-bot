@@ -15,10 +15,24 @@ To cancel a run, open it and click **Cancel workflow**. Nothing is published the
 
 ## Runs on the Mac
 
-A service of macOS looks for open tickets with the label `factory:implement-mac` while you are logged in and the Mac is awake. During a run, it keeps the Mac from falling asleep by itself, but not if you close the lid. It works from its own copy of `main`, so what you have checked out does not matter.
+A service of macOS looks for open tickets with the label `factory:implement-mac` while you are logged in and the Mac is awake. During a run, it keeps the Mac from falling asleep by itself, but not if you close the lid. It works from its own copy of `main`, so what you have checked out does not matter. While no ticket waits, it looks for a new `main` every ten minutes and restarts itself with it.
 
 - **A ticket waits with its label** while the Mac is asleep or switched off, and if a run cannot start, for example because the quota is used up. The Mac then shows a message and tries again every half hour. To stop waiting, remove the label.
 - **A run whose agent has started is never repeated by itself.** It removes the label and explains on the ticket why there is no PR.
+
+### The dashboard
+
+While the service is installed, <http://localhost:4747> shows what it is doing. The page follows a run by itself; there is nothing to reload.
+
+- **At the top**: what the service is working on, when it last got an answer from GitHub, and how much quota was left when a run last checked it. If a ticket cannot be built, the reason and the time of the next try are here, too.
+- **On the left**: tickets that wait with their label, and all runs whose folder still exists, also those started by command.
+- **On the right**: the stages of the selected run and what the agent does: its messages, the commands with their output, and the files that it reads and writes. `agy` does not report what it thinks, nor what it writes into a file. **Raw log** has everything as text.
+
+Only this Mac can open the page. It shows things, but cannot start or cancel anything. The Google login is hidden if it appears in a text.
+
+At the end of each run that a label started, the Mac also shows a message.
+
+### Commands and files
 
 Run the commands in a checkout of `main`, outside the Agent Dev Container:
 
@@ -33,14 +47,15 @@ Run the commands in a checkout of `main`, outside the Agent Dev Container:
 
 The files of the factory are in `~/.k-bot-factory`:
 
-| Path                    | Content                                                                                       |
-| ----------------------- | --------------------------------------------------------------------------------------------- |
-| `watch.log`             | What the service does. To follow it: `tail -f ~/.k-bot-factory/watch.log`                     |
-| `logs/`                 | The log of each run that a label started                                                      |
-| `runs/`                 | A folder for each run. `run/attachments/` in it has the transcript and refused changes        |
-| `main/`                 | The service's copy of `main`. Do not work in it: changes are lost                             |
-| `started/`              | For which label a ticket was last started, so that no label starts the agent twice            |
-| `login-may-have-leaked` | Is there only after a run found the login in its results. `google-login.ts revoke` removes it |
+| Path                    | Content                                                                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `watch.log`             | What the service does. To follow it: `tail -f ~/.k-bot-factory/watch.log`                                                                               |
+| `logs/`                 | The log of each run that a label started                                                                                                                |
+| `runs/`                 | A folder for each run and each attempt to start one. `log.jsonl` in it has the output with times, `run/attachments/` the transcript and refused changes |
+| `main/`                 | The service's copy of `main`. Do not work in it: changes are lost                                                                                       |
+| `status.json`           | What the service is doing now, for the dashboard                                                                                                        |
+| `started/`              | For which label a ticket was last started, so that no label starts the agent twice                                                                      |
+| `login-may-have-leaked` | Is there only after a run found the login in its results. `google-login.ts revoke` removes it                                                           |
 
 Nothing is deleted by itself. Remove old folders in `runs/` and files in `logs/` when you no longer need them.
 
@@ -52,20 +67,21 @@ Ctrl-C cancels the run. Until the agent and the checks have ended, nothing is pu
 
 ## Troubleshooting
 
-**On the Mac**, look at the end of `watch.log` first, then at the newest file in `logs/`.
+**On the Mac**, look at [the dashboard](#the-dashboard) first. If it does not say enough, look at the end of `watch.log`, then at the newest file in `logs/`.
 
-| What you see                                                 | What it means and what to do                                                                                                                                                                                                              |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Nothing happens, and `watch.log` does not mention the ticket | The label is not `factory:implement-mac`, the ticket is closed, or the Mac was asleep. While the service waits, it writes nothing. If no run is going on, run `install` again: `watch.log` must then get a new line "Waiting for tickets" |
-| "could not be built"                                         | The run did not start, or its result could not be published. The log of the run says why. If the ticket still has its label, the Mac tries again every half hour                                                                          |
-| "The quota is used up"                                       | Before the agent has started, the ticket keeps its label and is built later. During a run, the outcome is `limit reached`: apply the label again later. For the paid API, replace the label by `factory:implement`                        |
-| "has AI credits, which a run could spend"                    | Runs are possible only without credits, because `agy` does not say whether it would spend them                                                                                                                                            |
-| "There is no login that gives access"                        | Run `google-login.ts sign-in`. If it says that there already is a login, run `revoke` first                                                                                                                                               |
-| "podman is not running", "does not answer"                   | The service starts Podman's machine by itself. If that fails, try `podman machine start` in a terminal and read its message                                                                                                               |
-| "Another run is still going on"                              | Only one run, sign-in or check at a time is possible. Wait until it has ended                                                                                                                                                             |
-| "The key of the GitHub App could not be read"                | Unlock the keychain and allow `security` to use the item `k-bot-factory-app`. If the item is missing, store the key again: [step 8](setup.md#8-set-up-the-mac)                                                                            |
-| "An earlier run found the Google login in its results"       | See [If the Google login may have leaked](#if-the-google-login-may-have-leaked)                                                                                                                                                           |
-| The ticket says that the run broke off                       | The Mac was switched off or the service ended during the run. Apply the label again                                                                                                                                                       |
+| What you see                                                 | What it means and what to do                                                                                                                                                                                                                      |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing happens, and `watch.log` does not mention the ticket | The label is not `factory:implement-mac`, the ticket is closed, or the Mac was asleep. The dashboard says when the service last asked GitHub: if that is more than two minutes ago, and it shows neither a run nor a problem, run `install` again |
+| The dashboard does not open                                  | The service is not installed or has just restarted, or another program uses port 4747: `watch.log` then says "The dashboard did not start". Runs go on without it                                                                                 |
+| "could not be built"                                         | The run did not start, or its result could not be published. The log of the run says why. If the ticket still has its label, the Mac tries again every half hour                                                                                  |
+| "The quota is used up"                                       | Before the agent has started, the ticket keeps its label and is built later. During a run, the outcome is `limit reached`: apply the label again later. For the paid API, replace the label by `factory:implement`                                |
+| "has AI credits, which a run could spend"                    | Runs are possible only without credits, because `agy` does not say whether it would spend them                                                                                                                                                    |
+| "There is no login that gives access"                        | Run `google-login.ts sign-in`. If it says that there already is a login, run `revoke` first                                                                                                                                                       |
+| "podman is not running", "does not answer"                   | The service starts Podman's machine by itself. If that fails, try `podman machine start` in a terminal and read its message                                                                                                                       |
+| "Another run is still going on"                              | Only one run, sign-in or check at a time is possible. Wait until it has ended                                                                                                                                                                     |
+| "The key of the GitHub App could not be read"                | Unlock the keychain and allow `security` to use the item `k-bot-factory-app`. If the item is missing, store the key again: [step 8](setup.md#8-set-up-the-mac)                                                                                    |
+| "An earlier run found the Google login in its results"       | See [If the Google login may have leaked](#if-the-google-login-may-have-leaked)                                                                                                                                                                   |
+| The ticket says that the run broke off                       | The Mac was switched off or the service ended during the run. Apply the label again                                                                                                                                                               |
 
 **On GitHub**, look at the log of the run under **Actions**.
 

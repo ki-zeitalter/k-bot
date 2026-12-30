@@ -4,6 +4,8 @@ A browser game rendered in 3D. This glossary fixes the terms used in its code, i
 
 ## Language
 
+### Game
+
 **Simulation**:
 The game's state and the rules that change it, independent of how the game is displayed or controlled.
 _Avoid_: Game logic, engine, model, world
@@ -27,3 +29,13 @@ _Avoid_: Audio
 **Asset**:
 A model, texture, image, sound or video that the game shows or plays, whether generated or handmade. Reference images and raw generator output are only material for making one.
 _Avoid_: Resource, media, sample
+
+### Software factory
+
+**Ticket**:
+A GitHub issue that describes work to be done, by a person or by the software factory.
+_Avoid_: Task, job, story
+
+**Run**:
+One pass of the software factory over a **Ticket**, which ends with a PR or a comment there unless it breaks off. A Ticket can have several Runs, and one that still waits to be started has none.
+_Avoid_: Build, job, execution
