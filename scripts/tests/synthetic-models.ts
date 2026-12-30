@@ -90,6 +90,10 @@ export type ModelOptions = {
   jointSets?: number;
   /** Tangents, as generators deliver them. */
   tangents?: boolean;
+  /** One of the tangents has no length, as riggers deliver them. */
+  emptyTangent?: boolean;
+  /** With a normal map, without which tangents are unused. */
+  normalMap?: boolean;
   /** Hard edges: each triangle has a normal of its own. */
   flat?: boolean;
   /** Changes the JPEG image of the texture. */
@@ -203,10 +207,20 @@ export async function createModel(options: ModelOptions = {}) {
       "NORMAL",
       accessor("VEC3", createNormals(indices.length / 3)),
     );
-  if (options.tangents)
+  if (options.tangents) {
+    const tangents = Array.from({ length: count }, () => [1, 0, 0, 1]);
+    if (options.emptyTangent) tangents[0] = [0, 0, 0, 1];
     primitive.setAttribute(
       "TANGENT",
-      accessor("VEC4", new Float32Array(count * 4).fill(1)),
+      accessor("VEC4", new Float32Array(tangents.flat())),
+    );
+  }
+  if (options.normalMap)
+    material.setNormalTexture(
+      document
+        .createTexture("Bumps")
+        .setImage(new Uint8Array(await createNoise(8).png().toBuffer()))
+        .setMimeType("image/png"),
     );
   if (options.texture) {
     const size = options.texture;

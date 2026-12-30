@@ -37,16 +37,17 @@ async function openModel(path: string) {
 async function readModel(path: string) {
   const model = await openModel(path);
   const root = model.getRoot();
+  const primitives = root.listMeshes().flatMap((mesh) => mesh.listPrimitives());
   return {
     extensions: root.listExtensionsUsed().map((used) => used.extensionName),
     textures: root.listTextures().map((texture) => ({
       type: texture.getMimeType(),
       size: texture.getSize(),
     })),
-    indices: root
-      .listMeshes()
-      .flatMap((mesh) => mesh.listPrimitives())
-      .map((primitive) => primitive.getIndices()?.getCount() ?? 0),
+    indices: primitives.map(
+      (primitive) => primitive.getIndices()?.getCount() ?? 0,
+    ),
+    attributes: primitives.flatMap((primitive) => primitive.listSemantics()),
   };
 }
 
@@ -582,6 +583,24 @@ describe("preparing a model", { concurrent: true }, () => {
       expect(project.has("android.glb")).toBe(false);
     },
   );
+
+  test.for([
+    ["keeps tangents", false, true],
+    [
+      "drops tangents if one has no length, which would blind the glow",
+      true,
+      false,
+    ],
+  ] as const)("%s", async ([, emptyTangent, kept], { project }) => {
+    const raw = { tangents: true, normalMap: true, flat: true, emptyTangent };
+    project.write("raw.glb", await createModel(raw));
+    expect(await project.run("prepare", "raw.glb", "crate.glb")).toMatchObject({
+      status: 0,
+    });
+    const { attributes } = await readModel(project.path("crate.glb"));
+    expect(attributes).toContain("NORMAL");
+    expect(attributes.includes("TANGENT")).toBe(kept);
+  });
 
   test("makes cyan and amber lights glow, but nothing else", async ({
     project,
