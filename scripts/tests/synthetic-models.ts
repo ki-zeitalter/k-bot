@@ -1,4 +1,5 @@
 // Small models made by calculation, as input for the asset commands.
+import { readFileSync } from "node:fs";
 import { Document, NodeIO, type Node } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import sharp from "sharp";
@@ -75,6 +76,10 @@ export type ModelOptions = {
   offset?: Point;
   /** Width and height of a square texture. */
   texture?: number;
+  /** Paints the texture with upright stripes of these colours, equally wide, instead of noise. */
+  stripes?: string[];
+  /** As some programs export it: a glow map without any light. */
+  blackGlow?: boolean;
   /** With a skeleton of two joints and these clips. */
   clips?: string[];
   rigged?: boolean;
@@ -94,6 +99,32 @@ export type ModelOptions = {
   /** Turns the node that has the mesh, in degrees around +Y. */
   nodeTurn?: number;
 };
+
+/** Noise, because a texture of one colour would be replaced by the colour. */
+const createNoise = (size: number) =>
+  sharp({
+    create: {
+      width: size,
+      height: size,
+      channels: 3,
+      background: "grey",
+      noise: { type: "gaussian", mean: 128, sigma: 40 },
+    },
+  });
+
+/** Upright stripes, equally wide, from left to right. */
+export function createStripes(size: number, colours: string[]) {
+  const width = size / colours.length;
+  const stripes = colours.map(
+    (colour, index) =>
+      `<rect x="${index * width}" width="${width}" height="${size}" fill="${colour}"/>`,
+  );
+  return sharp(
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">${stripes.join("")}</svg>`,
+    ),
+  );
+}
 
 /** Turns around +X, from upright to `angle` at the end of the first second. */
 function addClip(document: Document, name: string, joint: Node, angle: number) {
@@ -178,18 +209,11 @@ export async function createModel(options: ModelOptions = {}) {
       accessor("VEC4", new Float32Array(count * 4).fill(1)),
     );
   if (options.texture) {
-    // Noise, because a texture of one colour would be replaced by the colour.
     const size = options.texture;
-    const image = await sharp({
-      create: {
-        width: size,
-        height: size,
-        channels: 3,
-        background: "grey",
-        noise: { type: "gaussian", mean: 128, sigma: 40 },
-      },
-    })
-      .jpeg({ quality: 40 })
+    const image = await (
+      options.stripes ? createStripes(size, options.stripes) : createNoise(size)
+    )
+      .jpeg({ quality: options.stripes ? 90 : 40 })
       .toBuffer();
     material.setBaseColorTexture(
       document
@@ -197,6 +221,18 @@ export async function createModel(options: ModelOptions = {}) {
         .setImage(new Uint8Array(options.damage?.(image) ?? image))
         .setMimeType(options.imageType ?? "image/jpeg"),
     );
+  }
+
+  if (options.blackGlow) {
+    const black = await createStripes(8, ["black"]).png().toBuffer();
+    material
+      .setEmissiveFactor([1, 1, 1])
+      .setEmissiveTexture(
+        document
+          .createTexture("Black")
+          .setImage(new Uint8Array(black))
+          .setMimeType("image/png"),
+      );
   }
 
   const mesh = document.createMesh("Wedge").addPrimitive(primitive);
@@ -244,14 +280,25 @@ export async function createModel(options: ModelOptions = {}) {
   return new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(document);
 }
 
+/** The description in a GLB file, and where the data after it starts. */
+function parseDescription(file: Buffer) {
+  const end = 20 + file.readUInt32LE(12);
+  const description: Record<string, any> = JSON.parse(
+    file.toString("utf8", 20, end),
+  );
+  return { description, end };
+}
+
+export const readDescription = (path: string) =>
+  parseDescription(readFileSync(path)).description;
+
 /** Changes the description in a GLB file, and leaves the data after it as it is. */
 export function editDescription(
   model: Uint8Array,
   edit: (description: Record<string, any>) => void,
 ): Uint8Array {
   const file = Buffer.from(model);
-  const end = 20 + file.readUInt32LE(12);
-  const description = JSON.parse(file.toString("utf8", 20, end));
+  const { description, end } = parseDescription(file);
   edit(description);
   const text = Buffer.from(JSON.stringify(description));
   const padded = Buffer.concat([text, Buffer.alloc(-text.length & 3, " ")]);
