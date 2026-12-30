@@ -197,6 +197,24 @@ test("a ticket that cannot be started keeps its label, and the Mac says so once"
   expect(factory.github.comments).toEqual([]);
 });
 
+test("a built ticket that GitHub still lists is not started again, and does not hold up others", async () => {
+  const factory = await createFactory();
+  addTicket(factory, 30, {});
+  factory.github.listedWithoutLabel.add(30);
+  const { output, notifications } = await startWatching(factory);
+  await vi.waitUntil(() => output().includes("#30 is done"), {
+    timeout: 50_000,
+  });
+  addTicket(factory, 31, {});
+  await vi.waitUntil(() => output().includes("#31 is done"), {
+    timeout: 50_000,
+  });
+
+  expect(output().split("Building ticket #30")).toHaveLength(2);
+  expect(notifications()).toBe("");
+  expect(factory.github.pullRequests).toHaveLength(2);
+});
+
 test("it ends when main has changed, so that macOS starts the new version", async () => {
   const factory = await createFactory();
   const { ended, output, home } = await startWatching(factory);

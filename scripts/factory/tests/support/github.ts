@@ -177,6 +177,8 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
   const state = {
     tickets: new Map<number, Ticket>(),
     labels: new Map<number, string[]>(),
+    /** Tickets that the list by label still names although they have lost it: GitHub can lag behind. */
+    listedWithoutLabel: new Set<number>(),
     /** When the Actions run was created; a re-run does not change it. */
     runCreatedAt: at("12:00:01"),
     /** What the factory wrote on tickets. */
@@ -247,7 +249,10 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       ([encodedLabel]) => {
         const label = decodeURIComponent(encodedLabel ?? "");
         const found = [...state.labels]
-          .filter(([, names]) => names.includes(label))
+          .filter(
+            ([number, names]) =>
+              names.includes(label) || state.listedWithoutLabel.has(number),
+          )
           .map(([number]) => ({ number }));
         // GitHub lists PRs, too.
         return {
