@@ -701,6 +701,18 @@ test("normal build includes only imported assets and fails when an imported asse
   }
 });
 
+function copyImportedAssets(projectDir: string) {
+  for (const file of [
+    "assets/android/android.glb",
+    "assets/landing/landing.mp3",
+    "assets/station-hum/station-hum.mp3",
+  ]) {
+    const target = join(projectDir, file);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, readFileSync(resolvePath(file)));
+  }
+}
+
 test("credits show assets from asset.json without publishing prompts or settings", async ({
   page,
 }, testInfo) => {
@@ -757,15 +769,7 @@ test("credits show assets from asset.json without publishing prompts or settings
     execFileSync(process.execPath, [resolvePath("scripts/assets/credits.ts")], {
       cwd: projectDir,
     });
-    for (const file of [
-      "assets/android/android.glb",
-      "assets/landing/landing.mp3",
-      "assets/station-hum/station-hum.mp3",
-    ]) {
-      const target = join(projectDir, file);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, readFileSync(resolvePath(file)));
-    }
+    copyImportedAssets(projectDir);
     await build({
       root: projectDir,
       configFile: false,

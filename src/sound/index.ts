@@ -23,6 +23,16 @@ export interface Sound {
 
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Meta"]);
 
+function isShortcutKey(event: Event): boolean {
+  return (
+    event instanceof KeyboardEvent &&
+    (event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      MODIFIER_KEYS.has(event.key))
+  );
+}
+
 function setListenerPosition(listener: AudioListener, { x, y, z }: Position) {
   listener.positionX.value = x;
   listener.positionY.value = y;
@@ -102,15 +112,7 @@ export function createSound(
   }
 
   function onGesture(event: Event) {
-    if (
-      event instanceof KeyboardEvent &&
-      (event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        MODIFIER_KEYS.has(event.key))
-    ) {
-      return;
-    }
+    if (isShortcutKey(event)) return;
     if (!unlocked) {
       unlocked = true;
       context = new AudioContext();
