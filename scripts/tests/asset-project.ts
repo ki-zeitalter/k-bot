@@ -46,7 +46,13 @@ function createProject() {
   }
 
   type Command =
-    "check" | "credits" | "generate" | "prepare" | "prepare-sound" | "turn";
+    | "check"
+    | "credits"
+    | "generate"
+    | "prepare"
+    | "prepare-image"
+    | "prepare-sound"
+    | "turn";
 
   function start(command: Command, ...args: string[]) {
     const script = fileURLToPath(

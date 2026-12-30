@@ -30,7 +30,7 @@ export async function runCommand(usage: string, main: () => Promise<void>) {
 
 export function parseFiles(
   files: string[],
-  extension: ".glb" | ".mp3",
+  extension: ".glb" | ".mp3" | ".webp",
 ): { input: string; output: string } {
   const [input, output, ...others] = files;
   if (!input || !output || others.length > 0)

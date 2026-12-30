@@ -23,6 +23,7 @@
     "assets:generate": "node scripts/assets/generate.ts",
     "assets:turn": "node scripts/assets/turn.ts",
     "assets:prepare": "node scripts/assets/prepare.ts",
+    "assets:prepare-image": "node scripts/assets/prepare-image.ts",
     "assets:prepare-sound": "node scripts/assets/prepare-sound.ts",
     "assets:view": "node scripts/assets/view.ts",
     "assets:pictures": "node e2e/asset-pictures.ts",
