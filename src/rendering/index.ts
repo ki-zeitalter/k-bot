@@ -18,6 +18,10 @@ import {
   type SimulationState,
 } from "../simulation/index.ts";
 import type { LoadedAssets } from "./assets.ts";
+import {
+  createCharacterAnimation,
+  type ClipName,
+} from "./character-animation.ts";
 import { createNightScene } from "./night-scene.ts";
 
 export { loadAssets, type LoadedAssets } from "./assets.ts";
@@ -34,6 +38,8 @@ const CAMERA_OFFSET = 30;
 
 export interface Rendering {
   draw(state: SimulationState): void;
+  /** Name of the animation clip currently playing, or null when the model holds a still pose. */
+  readonly clip: ClipName | null;
   /** Where the camera shows a position, in CSS pixels from the top left of the window. */
   toScreen(position: Position): { x: number; y: number };
 }
@@ -49,7 +55,8 @@ export function createRendering(
   renderer.toneMappingExposure = 1.25;
 
   const scene = createNightScene(renderer, GROUND_SIZE);
-  const character = assets.android;
+  const character = assets.android.object;
+  const animation = createCharacterAnimation(assets.android);
   scene.add(character);
 
   const camera = new OrthographicCamera();
@@ -91,9 +98,14 @@ export function createRendering(
   follow({ x: 0, y: 0, z: 0 });
 
   return {
+    get clip() {
+      return animation.clip;
+    },
     draw(state) {
       const { x, y, z } = state.object;
       character.position.set(x, y, z);
+      character.rotation.y = Math.atan2(state.facing.x, state.facing.z);
+      animation.apply(state);
       follow(state.object);
       composer.render();
     },

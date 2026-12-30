@@ -304,3 +304,96 @@ test("after a long pause, only a quarter of a second is caught up", () => {
   expect(clock.stepsDue(3600)).toBe(15);
   expect(clock.stepsDue(0.001)).toBe(0);
 });
+
+test("starts facing +Z and standing still at step 0 with zero distance", () => {
+  const simulation = createSimulation();
+  expect(simulation.state.facing).toEqual({ x: 0, z: 1 });
+  expect(simulation.state.movement).toBe("standing");
+  expect(simulation.state.distance).toBe(0);
+  expect(simulation.state.step).toBe(0);
+});
+
+test("faces the movement direction and reports walking or running", () => {
+  const simulation = createSimulation();
+
+  simulation.step(RIGHT);
+  expect(simulation.state.facing).toEqual({ x: 1, z: 0 });
+  expect(simulation.state.movement).toBe("walking");
+  expect(simulation.state.distance).toBeCloseTo(2 / 60);
+  expect(simulation.state.step).toBe(1);
+
+  simulation.step({ x: 1, z: -1, jump: false, reset: false, run: true });
+  expect(simulation.state.facing.x).toBeCloseTo(Math.SQRT1_2);
+  expect(simulation.state.facing.z).toBeCloseTo(-Math.SQRT1_2);
+  expect(simulation.state.movement).toBe("running");
+  expect(simulation.state.distance).toBeCloseTo(2 / 60 + 5 / 60);
+  expect(simulation.state.step).toBe(2);
+
+  simulation.step({ x: 0, z: -1, jump: false, reset: false, run: false });
+  expect(simulation.state.facing).toEqual({ x: 0, z: -1 });
+  expect(simulation.state.movement).toBe("walking");
+  expect(simulation.state.step).toBe(3);
+});
+
+test("keeps facing the same way when movement stops, including Shift alone or jumping in place", () => {
+  const simulation = createSimulation();
+  simulation.step(RIGHT);
+  const movedDistance = simulation.state.distance;
+
+  simulation.step(IDLE);
+  expect(simulation.state.facing).toEqual({ x: 1, z: 0 });
+  expect(simulation.state.movement).toBe("standing");
+  expect(simulation.state.distance).toBe(movedDistance);
+  expect(simulation.state.step).toBe(2);
+
+  // Holding Shift without a direction does not move or change facing.
+  simulation.step({ x: 0, z: 0, jump: false, reset: false, run: true });
+  expect(simulation.state.facing).toEqual({ x: 1, z: 0 });
+  expect(simulation.state.movement).toBe("standing");
+  expect(simulation.state.distance).toBe(movedDistance);
+
+  // Jumping in place keeps facing and counts as standing.
+  simulation.step(JUMP);
+  expect(simulation.state.object.y).toBeGreaterThan(0);
+  expect(simulation.state.facing).toEqual({ x: 1, z: 0 });
+  expect(simulation.state.movement).toBe("standing");
+  expect(simulation.state.distance).toBe(movedDistance);
+});
+
+test("stopping against the ground edge stands without losing facing, while sliding along it faces the slide", () => {
+  const simulation = createSimulation();
+  advance(simulation, 600, RUN_RIGHT);
+  expect(simulation.state.object).toEqual({ x: 10, y: 0, z: 0 });
+  const edgeDistance = simulation.state.distance;
+  expect(edgeDistance).toBeCloseTo(10);
+
+  // Pushing straight into the edge produces no movement.
+  simulation.step(RUN_RIGHT);
+  expect(simulation.state.facing).toEqual({ x: 1, z: 0 });
+  expect(simulation.state.movement).toBe("standing");
+  expect(simulation.state.distance).toBe(edgeDistance);
+
+  // Pushing diagonally along the edge moves only along -Z, at reduced speed.
+  simulation.step({ x: 1, z: -1, jump: false, reset: false, run: false });
+  expect(simulation.state.facing).toEqual({ x: 0, z: -1 });
+  expect(simulation.state.movement).toBe("walking");
+  expect(simulation.state.distance - edgeDistance).toBeCloseTo(
+    (2 / 60) * Math.SQRT1_2,
+  );
+});
+
+test("reset restores the first facing direction, standing movement, step and distance", () => {
+  const simulation = createSimulation();
+  advance(simulation, 10, RUN_RIGHT);
+  expect(simulation.state.facing).toEqual({ x: 1, z: 0 });
+  expect(simulation.state.movement).toBe("running");
+  expect(simulation.state.distance).toBeGreaterThan(0);
+  expect(simulation.state.step).toBe(10);
+
+  // Even with movement and run active on the reset step, reset restores the initial state.
+  simulation.step({ x: -1, z: 0, jump: true, reset: true, run: true });
+  expect(simulation.state.facing).toEqual({ x: 0, z: 1 });
+  expect(simulation.state.movement).toBe("standing");
+  expect(simulation.state.distance).toBe(0);
+  expect(simulation.state.step).toBe(0);
+});

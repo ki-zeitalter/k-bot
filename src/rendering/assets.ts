@@ -3,6 +3,7 @@ import {
   Group,
   Mesh,
   MeshStandardMaterial,
+  type AnimationClip,
   type Object3D,
 } from "three";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
@@ -13,8 +14,13 @@ const PLACEHOLDER_WIDTH = 0.8;
 const PLACEHOLDER_HEIGHT = 1.85;
 const PLACEHOLDER_COLOR = 0xff00ff;
 
+export interface LoadedModel {
+  readonly object: Object3D;
+  readonly clips: readonly AnimationClip[];
+}
+
 export interface LoadedAssets {
-  readonly android: Object3D;
+  readonly android: LoadedModel;
 }
 
 function createPlaceholderBox(): Object3D {
@@ -34,20 +40,20 @@ function createPlaceholderBox(): Object3D {
   return placeholder;
 }
 
-async function loadModel(url: string, name: string): Promise<Object3D> {
+async function loadModel(url: string, name: string): Promise<LoadedModel> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   try {
-    const { scene } = await loader.loadAsync(url);
+    const { scene, animations } = await loader.loadAsync(url);
     scene.traverse((object) => {
       if (object instanceof Mesh) {
         object.castShadow = true;
         object.receiveShadow = true;
       }
     });
-    return scene;
+    return { object: scene, clips: animations };
   } catch (error) {
     console.error(`Failed to load model "${name}" from ${url}:`, error);
-    return createPlaceholderBox();
+    return { object: createPlaceholderBox(), clips: [] };
   }
 }
 
