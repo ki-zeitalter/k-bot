@@ -35,6 +35,13 @@ import {
   MAX_TRIANGLES,
 } from "./model-check.ts";
 import { combineClips, parseSource } from "./model-clips.ts";
+import {
+  addGlow,
+  addPaintedGlow,
+  DEFAULT_THRESHOLDS,
+  type Hues,
+  type Thresholds,
+} from "./model-glow.ts";
 import { readModel, writeModel } from "./model-files.ts";
 import {
   countTriangles,
@@ -45,7 +52,7 @@ import {
 } from "./model-geometry.ts";
 import { moveBy, scaleBy, transformModel, turnBy } from "./model-transform.ts";
 
-const USAGE = `npm run assets:prepare -- <raw model> <prepared.glb> [--turn=<degrees>] [--height=<metres>] [--triangles=<budget>] ${CLIP_NAMES.map((name) => `[--${name}=<file>[#<clip>]]`).join(" ")}`;
+const USAGE = `npm run assets:prepare -- <raw model> <prepared.glb> [--turn=<degrees>] [--height=<metres>] [--triangles=<budget>] [--glow-cyan=<hue>-<hue>] [--glow-amber=<hue>-<hue>] [--glow-saturation=<percent>] [--glow-brightness=<percent>] [--glow-map=<image>] ${CLIP_NAMES.map((name) => `[--${name}=<file>[#<clip>]]`).join(" ")}`;
 
 /** Of the WebP textures, from 1 to 100. */
 const TEXTURE_QUALITY = 85;
@@ -55,6 +62,24 @@ function parsePositive(option: string, value?: string): number | undefined {
   const number = parseNumber(option, value);
   if (number <= 0) throw new UsageError(`--${option} must be more than 0`);
   return number;
+}
+
+function parsePercent(option: string, value?: string): number | undefined {
+  if (value === undefined) return undefined;
+  const percent = parseNumber(option, value);
+  if (percent < 0 || percent > 100)
+    throw new UsageError(`--${option} must be from 0 to 100`);
+  return percent;
+}
+
+function parseHues(option: string, value?: string): Hues | undefined {
+  if (value === undefined) return undefined;
+  const [, from, to] = /^(\d+)-(\d+)$/.exec(value)?.map(Number) ?? [];
+  if (from === undefined || to === undefined || from > to || to > 360)
+    throw new UsageError(
+      `--${option} must be two hues from 0 to 360 such as 25-55, not "${value}"`,
+    );
+  return [from, to];
 }
 
 /** What the game does not show, such as other scenes and cameras, would only make the file larger. */
@@ -115,7 +140,7 @@ function placeModel(model: Document, degrees: number, height?: number) {
   transformModel(model, moveBy(new Vector3(-x, -box.min.y, -z)));
 }
 
-function describeModel(path: string, model: Document): string {
+function describeModel(path: string, model: Document, glow: string): string {
   const size = measure(model).getSize(new Vector3()).toArray();
   const root = model.getRoot();
   const clips = root.listAnimations().map((clip) => clip.getName());
@@ -127,6 +152,7 @@ function describeModel(path: string, model: Document): string {
     `- Width, height and length: ${size.map((metres) => metres.toFixed(2)).join(" × ")} m`,
     `- Triangles: ${countTriangles(model)}`,
     `- Textures: ${textures.join(", ") || "none"}`,
+    `- Glow map: ${glow}`,
     `- Clips: ${clips.join(", ") || "none"}`,
     `- File size: ${Math.ceil(statSync(path).size / 1024)} KB`,
   ].join("\n");
@@ -140,6 +166,11 @@ await runCommand(USAGE, async () => {
       turn: text,
       height: text,
       triangles: text,
+      "glow-cyan": text,
+      "glow-amber": text,
+      "glow-saturation": text,
+      "glow-brightness": text,
+      "glow-map": text,
       idle: text,
       walk: text,
       run: text,
@@ -149,6 +180,26 @@ await runCommand(USAGE, async () => {
   const degrees = parseNumber("turn", values.turn ?? "0");
   const height = parsePositive("height", values.height);
   const triangles = parsePositive("triangles", values.triangles);
+  const chosen = {
+    cyan: parseHues("glow-cyan", values["glow-cyan"]),
+    amber: parseHues("glow-amber", values["glow-amber"]),
+    saturation: parsePercent("glow-saturation", values["glow-saturation"]),
+    brightness: parsePercent("glow-brightness", values["glow-brightness"]),
+  };
+  const glowMap = values["glow-map"];
+  if (
+    glowMap !== undefined &&
+    Object.values(chosen).some((threshold) => threshold !== undefined)
+  )
+    throw new UsageError(
+      "--glow-map takes the place of the other --glow options",
+    );
+  const thresholds: Thresholds = {
+    cyan: chosen.cyan ?? DEFAULT_THRESHOLDS.cyan,
+    amber: chosen.amber ?? DEFAULT_THRESHOLDS.amber,
+    saturation: chosen.saturation ?? DEFAULT_THRESHOLDS.saturation,
+    brightness: chosen.brightness ?? DEFAULT_THRESHOLDS.brightness,
+  };
 
   const clips = CLIP_NAMES.flatMap((name) => {
     const source = values[name];
@@ -172,6 +223,8 @@ await runCommand(USAGE, async () => {
     model,
   );
   placeModel(model, degrees, height);
+  if (glowMap !== undefined) await addPaintedGlow(model, glowMap);
+  const glow = glowMap ?? (await addGlow(model, thresholds));
   await model.transform(
     dedup(),
     resample(),
@@ -186,5 +239,5 @@ await runCommand(USAGE, async () => {
     meshopt({ encoder: MeshoptEncoder, level: "medium" }),
   );
   await writeModel(output, model);
-  console.log(describeModel(output, model));
+  console.log(describeModel(output, model, glow));
 });
