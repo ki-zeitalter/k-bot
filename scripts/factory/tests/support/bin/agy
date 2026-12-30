@@ -2,7 +2,8 @@
 // Stand-in for Google's agent CLI in the container. Its events have the format that version 1.6.4
 // wrote in a trial with a real key; what was not seen there is marked. It refuses options that the
 // adapter is not meant to use, sends its model calls to the relay, and does the work the prompt asks
-// for. `fake-agy.json` in the repo can name another ending than success, and `commands` to run.
+// for. `fake-agy.json` in the repo can name another ending than success, the `reason` to give up,
+// and `commands` to run.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
@@ -114,11 +115,15 @@ const end = (result) =>
     ...result,
   });
 
+/** Whether the commands that a test wants have run. */
+let hasRunCommands = false;
+
 /** Sends a model call and returns the error, if there is one. */
 async function callModel(name, extra = {}) {
   if (hasLogin)
     // The first half is from a user's report.
-    return ending === "quota reached"
+    return ending === "quota reached" ||
+      (ending === "quota reached at the end" && hasRunCommands)
       ? "Individual quota reached. Resets in 167h10m27s."
       : undefined;
   const response = await fetch(
@@ -199,6 +204,7 @@ for (const CommandLine of behaviour.commands ?? []) {
   });
   tool("run_command", { CommandLine }, { output });
 }
+hasRunCommands = true;
 commitFile("gemini.txt", `Started from ${work.startCommit}\n`);
 await think();
 
@@ -214,7 +220,7 @@ if (ending === "cut off" || ending === "hangs") {
 
 work.writeResult(
   ending === "gave up"
-    ? gaveUpResult("The ticket is too big.")
+    ? gaveUpResult(behaviour.reason ?? "The ticket is too big.")
     : doneResult("Gemini"),
 );
 switch (ending) {

@@ -104,15 +104,17 @@ If GitHub does not fully answer these questions, the run fails and the label sta
 
 The run explains itself in a comment on the ticket and never tries again by itself. The comment names one of these outcomes:
 
-| Outcome           | Meaning                                                                                                |
-| ----------------- | ------------------------------------------------------------------------------------------------------ |
-| `gave up`         | The agent could not finish the ticket. The comment says why, what is missing and how to split the work |
-| `limit reached`   | The agent reached its time or spend limit, or the quota is used up. The comment says which one         |
-| `error`           | The agent or the run broke, the agent left no valid result, or GitHub did not accept the result        |
-| `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long            |
-| `refused changes` | The agent changed files that only humans may change. See below                                         |
+| Outcome           | Meaning                                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gave up`         | The agent could not finish the ticket, for example because an asset failed three times. The comment says why, what is missing and how to split the work |
+| `limit reached`   | The agent reached its time or spend limit, the quota is used up, or the asset limit stopped a request. The comment says which one                       |
+| `error`           | The agent or the run broke, the agent left no valid result, or GitHub did not accept the result                                                         |
+| `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long                                                             |
+| `refused changes` | The agent changed files that only humans may change. See below                                                                                          |
 
-For an agent with a relay, the relay reports the spend limit, and the agent cannot change that report. Everything else about limits and errors comes from inside the agent's container, except for the time limit, and a manipulated agent could fake it. That gains it a wrong reason on the ticket, but never a PR.
+At the asset limit, only generation stops: the agent finishes and commits what it can without further assets, and the comment has its report. The run ends as `limit reached` even if the agent says that it is done. If no request was refused, the limit has no effect on the outcome.
+
+For an agent with a relay, the relay reports the spend limit, and the agent cannot change that report. The same goes for the asset relay and the asset limit. Everything else about limits and errors comes from inside the agent's container, except for the time limit, and a manipulated agent could fake it. That gains it a wrong reason on the ticket, but never a PR.
 
 If the agent committed anything, the commits are on the branch `factory/<ticket number>`, and you can continue there by hand. Otherwise nothing is pushed, and a branch with that name is from an earlier run. A new run always starts from the current `main` and replaces the branch.
 

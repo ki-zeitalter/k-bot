@@ -70,7 +70,7 @@ To sign in with another account, end the login first with `google-login.ts revok
 
 A run whose ticket has a line `Assets:` can spend up to this limit on fal.ai. `node scripts/factory/fal-key.ts store` asks for the limit and the key, and replaces both. The limit has the same format as [the spend limit](#the-spend-limit): two decimals, the last one not `0`.
 
-Before each request, the asset relay reserves the maximum price that [the model list](../assets.md#the-model-list) has for the model, and refuses the request if that would exceed the limit. A run can therefore reach the limit before it has really spent that much, but does not exceed it. After the first refusal, it generates nothing more.
+Before each request, the asset relay reserves the maximum price that [the model list](../assets.md#the-model-list) has for the model, and refuses the request if that would exceed the limit. A run can therefore reach the limit before it has really spent that much, but does not exceed it. After the first refusal, it generates nothing more, and [the run ends as `limit reached`](../software-factory.md#when-a-run-opens-no-pr) once the agent has finished the rest.
 
 The limit counts for one run. For all runs together, the prepaid balance at fal.ai without automatic top-up is the limit.
 

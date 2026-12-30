@@ -197,7 +197,7 @@ type RelayEnds = Record<keyof Relays, RelayEnd>;
 /** What the ends of the relays mean for the run, if they decide about it. */
 function outcomeOfRelays(ends: RelayEnds): AgentRun | undefined {
   if (ends.model !== "working") return RELAY_OUTCOMES[ends.model];
-  // At the asset limit, only the generation of assets ends: the agent knows, and decides how to go on.
+  // At the asset limit, only the generation of assets ends: see `withAssetLimit`.
   return ends.assets === "broken"
     ? {
         outcome: "error",
@@ -205,6 +205,28 @@ function outcomeOfRelays(ends: RelayEnds): AgentRun | undefined {
           "The asset relay broke, through which the agent generates assets.",
       }
     : undefined;
+}
+
+/**
+ * The outcome of a run whose asset relay refused a request because of the asset limit. The agent went
+ * on without it, but its ticket cannot be complete, whatever it says. If something else ended its work,
+ * that stays the outcome.
+ */
+function withAssetLimit(agentRun: AgentRun): AgentRun {
+  const { outcome } = agentRun;
+  if (outcome === "done" || outcome === "gave up")
+    return {
+      outcome: "limit reached",
+      reason:
+        "The asset limit was reached: the asset relay refused a request, and the agent went on without generating more.",
+      result: agentRun.result,
+    };
+  if (outcome === "limit reached" || outcome === "error")
+    return {
+      ...agentRun,
+      reason: `${agentRun.reason} Before that, the asset limit was reached.`,
+    };
+  return agentRun;
 }
 
 /** Starts the relays that the run needs and adds them to `relays`. Returns the problem, if one fails. */
@@ -251,7 +273,8 @@ async function letAgentWork(run: Run): Promise<AgentRun> {
   }
   await collectTranscript();
   await collectCommits(run);
-  return outcomeOfRelays(ends) ?? readOutcome(ended, time);
+  const agentRun = outcomeOfRelays(ends) ?? readOutcome(ended, time);
+  return ends.assets === "limit reached" ? withAssetLimit(agentRun) : agentRun;
 }
 
 /** Copies the agent's commits out of the container, without running git in its repo outside. */

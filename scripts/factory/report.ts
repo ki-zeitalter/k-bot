@@ -5,6 +5,7 @@ import {
   limitBody,
 } from "./agent-text.ts";
 import type { Report } from "./decision.ts";
+import type { Result } from "./result.ts";
 import { PATCH_NAME } from "./run-files.ts";
 import type { RunSource } from "./run-source.ts";
 import { describeWork, listSection, writtenBy } from "./work-text.ts";
@@ -111,9 +112,20 @@ function describeDetails(report: Report, source: RunSource): string {
     );
     return `The agent said that the work is done, but these checks did not pass:\n\n${lines.join("\n")}`;
   }
-  if (report.outcome !== "gave up") return report.reason;
+  if (report.outcome === "gave up") return describeResult(report.result);
+  if (report.outcome === "limit reached" && report.result)
+    return `${report.reason}\n\n${describeResult(report.result)}`;
+  return report.reason;
+}
 
-  const { result } = report;
+/** What the agent says about work that does not become a PR. */
+function describeResult(result: Result): string {
+  if (result.outcome === "done")
+    return [
+      "The agent said that the work is done, but something may be missing.",
+      `### Summary\n\n${agentMarkdown(result.summary)}`,
+      ...describeWork(result, "###"),
+    ].join("\n\n");
   return [
     `### Reason\n\n${agentMarkdown(result.reason)}`,
     `### Summary\n\n${agentMarkdown(result.summary)}`,
