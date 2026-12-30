@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve as resolvePath } from "node:path";
+import { Document, NodeIO } from "@gltf-transform/core";
 import { test as base, expect, type Page } from "@playwright/test";
 import { build } from "vite";
 import type { Position } from "../src/simulation/index.ts";
@@ -49,6 +50,8 @@ const test = base.extend<
 
 const objectPosition = (page: Page) =>
   page.evaluate(() => window.testHook!.state.object);
+
+const playingClip = (page: Page) => page.evaluate(() => window.testHook!.clip);
 
 async function openApp(page: Page, path = "/") {
   await page.goto(path);
@@ -803,4 +806,263 @@ test("credits show assets from asset.json without publishing prompts or settings
     await app?.close();
     rmSync(projectDir, { recursive: true, force: true });
   }
+});
+
+test("plays walk and run clips when moving, holds still when standing, and keeps or resets facing", async ({
+  page,
+}) => {
+  const facing = () => page.evaluate(() => window.testHook!.state.facing);
+
+  await openApp(page, "/?paused");
+  expect(await playingClip(page)).toBeNull();
+  expect(await facing()).toEqual({ x: 0, z: 1 });
+
+  // Walking plays "walk" and faces the movement direction.
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(15));
+  expect(await playingClip(page)).toBe("walk");
+  const walkedFacing = await facing();
+  expect(walkedFacing.x).toBeCloseTo(Math.SQRT1_2);
+  expect(walkedFacing.z).toBeCloseTo(-Math.SQRT1_2);
+
+  // Holding Shift switches to "run".
+  await page.keyboard.down("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(15));
+  expect(await playingClip(page)).toBe("run");
+
+  // Releasing Shift returns to "walk".
+  await page.keyboard.up("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(15));
+  expect(await playingClip(page)).toBe("walk");
+
+  // Stopping returns to no clip (android has no idle clip) and keeps facing.
+  await page.keyboard.up("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect(await playingClip(page)).toBeNull();
+  expect(await facing()).toEqual(walkedFacing);
+
+  // Reset restores the first facing direction and standing state.
+  await page.keyboard.press("KeyR");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect(await playingClip(page)).toBeNull();
+  expect(await facing()).toEqual({ x: 0, z: 1 });
+});
+
+test("walking animates the figure, stopping restores a still pose, and turning changes its facing", async ({
+  page,
+}) => {
+  await openApp(page, "/?paused");
+  const startFacingZ = await readCanvasPixels(page);
+
+  // Walk right and back left to return to the origin while still mid-walk.
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(10));
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.down("ArrowLeft");
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect(await objectPosition(page)).toEqual({
+    x: expect.closeTo(0, 5),
+    y: 0,
+    z: expect.closeTo(0, 5),
+  });
+  expect(await playingClip(page)).toBe("walk");
+  const walkingLeftAtOrigin = await readCanvasPixels(page);
+
+  // Releasing movement keeps the same position and facing, and restores the still rest pose.
+  await page.keyboard.up("ArrowLeft");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect(await playingClip(page)).toBeNull();
+  const standingLeftAtOrigin = await readCanvasPixels(page);
+
+  expect(
+    countDifferentPixels(walkingLeftAtOrigin, standingLeftAtOrigin),
+  ).toBeGreaterThan(20);
+  expect(
+    countDifferentPixels(startFacingZ, standingLeftAtOrigin),
+  ).toBeGreaterThan(20);
+});
+
+test("animations freeze while paused and the same Simulation Step gives the same picture", async ({
+  page,
+}) => {
+  await openApp(page, "/?paused");
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(15));
+  expect(await playingClip(page)).toBe("walk");
+  const pausedFirst = await readCanvasPixels(page);
+
+  // While paused, real time passing must not advance the animation.
+  await page.waitForTimeout(250);
+  const pausedSecond = await readCanvasPixels(page);
+  expect(countDifferentPixels(pausedFirst, pausedSecond)).toBe(0);
+
+  // Resetting and stepping one Simulation Step at a time reaches the exact same picture.
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.press("KeyR");
+  await page.evaluate(() => window.testHook!.advance(1));
+
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => {
+    for (let i = 0; i < 15; i++) window.testHook!.advance(1);
+  });
+  await page.keyboard.up("ArrowRight");
+  const stepByStep = await readCanvasPixels(page);
+  expect(countDifferentPixels(pausedFirst, stepByStep)).toBe(0);
+});
+
+test("playback speed follows movement speed along the ground edge", async ({
+  page,
+}) => {
+  await openApp(page, "/?paused");
+
+  // Walk straight along +X (ArrowDown + ArrowRight) to the edge at x = 10.
+  async function reachRightEdge() {
+    await page.keyboard.down("ArrowDown");
+    await page.keyboard.down("ArrowRight");
+    await page.evaluate(() => window.testHook!.advance(305));
+    await page.keyboard.up("ArrowDown");
+    await page.keyboard.up("ArrowRight");
+    expect(await objectPosition(page)).toEqual({ x: 10, y: 0, z: 0 });
+  }
+
+  await reachRightEdge();
+
+  // Pushing straight into the edge stops movement so the feet do not slide in place.
+  await page.keyboard.down("ArrowDown");
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(1));
+  await page.keyboard.up("ArrowDown");
+  await page.keyboard.up("ArrowRight");
+  expect(await playingClip(page)).toBeNull();
+
+  // 27 steps straight -Z then 27 steps straight +Z: 54 steps at 2 m/s (1.8 m, one full 0.9 s walk cycle).
+  await page.keyboard.down("ArrowUp");
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(27));
+  await page.keyboard.up("ArrowUp");
+  await page.keyboard.up("ArrowRight");
+
+  await page.keyboard.down("ArrowDown");
+  await page.keyboard.down("ArrowLeft");
+  await page.evaluate(() => window.testHook!.advance(27));
+  await page.keyboard.up("ArrowDown");
+  await page.keyboard.up("ArrowLeft");
+  expect(await playingClip(page)).toBe("walk");
+  expect(await objectPosition(page)).toEqual({
+    x: 10,
+    y: 0,
+    z: expect.closeTo(0, 5),
+  });
+  const fullSpeedFrame = await readCanvasPixels(page);
+
+  // Reset, return to the exact same edge position, and slide diagonally along the edge at ~1.41 m/s for 54 steps.
+  await page.keyboard.press("KeyR");
+  await page.evaluate(() => window.testHook!.advance(1));
+  await reachRightEdge();
+
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(27));
+  await page.keyboard.up("ArrowRight");
+
+  await page.keyboard.down("ArrowDown");
+  await page.evaluate(() => window.testHook!.advance(27));
+  await page.keyboard.up("ArrowDown");
+  expect(await playingClip(page)).toBe("walk");
+  expect(await objectPosition(page)).toEqual({
+    x: 10,
+    y: 0,
+    z: expect.closeTo(0, 5),
+  });
+  const reducedSpeedFrame = await readCanvasPixels(page);
+
+  // Same position, facing, clip and step count, but slower movement advanced less of the walk cycle.
+  expect(
+    countDifferentPixels(fullSpeedFrame, reducedSpeedFrame),
+  ).toBeGreaterThan(20);
+});
+
+/** Builds a minimal GLB with one tall colored triangle animated by an "idle" clip only. */
+async function createIdleOnlyModelGlb(): Promise<Buffer> {
+  const document = new Document();
+  const buffer = document.createBuffer();
+  const positions = document
+    .createAccessor()
+    .setType("VEC3")
+    .setArray(new Float32Array([-0.4, 0, 0, 0.4, 0, 0, 0, 2, 0]))
+    .setBuffer(buffer);
+  const material = document
+    .createMaterial()
+    .setBaseColorFactor([0.2, 0.8, 0.9, 1])
+    .setDoubleSided(true);
+  const primitive = document
+    .createPrimitive()
+    .setAttribute("POSITION", positions)
+    .setMaterial(material);
+  const mesh = document.createMesh("IdleMesh").addPrimitive(primitive);
+  const node = document.createNode("Body").setMesh(mesh);
+  document.createScene().addChild(node);
+
+  const input = document
+    .createAccessor()
+    .setType("SCALAR")
+    .setArray(new Float32Array([0, 0.5, 1]))
+    .setBuffer(buffer);
+  const halfTurn = Math.SQRT1_2;
+  const output = document
+    .createAccessor()
+    .setType("VEC4")
+    .setArray(
+      new Float32Array([0, 0, 0, 1, halfTurn, 0, 0, halfTurn, 0, 0, 0, 1]),
+    )
+    .setBuffer(buffer);
+  const sampler = document
+    .createAnimationSampler()
+    .setInput(input)
+    .setOutput(output);
+  const channel = document
+    .createAnimationChannel()
+    .setTargetNode(node)
+    .setTargetPath("rotation")
+    .setSampler(sampler);
+  document.createAnimation("idle").addSampler(sampler).addChannel(channel);
+
+  return Buffer.from(await new NodeIO().writeBinary(document));
+}
+
+test("plays an idle clip on game time when present, and holds still when a movement clip is missing", async ({
+  page,
+}) => {
+  const idleOnlyGlb = await createIdleOnlyModelGlb();
+  await page.route("**/*.glb", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "model/gltf-binary",
+      body: idleOnlyGlb,
+    }),
+  );
+
+  await openApp(page, "/?paused");
+  expect(await playingClip(page)).toBe("idle");
+  const idleStart = await readCanvasPixels(page);
+
+  // While paused, the idle clip freezes.
+  await page.waitForTimeout(250);
+  expect(countDifferentPixels(idleStart, await readCanvasPixels(page))).toBe(0);
+
+  // Advancing 30 Simulation Steps (0.5 s) animates the idle clip.
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect(await playingClip(page)).toBe("idle");
+  const idleMid = await readCanvasPixels(page);
+  expect(countDifferentPixels(idleStart, idleMid)).toBeGreaterThan(20);
+
+  // Walking and running without matching clips report no clip and hold a still pose.
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect(await playingClip(page)).toBeNull();
+
+  await page.keyboard.down("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect(await playingClip(page)).toBeNull();
+  await page.keyboard.up("ShiftLeft");
+  await page.keyboard.up("ArrowRight");
 });
