@@ -48,7 +48,7 @@ async function startWatching(
     FACTORY_TEST_DASHBOARD_PORT: "0",
     ...variables,
   });
-  onTestFinished(() => void program.child.kill());
+  onTestFinished(program.stop);
   const notifications = () => {
     const file = join(factory.root, "notifications");
     return existsSync(file) ? readFileSync(file, "utf8") : "";

@@ -102,7 +102,7 @@ async function openDashboard(runs: Record<string, Files>) {
     FACTORY_AGENT: "gemini-login",
     FACTORY_TEST_DASHBOARD_PORT: "0",
   });
-  onTestFinished(() => void program.child.kill());
+  onTestFinished(program.stop);
   return { ...(await connect(program.output)), ...program, factory, write };
 }
 
@@ -140,7 +140,7 @@ test("a labelled ticket can be followed from the label to the PR", async () => {
     FACTORY_TEST_POLL_MS: "100",
     FACTORY_TEST_DASHBOARD_PORT: "0",
   });
-  onTestFinished(() => void program.child.kill());
+  onTestFinished(program.stop);
   const dashboard = await connect(program.output);
   const seen = new Set<string | undefined>();
   await vi.waitUntil(
