@@ -911,6 +911,37 @@ test("landing plays once per jump at its world position, even across multi-step 
   expect(await startedSounds(page)).toHaveLength(3);
 });
 
+test("sound and jumping work in a browser without AudioParams on the listener, such as Firefox", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    for (const name of [
+      "positionX",
+      "positionY",
+      "positionZ",
+      "forwardX",
+      "forwardY",
+      "forwardZ",
+      "upX",
+      "upY",
+      "upZ",
+    ])
+      Reflect.deleteProperty(AudioListener.prototype, name);
+  });
+  await openApp(page, "/?paused");
+  expect(
+    await page.evaluate(() => "positionX" in AudioListener.prototype),
+  ).toBe(false);
+
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(36));
+
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+    { name: "landing", loop: false, position: START },
+  ]);
+});
+
 test("M mutes and unmutes sound, ignoring repeat, shortcuts, and credits dialog", async ({
   page,
 }) => {

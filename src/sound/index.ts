@@ -33,20 +33,14 @@ function isShortcutKey(event: Event): boolean {
   );
 }
 
+// Firefox has no positionX, forwardX and so on. Every browser has the deprecated methods.
 function setListenerPosition(listener: AudioListener, { x, y, z }: Position) {
-  listener.positionX.value = x;
-  listener.positionY.value = y;
-  listener.positionZ.value = z;
+  listener.setPosition(x, y, z);
 }
 
 function setListenerOrientation(listener: AudioListener) {
   // Match Rendering's isometric view so left and right on screen match left and right ears.
-  listener.forwardX.value = -Math.SQRT1_2;
-  listener.forwardY.value = 0;
-  listener.forwardZ.value = -Math.SQRT1_2;
-  listener.upX.value = 0;
-  listener.upY.value = 1;
-  listener.upZ.value = 0;
+  listener.setOrientation(-Math.SQRT1_2, 0, -Math.SQRT1_2, 0, 1, 0);
 }
 
 export function createSound(
