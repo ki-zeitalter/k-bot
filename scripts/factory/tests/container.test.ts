@@ -90,6 +90,21 @@ test("only the containers that ask for it reach the relay or accept connections"
   ]);
 });
 
+/** The networks that a container started with these options asks for. */
+async function networksOf(...options: string[]) {
+  const docker = createDocker();
+  const folders = ["--mount", docker.dir, "--cwd", docker.dir];
+  await docker.start(START, [...folders, ...options, "--", "true"]).ended;
+  const args = docker.calls().find(([command]) => command === "run") ?? [];
+  return args.filter((_, index) => args[index - 1] === "--network");
+}
+
+test("containers that have to reach each other share a network, which Podman does not do by itself", async () => {
+  expect(await networksOf()).toEqual([]);
+  expect(await networksOf("--relay", "10.88.0.2:8080")).toEqual(["bridge"]);
+  expect(await networksOf("--inbound-port", "8080")).toEqual(["bridge"]);
+});
+
 /** The mounts and the variables for the login of a container started with these options. */
 async function loginOptionsOf(...options: string[]) {
   const docker = createDocker();

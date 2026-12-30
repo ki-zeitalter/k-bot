@@ -27,6 +27,7 @@ The relay of [ADR 0006](0006-relay-between-gemini-and-google.md) cannot help her
 - Each label starts the agent at most once. A run that could not start is tried again; one that broke off is reported on the ticket.
 - If a run finds the login in its results, no other run starts until the login is revoked.
 - When the quota is used up, the run ends as `limit reached`. It never switches to the API by itself, and AI credits stay off, so that this route cannot cost money unnoticed.
+- **Addition of 2026-12-30:** a run can cost money after all, if its ticket has an `Assets:` line: then it may generate assets on fal.ai, up to the asset limit of the run ([ADR 0008](0008-factory-runs-generate-assets-through-a-relay.md)). The model itself still costs nothing.
 - The run publishes as the factory's GitHub App ([ADR 0004](0004-factory-acts-as-one-github-app.md)), because text under the code owner's name would count as trusted. A second key of the App is in the macOS keychain, outside the container.
 - The login stays on the Mac between runs, in a volume that only containers of this route mount. Google does not list it among the account's connected apps, so the factory has a command that revokes it.
 - A flaw in `agy` or in the separation of the users could still expose the login. This is accepted, because only tickets by a trusted author reach the agent. The code owner's API project is in the same Google account and would be exposed, too.

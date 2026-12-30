@@ -12,6 +12,8 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { MAC_LABEL } from "./actions.ts";
+import { findAssetRefusals, namedAssets } from "./assets-line.ts";
+import { readAssetSecrets, type AssetSecrets } from "./fal-key.ts";
 import { createGit } from "./git.ts";
 import { createAppToken } from "./github-app.ts";
 import type { GitHub } from "./github.ts";
@@ -115,7 +117,11 @@ async function readTicket(
     name: "this run started",
     unapprovedChange: "while this run started",
   });
-  const refusals = [...text.refusals, ...(await findObstacles(github, number))];
+  const refusals = [
+    ...text.refusals,
+    ...findAssetRefusals(text.ticket),
+    ...(await findObstacles(github, number)),
+  ];
   const renames = (await github.events(number)).filter(
     ({ type }) => type === "RenamedTitleEvent",
   );
@@ -138,6 +144,11 @@ async function isConfirmed({ text }: ShownTicket): Promise<boolean> {
   console.log(forTerminal(text.ticket));
   if (text.parent)
     console.log(`\n--- The parent ticket ---\n\n${forTerminal(text.parent)}`);
+  const assets = namedAssets(text.ticket);
+  if (assets.length > 0)
+    console.log(
+      `\nThis run may spend money on assets, up to the asset limit. The ticket names: ${assets.join(", ")}`,
+    );
   const terminal = createInterface({
     input: process.stdin,
     output: process.stdout,
@@ -232,6 +243,7 @@ function removeContainers(): void {
  */
 async function letAgentWork(
   folder: string,
+  secrets: Partial<AssetSecrets>,
   onStart: () => void,
 ): Promise<void> {
   if (usesImage) {
@@ -253,6 +265,7 @@ async function letAgentWork(
   onStart();
   await runStage("agent-run.ts", {
     variables: {
+      ...secrets,
       FACTORY_DEADLINE: String(
         Math.floor((Date.now() + STAGE_LIMIT_MS) / 1000),
       ),
@@ -305,7 +318,11 @@ async function prepareByLabel(github: GitHub, number: number): Promise<Run> {
   return writeRun({
     ticket: number,
     text,
-    refusals: [...text.refusals, ...obstacles],
+    refusals: [
+      ...text.refusals,
+      ...findAssetRefusals(text.ticket),
+      ...obstacles,
+    ],
     label: MAC_LABEL,
   });
 }
@@ -322,11 +339,23 @@ function rememberStart(ticket: number, labelTime: string) {
   };
 }
 
+/** Only for a run that generates assets. Without them, it does not start. */
+function readSecrets({ assets }: Run): Partial<AssetSecrets> {
+  if (assets.length === 0) return {};
+  try {
+    return readAssetSecrets();
+  } catch (error) {
+    throw new Stop(error instanceof Error ? error.message : String(error));
+  }
+}
+
 /** Publishes the run, or the reasons why it was refused. */
-async function publish(): Promise<void> {
+async function publish(secrets: Partial<AssetSecrets> = {}): Promise<void> {
   announce("Stage", "Publish");
   const isPublished = await runStage("publish.ts", {
     variables: {
+      // Only to keep them out of everything that is published.
+      ...secrets,
       GITHUB_TOKEN: await createAppToken({
         contents: "write",
         issues: "write",
@@ -344,13 +373,14 @@ async function work(
   folder: string,
   onStart: () => void,
 ): Promise<void> {
+  const secrets = readSecrets(run);
   keepAwake();
   // The stages get the signal, too, because they belong to the same terminal.
   process.on("SIGINT", () => {
     isCancelled = true;
   });
   try {
-    await letAgentWork(folder, () => {
+    await letAgentWork(folder, secrets, () => {
       hasStarted = true;
       onStart();
     });
@@ -362,7 +392,7 @@ async function work(
     throw new Stop("Cancelled. Nothing was published.");
   }
   try {
-    await publish();
+    await publish(secrets);
     runLog?.end("published");
   } finally {
     if (existsSync(runFiles().agentRun))

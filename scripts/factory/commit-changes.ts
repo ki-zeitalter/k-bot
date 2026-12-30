@@ -1,8 +1,9 @@
-// What the agent's commits changed about tests and packages, read from the commits themselves and
+// What the agent's commits changed about tests, packages and assets, read from the commits themselves and
 // not from the agent's report. Everything read here is the agent's input: names and contents may be
 // malformed on purpose.
 import type { Git } from "./git.ts";
 import { readPackageChanges, type PackageChanges } from "./package-changes.ts";
+import { readTreeChanges } from "./tree-changes.ts";
 
 export type TestChange =
   | { kind: "deleted" | "changed"; path: string }
@@ -19,6 +20,8 @@ export type CommitChanges = {
   /** Tests that existed before, and files that support them. */
   tests: TestChange[];
   packages: PackageChanges;
+  /** The names of new and changed assets. */
+  assets: string[];
 };
 
 /**
@@ -85,6 +88,15 @@ function readTestChanges(git: Git, start: string, end: string): TestChange[] {
   return [...changes.deleted, ...changes.moved, ...changes.changed];
 }
 
+/** Each asset has a folder of its own in `assets/`. */
+function readChangedAssets(git: Git, start: string, end: string): string[] {
+  const names = readTreeChanges(git, start, end)
+    .filter(({ after }) => after !== undefined)
+    .map(({ path }) => /^assets\/([^/]+)\//.exec(path)?.[1])
+    .filter((name) => name !== undefined);
+  return [...new Set(names)];
+}
+
 /** Compares the commit the agent started from with its last one. `git` must not run in its repo. */
 export function readCommitChanges(
   git: Git,
@@ -94,5 +106,6 @@ export function readCommitChanges(
   return {
     tests: readTestChanges(git, start, end),
     packages: readPackageChanges(git, start, end),
+    assets: readChangedAssets(git, start, end),
   };
 }

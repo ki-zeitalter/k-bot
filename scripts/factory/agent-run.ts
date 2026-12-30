@@ -19,6 +19,7 @@ import {
   usesLogin,
   usesRelay,
 } from "./agents.ts";
+import { startAssetRelay } from "./asset-relay/start.ts";
 import { cloneForChecks, runChecks } from "./checks.ts";
 import { isRegularFileIn } from "./container-files.ts";
 import { LOGIN_VOLUME, NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
@@ -85,24 +86,33 @@ function readOnlyFolders(): string[] {
   });
 }
 
+/** The relays that this run uses. */
+type Relays = {
+  /** Between the agent and its model (ADR 0006). */
+  model?: Relay;
+  /** Between the agent's commands and fal.ai (ADR 0008). */
+  assets?: Relay;
+};
+
 /**
  * Starts the agent's adapter, `agents/<name>/adapter.ts`, in the agent's repo in the container.
  *
  * - In: the prompt, which also names the schema of the result file, and the settings that
  *   `agents.ts` lists for the agent, as variables. An agent that uses the relay gets its address as
- *   `--relay http://<address>:<port>`, but neither the model key nor the spend limit.
+ *   `--relay http://<address>:<port>`, but neither the model key nor the spend limit. The asset relay
+ *   is not the adapter's business: the agent's commands find it, as `sandbox.ts` describes.
  * - Out: local commits on `HEAD`; the result file, which the agent writes; the transcript, written
  *   while the agent works; and the outcome: `done`, `gave up`, `limit reached` (the spend limit or
  *   the quota) or `error`. Between `done` and `gave up`, the result file decides. All of this is
  *   written where the agent could change it, so the texts for GitHub say that the adapter reported it.
  * - It prints neither the transcript nor costs, because its output goes to the public log.
  * - The time limit is enforced here: it ends the adapter without a warning. So does the end of the
- *   relay, without which the agent cannot go on.
+ *   a relay, without which the agent cannot go on.
  */
 async function runAgent(
   run: Run,
   time: AgentTime,
-  relay: Relay | undefined,
+  { model: relay, assets: assetRelay }: Relays,
 ): Promise<SandboxResult> {
   const agent = selectedAgent();
   const { name, settings } = agent;
@@ -120,6 +130,7 @@ async function runAgent(
     resultSchema: files.resultSchema,
     scripts: SCRIPTS_DIR,
     minutes: String(Math.max(1, Math.floor(time.limitMs / 60_000))),
+    canOrCannot: assetRelay ? "can" : "cannot",
   };
   writeFileSync(
     files.prompt,
@@ -140,6 +151,7 @@ async function runAgent(
     ...(usesLogin(agent) && {
       readOnly: readOnlyFolders(),
       login: { hosts: LOGIN_HOSTS, volume: LOGIN_VOLUME },
+      ...(assetRelay && { relay: assetRelay.address }),
     }),
     timeLimitMs: time.limitMs,
     command: [
@@ -156,7 +168,7 @@ async function runAgent(
       ...(relay ? ["--relay", relay.url] : []),
     ],
   });
-  void relay?.ended.then(container.stop);
+  for (const one of [relay, assetRelay]) void one?.ended.then(container.stop);
   return container.result;
 }
 
@@ -180,23 +192,51 @@ const RELAY_OUTCOMES: Record<Exclude<RelayEnd, "working">, AgentRun> = {
   },
 };
 
-/** Lets the agent work, with the relay beside it if it uses one. Returns the outcome so far. */
+type RelayEnds = Record<keyof Relays, RelayEnd>;
+
+/** What the ends of the relays mean for the run, if they decide about it. */
+function outcomeOfRelays(ends: RelayEnds): AgentRun | undefined {
+  if (ends.model !== "working") return RELAY_OUTCOMES[ends.model];
+  // At the asset limit, only the generation of assets ends: the agent knows, and decides how to go on.
+  return ends.assets === "broken"
+    ? {
+        outcome: "error",
+        reason:
+          "The asset relay broke, through which the agent generates assets.",
+      }
+    : undefined;
+}
+
+/** Starts the relays that the run needs and adds them to `relays`. Returns the problem, if one fails. */
+async function startRelays(
+  run: Run,
+  relays: Relays,
+): Promise<string | undefined> {
+  let name = "relay";
+  try {
+    if (usesRelay(selectedAgent()))
+      relays.model = await startRelay(files.relay);
+    name = "asset relay";
+    if (run.assets.length > 0)
+      relays.assets = await startAssetRelay(files.assetRelay);
+    return undefined;
+  } catch (error) {
+    console.error(forLog(messageOf(error)));
+    return `The ${name} did not start.`;
+  }
+}
+
+/** Lets the agent work, with the relays beside it that it uses. Returns the outcome so far. */
 async function letAgentWork(run: Run): Promise<AgentRun> {
   console.log("Step: Starting the agent");
-  let relay: Relay | undefined;
-  if (usesRelay(selectedAgent())) {
-    try {
-      relay = await startRelay(files.relay);
-    } catch (error) {
-      console.error(forLog(messageOf(error)));
-      return { outcome: "error", reason: "The relay did not start." };
-    }
-  }
+  const relays: Relays = {};
+  const ends: RelayEnds = { model: "working", assets: "working" };
   let ended: SandboxResult["ended"];
-  let relayEnd: RelayEnd = "working";
   let time: AgentTime | undefined;
   try {
-    // Only now, because the start of the relay took time, too.
+    const problem = await startRelays(run, relays);
+    if (problem) return { outcome: "error", reason: problem };
+    // Only now, because the start of the relays took time, too.
     time = agentTime();
     if (!time)
       return {
@@ -204,15 +244,14 @@ async function letAgentWork(run: Run): Promise<AgentRun> {
         reason:
           "The job had no time left for the agent, because the steps before it took too long.",
       };
-    ({ ended } = await runAgent(run, time, relay));
+    ({ ended } = await runAgent(run, time, relays));
   } finally {
-    if (relay) relayEnd = await relay.stop();
+    if (relays.model) ends.model = await relays.model.stop();
+    if (relays.assets) ends.assets = await relays.assets.stop();
   }
   await collectTranscript();
   await collectCommits(run);
-  return relayEnd === "working"
-    ? readOutcome(ended, time)
-    : RELAY_OUTCOMES[relayEnd];
+  return outcomeOfRelays(ends) ?? readOutcome(ended, time);
 }
 
 /** Copies the agent's commits out of the container, without running git in its repo outside. */
@@ -323,7 +362,7 @@ if (run.refusals.length > 0) {
   console.log("Prepare refused the ticket, so no agent runs.");
 } else {
   console.log("Stage: Agent");
-  requireSecrets();
+  requireSecrets(run);
   cloneForChecks();
   const agentRun = await work(run);
   writeJson(files.agentRun, agentRun);

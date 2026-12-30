@@ -81,7 +81,9 @@ export function sandboxArguments(options: SandboxOptions): string[] {
  * - `--login-host` is for the container in which `agy` works with a Google login (ADR 0007). The
  *   command then runs as the user `agy`, and it alone reaches these hosts. The shells, `git` and all
  *   other programs that it looks up by their names run as `dev` and reach only the hosts of `--host`.
- *   `--login-volume` is the volume with the login, which only `agy` can read.
+ *   `--login-volume` is the volume with the login, which only `agy` can read. With a login, `--relay`
+ *   is the asset relay (ADR 0008): the programs that run as `dev` reach it, but not `agy`, and they
+ *   find its URL in the variable ASSET_RELAY_URL.
  * - Every call is a new container; only files in `--mount` last from one to the next, and the login
  *   in its volume.
  * - It ends with the command's exit code, and not with 0 if the container did not start.

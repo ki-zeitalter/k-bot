@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { LOGS, readStatus } from "../service-status.ts";
-import { hideCredential } from "../secrets.ts";
+import { hideCredentials } from "../secrets.ts";
 import { DASHBOARD_PORT } from "./address.ts";
 import { listRuns, readRawLog, readRunView } from "./runs.ts";
 import type { State } from "./view.ts";
@@ -41,7 +41,7 @@ function send(
 /** In every text, wherever it is from. */
 const toJson = (value: unknown) =>
   JSON.stringify(value, (_, part: unknown) =>
-    typeof part === "string" ? hideCredential(part) : part,
+    typeof part === "string" ? hideCredentials(part) : part,
   );
 
 const PROBLEM_LINES = 8;
@@ -83,7 +83,7 @@ function answer(path: string, response: ServerResponse): void {
   if (raw) {
     const log = readRawLog(id);
     if (log !== undefined) {
-      send(response, 200, "text/plain", hideCredential(log));
+      send(response, 200, "text/plain", hideCredentials(log));
       return;
     }
   } else {

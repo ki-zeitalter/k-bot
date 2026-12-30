@@ -59,6 +59,13 @@ function describePackages(changes: PackageChanges): string[] {
   ];
 }
 
+/** The code owner judges them before merging (docs/assets.md). */
+const describeAssets = (assets: string[]): string[] =>
+  listSection(
+    "## Assets to judge\n\nRun `npm run assets:view` on this branch, and look at or listen to:",
+    limitList(assets.map((name) => `- ${agentCode(name)}`)),
+  );
+
 /**
  * The title and text of the factory's PR. The factory's own statements come first, so that nothing
  * in the agent's text, such as an open code block, can hide or change them.
@@ -78,6 +85,7 @@ export function describePullRequest(options: {
   const sections = [
     `Closes #${ticket}`,
     `${writtenBy(source)} ${transcriptNote} ${reviewer}`,
+    ...describeAssets(changes.assets),
     ...listSection("## Packages", describePackages(changes.packages)),
     ...listSection(
       "## Changed and deleted tests",

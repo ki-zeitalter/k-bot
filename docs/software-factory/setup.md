@@ -4,12 +4,13 @@ This is done once. [Software Factory](../software-factory.md) explains what you 
 
 You need to be the owner of `ki-zeitalter/k-bot`. Do steps 1 to 7 on the host, in this order, mostly in a browser. The Agent Dev Container's token cannot do them, and no key should enter that container.
 
-| Steps  | For runs on GitHub | For runs on the Mac | What you need                                                                                                                               |
-| ------ | ------------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 to 2 | yes                | yes                 |                                                                                                                                             |
-| 3 to 4 | yes                | no                  | The Google account that pays for the API, or, for Claude, the admin role in the Claude Console organization                                 |
-| 5 to 7 | yes                | yes                 |                                                                                                                                             |
-| 8      | no                 | yes                 | A Mac with Podman or Docker and the Node version from `package.json`, and a personal Google account with a subscription that includes `agy` |
+| Steps  | For runs on GitHub | For runs on the Mac               | What you need                                                                                                                               |
+| ------ | ------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 to 2 | yes                | yes                               |                                                                                                                                             |
+| 3 to 4 | yes                | no                                | The Google account that pays for the API, or, for Claude, the admin role in the Claude Console organization                                 |
+| 5 to 7 | yes                | yes                               |                                                                                                                                             |
+| 8      | no                 | yes                               | A Mac with Podman or Docker and the Node version from `package.json`, and a personal Google account with a subscription that includes `agy` |
+| 9      | no                 | only for tickets that need assets | An account at fal.ai with a prepaid balance                                                                                                 |
 
 Finish steps 1 to 4 before the workflow is on `main`. GitHub creates an environment that a workflow names but that does not exist, and creates it without protection.
 
@@ -237,3 +238,16 @@ Run these commands on the Mac, outside the Agent Dev Container, in a checkout of
    It ends with the message that the factory now builds tickets with the label `factory:implement-mac`, and with the address of [the dashboard](operation.md#the-dashboard).
 
 To try it, write a small ticket and give it that label. The dashboard at <http://localhost:4747> shows within about a minute that the ticket is being built.
+
+## 9. Allow runs on the Mac to generate assets
+
+Only needed for tickets with [a line `Assets:`](../software-factory.md#tickets-that-need-assets). Run the commands on the Mac, outside the Agent Dev Container, in a checkout of `main`.
+
+1. At <https://fal.ai/dashboard/keys>, create a key that only the factory uses, not the one for your interactive sessions. Give it only the `API` permissions and let it expire after at most 90 days. In the billing settings, check that automatic top-up is off.
+2. Store the key and [the asset limit](configuration.md#the-asset-limit) for each run. The command asks for both and does not show the key:
+
+   ```bash
+   node scripts/factory/fal-key.ts store
+   ```
+
+When the key expires, repeat both steps. To revoke it, delete it at fal.ai, then run `node scripts/factory/fal-key.ts delete`.

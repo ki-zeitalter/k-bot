@@ -3,13 +3,14 @@
 // except the environment: like a container, the command sees only the variables passed on by name.
 // It writes the start and end of each call to the file FAKE_SANDBOX_LOG. FAKE_RELAY_PROBLEM lets the
 // relay fail: `does not start`, `ends by itself`, or `ends unnoticed`, where this program goes on.
+// FAKE_ASSET_RELAY_PROBLEM does the same with the asset relay, whose fal.ai is at FAKE_FAL.
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { commandForTests, isRelay } from "./relay-command.ts";
+import { commandForTests, isAssetRelay, isRelay } from "./relay-command.ts";
 
 const { values, positionals } = parseArgs({
   options: {
@@ -40,7 +41,9 @@ function log(event: "started" | "ended"): void {
   const file = process.env["FAKE_SANDBOX_LOG"];
   if (file) appendFileSync(file, `${JSON.stringify(entry)}\n`);
 }
-const problem = isRelay(positionals) && process.env["FAKE_RELAY_PROBLEM"];
+const problem =
+  (isRelay(positionals) && process.env["FAKE_RELAY_PROBLEM"]) ||
+  (isAssetRelay(positionals) && process.env["FAKE_ASSET_RELAY_PROBLEM"]);
 if (problem === "does not start") process.exit(125);
 log("started");
 
@@ -52,6 +55,15 @@ const env: NodeJS.ProcessEnv = {
   GIT_CONFIG_NOSYSTEM: "1",
 };
 for (const name of values.env) env[name] = process.env[name];
+if (isAssetRelay(positionals)) {
+  // Without any, it must not reach the real one: nothing listens here.
+  const fal = process.env["FAKE_FAL"] ?? "http://127.0.0.1:1";
+  env["FAL_QUEUE_URL"] = fal;
+  env["FAL_API_URL"] = `${fal}/v1`;
+}
+// As login/start.sh does for the commands of `agy`.
+if (values["login-host"].length > 0 && values.relay)
+  env["ASSET_RELAY_URL"] = `http://${values.relay}`;
 
 // In a process group of its own, so that everything in the "container" can be stopped at once.
 const child = spawn(command, args, {

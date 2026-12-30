@@ -3,11 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { Attachment } from "./outgoing.ts";
 import { runFiles } from "./run-files.ts";
 import { runSource } from "./run-source.ts";
-import {
-  containsCredential,
-  hideSpendLimit,
-  warnAboutLogin,
-} from "./secrets.ts";
+import { findCredentials, hideLimits, warnAboutLeak } from "./secrets.ts";
 
 /**
  * Part of the adapter contract: `agents/<name>/transcript.ts` exports this function as
@@ -15,8 +11,8 @@ import {
  * run cost. Only it needs to know the agent's format.
  *
  * It runs outside the container, so it must treat the transcript as untrusted data. If it cannot
- * read the format, it throws; the transcript is then not attached. The spend limit is removed for
- * all agents, not here.
+ * read the format, it throws; the transcript is then not attached. The limits are removed for all
+ * agents, not here.
  */
 export type RemoveCosts = (transcript: string) => string;
 
@@ -28,7 +24,7 @@ export async function readTranscript(
   const { removeCosts }: { removeCosts: RemoveCosts } = await import(
     `./agents/${agent}/transcript.ts`
   );
-  return hideSpendLimit(removeCosts(readFileSync(file, "utf8")));
+  return hideLimits(removeCosts(readFileSync(file, "utf8")));
 }
 
 /** The transcript as attachment, if it may be published, and a sentence about it for GitHub. */
@@ -37,14 +33,12 @@ export function takeTranscript(): { attachments: Attachment[]; note: string } {
   if (!existsSync(file))
     return { attachments: [], note: "There is no transcript of the agent." };
   const content = readFileSync(file);
-  if (containsCredential(content)) {
-    warnAboutLogin();
+  const found = findCredentials(content);
+  if (found.length > 0) {
+    warnAboutLeak(found);
     return {
       attachments: [],
-      note:
-        runSource() === "mac"
-          ? "The agent's transcript is left out, because it contains the login."
-          : "The agent's transcript is not attached, because it contains the model key.",
+      note: `The agent's transcript is ${runSource() === "mac" ? "left out" : "not attached"}, because it contains the ${found.join(" and the ")}.`,
     };
   }
   return {

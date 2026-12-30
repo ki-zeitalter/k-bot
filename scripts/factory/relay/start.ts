@@ -1,4 +1,4 @@
-// Runs the relay in a container of its own, next to that of an agent that uses it (ADR 0006).
+// Runs a relay in a container of its own, next to that of an agent that uses it (ADRs 0006 and 0008).
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -27,25 +27,43 @@ export type Relay = {
   stop: () => Promise<RelayEnd>;
 };
 
+/** What differs between the relay for Gemini and the one for assets. */
+type RelayProgram = {
+  program: URL;
+  /** The variables with its key and its limit. */
+  settings: string[];
+  hosts: string[];
+};
+
 /**
- * Starts the relay and returns once it accepts calls. It takes the model key and the spend limit
- * from this process's environment. Its report goes to `folder`, which the agent must not see.
+ * Starts the relay for Gemini and returns once it accepts calls. It takes the model key and the spend
+ * limit from this process's environment. Its report goes to `folder`, which the agent must not see.
  *
  * Call it once per run: a second relay would not know what the first one has spent.
  */
-export async function startRelay(folder: string): Promise<Relay> {
+export const startRelay = (folder: string): Promise<Relay> =>
+  startRelayProgram(folder, {
+    program: new URL("relay.ts", import.meta.url),
+    settings: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
+    hosts: [API_HOST],
+  });
+
+export async function startRelayProgram(
+  folder: string,
+  { program, settings, hosts }: RelayProgram,
+): Promise<Relay> {
   const report = join(folder, "report.json");
   mkdirSync(folder, { recursive: true });
   rmSync(report, { force: true });
   const container = startInSandbox({
     mount: folder,
     cwd: folder,
-    env: ["FACTORY_MODEL_KEY", "FACTORY_SPEND_LIMIT_USD"],
-    hosts: [API_HOST],
+    env: settings,
+    hosts,
     inboundPort: PORT,
     command: [
       "node",
-      fileURLToPath(new URL("relay.ts", import.meta.url)),
+      fileURLToPath(program),
       "--host",
       "0.0.0.0",
       "--port",

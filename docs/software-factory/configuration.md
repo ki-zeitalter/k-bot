@@ -50,20 +50,29 @@ The agent can get less time than `FACTORY_AGENT_TIME_LIMIT_MINUTES` says. The ag
 
 ## Runs on the Mac
 
-None of the settings above apply here. There is little to choose, so that a run cannot cost money by mistake:
+None of the settings above apply here. There is little to choose, so that a run cannot cost money by mistake. Only a ticket with [a line `Assets:`](../software-factory.md#tickets-that-need-assets) lets its run spend money:
 
-| What                        | Value                                                                             | Where to change it                                                   |
-| --------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Agent and model             | `agy` with `gemini-4-neon-high`                                                   | `LOGIN_MODEL` in `scripts/factory/login/agy.ts`, with a PR           |
-| Time limit of the agent     | 60 minutes                                                                        | `AGENT_LIMIT_MINUTES` in `scripts/factory/time-limits.ts`, with a PR |
-| Limit of the costs          | The quota of the subscription. A run starts only if the account has no AI credits | Nowhere: `agy` does not say whether it would spend credits           |
-| How often it looks for work | Every minute; every half hour after a run that could not start                    | `scripts/factory/watch-tickets.ts`, with a PR                        |
-| Address of the dashboard    | <http://localhost:4747>, only on this Mac                                         | `scripts/factory/dashboard/address.ts`, with a PR                    |
-| Container program           | Podman if it is installed, otherwise Docker                                       | The variable `FACTORY_ENGINE`, only for commands you start yourself  |
-| Key of the GitHub App       | In the macOS keychain, as `k-bot-factory-app`                                     | `github-app.ts`, see [setup](setup.md#8-set-up-the-mac)              |
-| Google login                | In the volume `k-bot-factory-login`, which only `agy`'s container gets            | `google-login.ts sign-in`, `check` or `revoke`                       |
+| What                        | Value                                                                                   | Where to change it                                                   |
+| --------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Agent and model             | `agy` with `gemini-4-neon-high`                                                         | `LOGIN_MODEL` in `scripts/factory/login/agy.ts`, with a PR           |
+| Time limit of the agent     | 60 minutes                                                                              | `AGENT_LIMIT_MINUTES` in `scripts/factory/time-limits.ts`, with a PR |
+| Limit of the costs          | The quota of the subscription. A run starts only if the account has no AI credits       | Nowhere: `agy` does not say whether it would spend credits           |
+| How often it looks for work | Every minute; every half hour after a run that could not start                          | `scripts/factory/watch-tickets.ts`, with a PR                        |
+| Address of the dashboard    | <http://localhost:4747>, only on this Mac                                               | `scripts/factory/dashboard/address.ts`, with a PR                    |
+| Container program           | Podman if it is installed, otherwise Docker                                             | The variable `FACTORY_ENGINE`, only for commands you start yourself  |
+| Key of the GitHub App       | In the macOS keychain, as `k-bot-factory-app`                                           | `github-app.ts`, see [setup](setup.md#8-set-up-the-mac)              |
+| fal.ai key and asset limit  | In the macOS keychain, as `k-bot-factory-fal`. Only runs that generate assets need them | `fal-key.ts store` or `delete`, see [below](#the-asset-limit)        |
+| Google login                | In the volume `k-bot-factory-login`, which only `agy`'s container gets                  | `google-login.ts sign-in`, `check` or `revoke`                       |
 
 To sign in with another account, end the login first with `google-login.ts revoke`.
+
+### The asset limit
+
+A run whose ticket has a line `Assets:` can spend up to this limit on fal.ai. `node scripts/factory/fal-key.ts store` asks for the limit and the key, and replaces both. The limit has the same format as [the spend limit](#the-spend-limit): two decimals, the last one not `0`.
+
+Before each request, the asset relay reserves the maximum price that [the model list](../assets.md#the-model-list) has for the model, and refuses the request if that would exceed the limit. A run can therefore reach the limit before it has really spent that much, but does not exceed it. After the first refusal, it generates nothing more.
+
+The limit counts for one run. For all runs together, the prepaid balance at fal.ai without automatic top-up is the limit.
 
 ## Both
 
@@ -77,6 +86,8 @@ These are files in this repo. Agents may not change them, so each change needs a
 | Which hosts an agent on GitHub may reach        | `scripts/factory/agents.ts`                                               |
 | Which hosts `agy` may reach with a Google login | `scripts/factory/login/hosts.ts`                                          |
 | Prices for the spend limit                      | `scripts/factory/relay/prices.ts`                                         |
+| Models for assets, and their maximum prices     | `scripts/assets/generators.json`                                          |
+| Which hosts the asset relay may reach           | `scripts/factory/asset-relay/start.ts`                                    |
 
 After a new version of `agy` or a change in `.devcontainer/factory/login/`, check on the Mac that the login is still protected. Go on only if it says `PASSED`:
 

@@ -2,45 +2,27 @@
 // keychain and is read only here, outside the container.
 //
 //   node scripts/factory/github-app.ts <client ID> <file with the key, .pem>   stores the key
-import { spawnSync } from "node:child_process";
 import { createPrivateKey, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { requireEnv } from "./actions.ts";
 import { asObject, asText } from "./json-files.ts";
+import { readFromKeychain, storeInKeychain } from "./keychain.ts";
 import { forLog } from "./log.ts";
 
 const KEYCHAIN_ITEM = "k-bot-factory-app";
 
 type AppKey = { clientId: string; key: string };
 
-/** Runs macOS's program for the keychain, with commands as input so that no argument has the key. */
-function security(input: string, ...args: string[]): string {
-  const { status, error, stdout } = spawnSync("security", args, {
-    input,
-    encoding: "utf8",
-    // Not its messages: with commands as input, they could repeat the key.
-    stdio: ["pipe", "pipe", "ignore"],
-  });
-  if (error)
-    throw new Error("There is no keychain here. This works only on a Mac.");
-  if (status !== 0) throw new Error("The keychain did not answer.");
-  return stdout.trim();
-}
-
 function readKey(): AppKey {
-  let stored: string;
   try {
-    stored = security("", "find-generic-password", "-s", KEYCHAIN_ITEM, "-w");
+    const { clientId, key } = readFromKeychain(KEYCHAIN_ITEM);
+    return { clientId: asText(clientId), key: asText(key) };
   } catch (error) {
     throw new Error(
       "The key of the GitHub App could not be read from the keychain. docs/software-factory/setup.md says how to store it.",
       { cause: error },
     );
   }
-  const { clientId, key } = asObject(
-    JSON.parse(Buffer.from(stored, "base64").toString("utf8")),
-  );
-  return { clientId: asText(clientId), key: asText(key) };
 }
 
 function storeKey(clientId: string, file: string): void {
@@ -49,14 +31,7 @@ function storeKey(clientId: string, file: string): void {
   createPrivateKey(key);
   if (!/^[\w.-]+$/.test(clientId))
     throw new Error("This is no client ID of a GitHub App.");
-  // In one line, because the keychain's program would show several as a number.
-  const stored = Buffer.from(JSON.stringify({ clientId, key }));
-  security(
-    `add-generic-password -U -a k-bot -s ${KEYCHAIN_ITEM} -w ${stored.toString("base64")}\n`,
-    "-i",
-  );
-  if (readKey().key !== key)
-    throw new Error("The keychain did not store the whole key.");
+  storeInKeychain(KEYCHAIN_ITEM, { clientId, key });
 }
 
 const encode = (value: object) =>

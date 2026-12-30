@@ -36,6 +36,12 @@ You work alone. Nobody answers questions, and GitHub, `gh`, MCP servers and all 
 
 **Glossary and ADRs.** Change them only if the ticket asks for it. Otherwise put suggestions in the result's `notes`.
 
+**Assets.** This run **{{canOrCannot}}** generate assets, such as models, textures, images and sounds. A run can only if its ticket has a line such as `Assets: supply-crate, door-sound`.
+
+- If it can: make the assets that the line names, and no others. Follow `.agents/skills/make-asset/SKILL.md` for each one. `npm run assets:generate` needs no key here. If it is interrupted, run the same command again, which resumes the request. Commit each asset, with `CREDITS.md`, as soon as it passes its checks: what is not committed is lost if the run is stopped, and was paid for nothing. Do not open a PR yourself; what that skill wants in the PR belongs in `pullRequest.description`.
+- If an asset has failed three times, or the relay says that the asset limit is reached, finish and commit the rest of the ticket without it. Then give up, and name the attempts and their faults.
+- If it cannot: give up if the ticket needs a new or changed asset. Do not replace it by a stand-in.
+
 **Public text.** Commits and the result file are published. Keep keys, other credentials and anything about cost or budget out of them.
 
 ## Giving up
@@ -46,6 +52,7 @@ Give up as soon as one of these is true. That is a good result: a clear report h
 - The spec contradicts itself or an ADR.
 - The spec is unclear in a way that a wrong guess would waste most of the work.
 - The work needs a file only humans change, or a host that is out of reach.
+- The work needs an asset, and this run cannot generate any.
 - A check cannot pass without breaking these rules.
 
 Commit what works, then write the result file with the outcome `gave up`. Name the contradiction, file or host, and suggest a split if the work was too big.

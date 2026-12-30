@@ -1,5 +1,5 @@
 // The only way out for anything an agent could have influenced: publish first collects it as
-// `Outgoing`, searches it for the model key as a whole, and then sends it. Add new kinds of output
+// `Outgoing`, searches it for the credentials as a whole, and then sends it. Add new kinds of output
 // here, so that none of them can skip the search. Publish itself comments only what the factory
 // alone wrote: why it refused a ticket, and that publishing failed.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 import type { Git } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import { runFiles, type Run } from "./run-files.ts";
-import { containsCredential } from "./secrets.ts";
+import { findCredentials, type Credential } from "./secrets.ts";
 
 /** A file for the Actions run. */
 export type Attachment = { name: string; content: string | Buffer };
@@ -21,15 +21,12 @@ export type Outgoing = {
   attachments: Attachment[];
 };
 
-export function outgoingContainsCredential(outgoing: Outgoing): boolean {
+export function findCredentialsInOutgoing(outgoing: Outgoing): Credential[] {
   const { attachments, ...texts } = outgoing;
-  return (
-    containsCredential(JSON.stringify(texts)) ||
-    attachments.some(
-      ({ name, content }) =>
-        containsCredential(name) || containsCredential(content),
-    )
-  );
+  return [
+    JSON.stringify(texts),
+    ...attachments.flatMap(({ name, content }) => [name, content]),
+  ].flatMap(findCredentials);
 }
 
 /** Sending failed. Says what got out before that. */

@@ -2,7 +2,7 @@
 // Stand-in for Google's agent CLI in the container. Its events have the format that version 1.6.4
 // wrote in a trial with a real key; what was not seen there is marked. It refuses options that the
 // adapter is not meant to use, sends its model calls to the relay, and does the work the prompt asks
-// for. `fake-agy.json` in the repo can name another ending than success.
+// for. `fake-agy.json` in the repo can name another ending than success, and `commands` to run.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
@@ -34,9 +34,10 @@ const { values } = parseArgs({
 if (!values.print || values["output-format"] !== "stream-json")
   throw new Error("This stand-in knows only one output format.");
 
-const ending = existsSync("fake-agy.json")
-  ? JSON.parse(readFileSync("fake-agy.json", "utf8")).ending
-  : "success";
+const behaviour = existsSync("fake-agy.json")
+  ? JSON.parse(readFileSync("fake-agy.json", "utf8"))
+  : {};
+const ending = behaviour.ending ?? "success";
 function stop(message, exitCode) {
   writeSync(2, `${message}\n`);
   process.exit(exitCode);
@@ -191,6 +192,13 @@ say(
 say(
   "I changed 1234 lines with tokens, see tokens.ts:1234. The parser returns 3 tokens, and `tokens[1000]` is the last of 1000 items.",
 );
+// Commands of the agent that a test wants.
+for (const CommandLine of behaviour.commands ?? []) {
+  const output = execFileSync("sh", ["-ec", `${CommandLine} 2>&1`], {
+    encoding: "utf8",
+  });
+  tool("run_command", { CommandLine }, { output });
+}
 commitFile("gemini.txt", `Started from ${work.startCommit}\n`);
 await think();
 

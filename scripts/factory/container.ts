@@ -45,6 +45,13 @@ function firewallOption(variable: string, value: string | undefined) {
   return value === undefined ? [] : ["--env", `${variable}=${value}`];
 }
 
+/**
+ * Containers that talk to each other need a network in common. Docker's standard is this one, but
+ * Podman's gives each container a network of its own.
+ */
+const network =
+  values.relay || values["inbound-port"] ? ["--network", "bridge"] : [];
+
 const readOnly = values["read-only"];
 
 /**
@@ -132,6 +139,7 @@ const client = spawn(
       `type=bind,source=${path},target=${path},readonly`,
     ]),
     ...loginOptions(),
+    ...network,
     "--workdir",
     cwd,
     "--env",
