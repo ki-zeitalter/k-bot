@@ -97,13 +97,12 @@ export function createSimulation(): Simulation {
       }
       const x = keepOnGround(state.object.x + input.x * stepDistance);
       const z = keepOnGround(state.object.z + input.z * stepDistance);
-      const dx = x - state.object.x;
-      const dz = z - state.object.z;
-      const moved = Math.hypot(dx, dz);
-      const facing: Direction =
-        moved > 0 ? { x: dx / moved + 0, z: dz / moved + 0 } : state.facing;
-      const movement: Movement =
-        moved === 0 ? "standing" : input.run ? "running" : "walking";
+      const { facing, movement, moved } = stepMovement(
+        x - state.object.x,
+        z - state.object.z,
+        input.run,
+        state.facing,
+      );
       state = {
         object: { x, y, z },
         facing,
@@ -112,6 +111,23 @@ export function createSimulation(): Simulation {
         step: state.step + 1,
       };
     },
+  };
+}
+
+function stepMovement(
+  dx: number,
+  dz: number,
+  run: boolean,
+  previousFacing: Direction,
+): { facing: Direction; movement: Movement; moved: number } {
+  const moved = Math.hypot(dx, dz);
+  if (moved === 0) {
+    return { facing: previousFacing, movement: "standing", moved: 0 };
+  }
+  return {
+    facing: { x: dx / moved + 0, z: dz / moved + 0 },
+    movement: run ? "running" : "walking",
+    moved,
   };
 }
 
