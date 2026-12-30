@@ -16,7 +16,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ### Assets
 
-Before making or replacing an asset (model, texture, image, sound), read `.agents/skills/make-asset/SKILL.md`, a plain file for any agent: the steps from prompt to PR, the style description and the retry rules. `docs/assets.md` is the reference for the commands.
+Before making or replacing an asset of any kind, read `.agents/skills/make-asset/SKILL.md`, a plain file for any agent.
 
 ## Agent Dev Container
 

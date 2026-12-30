@@ -5,7 +5,7 @@ description: "Make or replace an asset of the game (3D model, texture, image, so
 
 # Make an asset
 
-Take each asset the task asks for from the prompt to a PR. The code owner judges it there; merging means accepted.
+A task here is a ticket or a developer's request in a session. Take each asset it asks for from the prompt to a PR. The code owner judges it there; merging means accepted.
 
 `docs/assets.md` is the reference for every command, option and field used here. Read it before the first command.
 
@@ -34,11 +34,13 @@ npm run assets:generate -- supply-crate --model=fal-ai/nano-banana-2 --setting=a
 
 For a character, use `aspect_ratio=3:4` and ask for the full body from the front in a symmetrical A-pose, arms clearly away from the body, legs slightly apart, empty hands. The rigger needs clearly separate limbs.
 
-Done when you have looked at the image and it shows the whole object as the task describes it, in the style, evenly lit, without text or logos. Then store it, shrunk, beside the asset:
+Look at the image: it must show the whole object as the task describes it, in the style, evenly lit, without text or logos. Then store it, shrunk, beside the asset:
 
 ```sh
 node -e 'require("sharp")(process.argv[1]).resize(768, 768, { fit: "inside" }).webp().toFile(process.argv[2])' assets-raw/supply-crate/<attempt>/images.0.png assets/supply-crate/reference.webp
 ```
+
+Done when an image that passes is stored as `reference.webp`.
 
 ### 2. Generate
 
@@ -90,18 +92,24 @@ npm run assets:prepare -- assets-raw/<name>/<attempt>/basic_animations.walking_g
 npm run assets:prepare-sound -- assets-raw/<name>/<attempt>/audio.wav assets/<name>/<name>.mp3
 ```
 
-**Texture or image:** convert it to WebP with the command of step 1, at most 1024 pixels for a texture.
+**Texture or image**, as WebP, at most 1024 pixels wide and high unless the task needs a larger image:
 
-When you replace an asset, keep the names of its folder and file: then no code has to change.
+```sh
+node -e 'require("sharp")(process.argv[1]).resize(1024, 1024, { fit: "inside", withoutEnlargement: true }).webp().toFile(process.argv[2])' assets-raw/<name>/<attempt>/images.0.png assets/<name>/<name>.webp
+```
+
+Patina delivers several images: first the plain picture of the surface, then its maps for colour, normals, roughness, metalness and height. The file names do not say which is which and the order can differ, so look at them. Keep only the maps the task needs: the colour map as `<name>.webp`, each other map as `<name>-<map>.webp`.
+
+Done when the prepared file is in `assets/<name>/`, under its old name if it replaces an asset.
 
 ### 4. Check
 
-Complete `asset.json`: `author` is the GitHub name of whoever had the asset generated, and `steps` must describe the attempt you kept. Then:
+Complete `asset.json` by the table of its fields in `docs/assets.md`. For a generated asset, `steps` must describe the attempt you kept. Then:
 
 ```sh
 npm run assets:credits
 npm run assets:check
-npm run assets:pictures -- supply-crate
+npm run assets:pictures -- supply-crate   # models only
 ```
 
 **Judge a model from its pictures.** Open every file in `screenshots/assets/<name>/`; a command that succeeds says nothing about the look.
@@ -133,11 +141,13 @@ Done when `npm run check` passes and every row or line above that applies does. 
 
 ### 5. PR
 
-Commit `assets/<name>/` and `CREDITS.md`. Raw files and rejected attempts stay in `assets-raw/`, which Git ignores. Besides the usual content, the PR says:
+Commit `assets/<name>/` and `CREDITS.md`. Raw files and rejected attempts stay in `assets-raw/`, which Git ignores. Write the PR with `.agents/skills/pr/SKILL.md`. It also says:
 
 - **How to judge**: `npm run assets:view` on this branch, and the names of the assets to judge
 - **Sounds**, if there are any: "Nobody has listened to these sounds yet", with the measured values
 - **Squash-merge**, if a file of an asset was replaced by another version within the PR: "Squash-merge this PR", so that the rejected file stays out of the history of `main`
+
+Done when the PR is open and says all of this that applies.
 
 ## Retries
 
@@ -151,7 +161,7 @@ At most **three attempts per paid step** and asset. Reference image, model, rigg
 **After the third failure**, a failed attempt is never committed as good enough:
 
 1. Take the asset's folder back to how it is on `main`, or delete it if it is new, and run `npm run assets:credits`.
-2. Finish the rest of the task, without the asset and without code that imports it: a missing file fails the build.
+2. Finish the rest of the task without the asset. If it is new, leave out the code that imports it, too: a missing file fails the build. A replaced asset stays in use as it was.
 3. In a session, open a **draft PR** with the attempts, the fault of each, and what to try next. The code owner decides how to go on.
 
 **If the command refuses to send**, that is no attempt, and only the developer can help:
