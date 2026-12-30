@@ -1,0 +1,41 @@
+{
+  "title": "Supply crate",
+  "kind": "model",
+  "origin": "generated",
+  "author": "ki-zeitalter",
+  "licence": "CC BY-NC-SA 4.0",
+  "creditLine": "Model created with Meshy – CC BY 4.0",
+  "changes": "Duplicate status light removed from the back face, by ki-zeitalter",
+  "steps": [
+    {
+      "generator": "Nano Banana 2",
+      "model": "fal-ai/nano-banana-2",
+      "date": "2026-12-30",
+      "prompt": "A heavy, reusable industrial transport supply crate, 1.2 metres high with a roughly square base, seen from a slight three-quarter front view. Sturdy boxy body with heavy dark charcoal reinforced corner guards and beveled edge framing, muted steel grey metal panels with worn rust orange accent trim, a thick closed top lid secured by heavy metal latches on the front, recessed carry handles inset into the left and right side panels, and one small bright glowing cyan status indicator light on the upper front panel. Standing upright flat on its solid flat underside, no wheels, no casters, no contents, no other objects, no labels or markings. Realistic industrial science fiction, a remote corporate outpost. Functional, heavy-duty design with realistic proportions. Worn painted metal and dark steel, visible panel lines, slightly rounded edges, scratches and light dirt, no clean or glossy surfaces. Muted steel grey and charcoal with rust orange as the accent color. Small glowing details in cyan or amber. Clear silhouette that reads from a distance. No logos, no text. PBR materials. Neutral, even lighting, with no shadows or highlights painted into the color texture. Single object, entire object in frame, centered, plain light grey background, no ground shadow.",
+      "settings": {
+        "aspect_ratio": "1:1"
+      }
+    },
+    {
+      "generator": "Nano Banana 2",
+      "model": "fal-ai/nano-banana-2/edit",
+      "date": "2026-12-30",
+      "prompt": "Remove the recessed carry handle from the front face (the side with the two metal latches and the small glowing cyan light), replacing it with the same plain worn muted steel grey metal panel as the right half of the front face so the front face is symmetrical. Keep the recessed carry handle on the right side panel, and keep everything else — proportions, reinforced dark charcoal corners, rust orange trim, closed lid, latches, single glowing cyan status light, neutral even lighting, and plain light grey background — identical.",
+      "settings": {
+        "aspect_ratio": "1:1",
+        "image_urls": ["images.0.png"]
+      }
+    },
+    {
+      "generator": "Meshy T2.5",
+      "model": "meshy/t2.5/image-to-3d",
+      "date": "2026-12-30",
+      "prompt": "",
+      "settings": {
+        "enable_pbr": true,
+        "target_polycount": 5000,
+        "image_url": "images.0.png"
+      }
+    }
+  ]
+}

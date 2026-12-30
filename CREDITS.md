@@ -30,3 +30,13 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Licence: CC BY-NC-SA 4.0
 - Changes: Silence at the end cut off, and the end blended into the start for the loop, by ki-zeitalter
 - Folder: `assets/station-hum`
+
+## Supply crate
+
+- Kind: model
+- Origin: AI-generated with Nano Banana 2, Meshy T2.5
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Credit: Model created with Meshy – CC BY 4.0
+- Changes: Duplicate status light removed from the back face, by ki-zeitalter
+- Folder: `assets/supply-crate`
