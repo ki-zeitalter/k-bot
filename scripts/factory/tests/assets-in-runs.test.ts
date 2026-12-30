@@ -41,8 +41,8 @@ type Options = {
   commands?: string[];
   /** How the agent ends, by default with success. */
   ending?: string;
-  /** Why the agent gives up. */
-  reason?: string;
+  /** What the agent writes in its result: why it gives up, or in the description of the PR. */
+  text?: string;
   limit?: string;
   hasKey?: boolean;
   variables?: Record<string, string>;
@@ -53,7 +53,7 @@ async function build({
   body = LINE,
   commands = [],
   ending,
-  reason,
+  text,
   limit = LIMIT,
   hasKey = true,
   variables = {},
@@ -61,7 +61,7 @@ async function build({
   const fal = await startFalForTest();
   const factory = await createFactory();
   factory.push({
-    "fake-agy.json": JSON.stringify({ commands, ending, reason }),
+    "fake-agy.json": JSON.stringify({ commands, ending, text }),
     ".gitignore": "node_modules\nassets-raw\n",
     "scripts/assets/generators.json": readFileSync(GENERATORS, "utf8"),
   });
@@ -107,7 +107,7 @@ async function build({
   };
 }
 
-type Built = Awaited<ReturnType<typeof build>>;
+type FinishedRun = Awaited<ReturnType<typeof build>>;
 
 test("a ticket with the line becomes a PR with an asset that says how to judge it", async () => {
   const { fal, factory, output, pullRequest } = await build({
@@ -167,18 +167,21 @@ test("only the asset relay gets the key and reaches fal.ai, and only the agent r
     for (const secret of [KEY, LIMIT]) expect(text).not.toContain(secret);
 });
 
-/** The model list's maximum price of one image, so that a second request is refused. */
-const LIMIT_FOR_ONE = "0.12";
+/** Enough for one image at the maximum price of the model list, but not for two. */
+const LIMIT_FOR_ONE = "0.13";
 /** Asks for a second asset, and goes on if that is refused. */
 const TRY_DOOR = `node ${GENERATE} door --model=fal-ai/nano-banana-2 --prompt="A door" || true`;
 
 /** Neither the limit nor any price is in what a run shows. */
-function expectNoAmounts({ comment, output, run }: Built, limit: string) {
+function expectNoAmounts(
+  { comment, output, pullRequest, run }: FinishedRun,
+  limit: string,
+) {
   const transcript = readFileSync(join(run, "transcript.txt"), "utf8");
   const amount = new RegExp(
     String.raw`(?<![\d.])${limit.replace(".", String.raw`\.`)}(?!\d)|\$\d+\.\d`,
   );
-  for (const text of [comment, output, transcript])
+  for (const text of [comment, output, pullRequest, transcript])
     expect(text).not.toMatch(amount);
 }
 
@@ -191,7 +194,7 @@ test("after three failed attempts at an asset, the rest is kept and the ticket g
       "rm -r assets",
     ],
     ending: "gave up",
-    reason: `The crate failed three times:\n\n1. It had a logo.\n2. It had two lids.\n3. It had text, at ${LIMIT}.`,
+    text: `The crate failed three times:\n\n1. It had a logo.\n2. It had two lids.\n3. It had text, at ${LIMIT}.`,
   });
   const { fal, factory, comment } = built;
 
@@ -209,7 +212,7 @@ test("at the asset limit, the agent goes on, and the run ends as limit reached w
     limit: LIMIT_FOR_ONE,
     commands: [...MAKE_CRATE, TRY_DOOR],
     ending: "gave up",
-    reason: `The door is missing, at ${LIMIT_FOR_ONE}.`,
+    text: `The door is missing, at ${LIMIT_FOR_ONE}.`,
   });
   const { fal, factory, comment } = built;
 
@@ -240,14 +243,18 @@ test("an agent that says it is done although the asset limit stopped a request g
 });
 
 test("an agent that finishes with the last request that the asset limit allows is done", async () => {
-  const { fal, factory, output } = await build({
+  const built = await build({
     limit: LIMIT_FOR_ONE,
     commands: MAKE_CRATE,
+    text: `an agent with a limit of ${LIMIT_FOR_ONE}`,
   });
+  const { fal, factory, output, pullRequest } = built;
 
   expect(fal.sent).toHaveLength(1);
   expect(factory.github.pullRequests, output).toHaveLength(1);
   expect(factory.github.comments).toEqual([]);
+  expect(pullRequest).toContain("a limit of [amount removed]");
+  expectNoAmounts(built, LIMIT_FOR_ONE);
 });
 
 test.each([

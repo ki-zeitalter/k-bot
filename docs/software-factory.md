@@ -107,7 +107,7 @@ The run explains itself in a comment on the ticket and never tries again by itse
 | Outcome           | Meaning                                                                                                                                                 |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `gave up`         | The agent could not finish the ticket, for example because an asset failed three times. The comment says why, what is missing and how to split the work |
-| `limit reached`   | The agent reached its time or spend limit, the quota is used up, or the asset limit stopped a request. The comment says which one                       |
+| `limit reached`   | The agent reached its time or spend limit, the quota is used up, or the asset limit stopped a request. The comment says which                           |
 | `error`           | The agent or the run broke, the agent left no valid result, or GitHub did not accept the result                                                         |
 | `failed checks`   | The agent said that it is done, but `check:all` or a Repowise check failed or took too long                                                             |
 | `refused changes` | The agent changed files that only humans may change. See below                                                                                          |
