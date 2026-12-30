@@ -10,6 +10,54 @@ Put raw originals into `assets-raw/`. Git ignores that folder, and you can delet
 
 After adding, changing or removing an asset, run `npm run assets:credits`. It builds [CREDITS.md](../CREDITS.md) from all `asset.json` files.
 
+## Generating
+
+One command generates an image, model, texture or sound on [fal.ai](https://fal.ai), saves the result and records the step in `asset.json`. It needs a [key and a limit](agent-container.md#generating-assets-falai-key-and-limits):
+
+```sh
+npm run assets:generate -- supply-crate --model=fal-ai/nano-banana-2 --prompt="A supply crate …" --setting=aspect_ratio=1:1
+npm run assets:generate -- supply-crate --model=meshy/t2.5/image-to-3d --file=image_url=assets-raw/supply-crate/1-nano-banana-2/images.0.png --setting=target_polycount=5000
+```
+
+The first argument is the name of the asset's folder. The page of a model on fal.ai lists its settings.
+
+| Option                     | Meaning                                                                                                                 |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `--model=<ID>`             | A model of the [model list](#the-model-list)                                                                            |
+| `--prompt=<text>`          | For models that take one; for speech, the text to speak                                                                 |
+| `--setting=<name>=<value>` | Any other setting, as often as needed. Numbers, `true`, `false` and lists are JSON. For a number as text, write `'"4"'` |
+| `--file=<name>=<path>`     | A file for a setting such as `image_url`. It is sent inside the request; links are refused                              |
+| `--again`                  | Sends and pays a request again that was cut off while it was sent, see below                                            |
+
+**Results** are saved in `assets-raw/<asset>/<number>-<model>/`, a new folder for each attempt. `steps.json` in it says how they were made. When a later request uses a file from that folder, the command records those steps, too. So if you turn or edit a result, save it in the same folder.
+
+**`asset.json`** always describes the newest result, with the credit line for Meshy models. Title, author and licence stay as you entered them. If you go back to an earlier attempt, copy its `steps.json` into `steps`.
+
+**The price** is printed before the request is sent. It is fal.ai's estimate, or "at most" the maximum price of the model list if there is no estimate.
+
+**The limit** counts per Git branch, so the command refuses to work on `main`. Each request is booked before it is sent. At the limit, the command shows what was spent; only the developer raises it, with `scripts/agent-container fal-limit`. Keep these amounts out of the repository, issues and PRs.
+
+**Failed requests** are booked back if fal.ai does not bill them: errors of its own while generating, requests it did not accept, and all failures of Meshy T2.5. Others stay booked, because fal.ai may bill them.
+
+**After an interruption**, run the same command again. It resumes the request without paying again. Do it soon, because fal.ai keeps results for an hour, large ones only for minutes. If the command was interrupted while sending, nobody can tell whether fal.ai has the request. It then stays booked, and only `--again` sends a new one.
+
+### The model list
+
+`scripts/assets/generators.json` holds the only models that can be used. Changes by the factory's agents are [refused](software-factory.md#what-agents-may-not-change).
+
+| Field             | Content                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| `name`            | The `generator` in `asset.json`                                                                      |
+| `kind`            | The kind of asset it makes                                                                           |
+| `maxPrice`        | The highest price of a request with the allowed settings, in US dollars. Dearer requests are refused |
+| `promptField`     | The setting for the prompt, if it takes one                                                          |
+| `files`           | Settings that take a file; those whose names end with `_urls` take several                           |
+| `defaults`        | Settings to use unless others are chosen                                                             |
+| `allowed`         | The only values allowed for a setting, above all for those that raise the price                      |
+| `failuresAreFree` | `true` if the model's page says that failed requests are not billed                                  |
+
+Nobody has read Tripo's terms yet. Do not publish a model made with it before that.
+
 ## Preparing a model
 
 One command turns a raw model, whether generated, handmade or third-party, into the file for the game:

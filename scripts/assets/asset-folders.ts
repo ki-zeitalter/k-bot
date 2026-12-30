@@ -16,7 +16,7 @@ export type AssetFolder = {
 };
 
 export const ASSETS = "assets";
-const DATA_FILE = "asset.json";
+export const DATA_FILE = "asset.json";
 
 /** Finder writes them into every folder it shows. */
 const isIgnored = (name: string) => name === ".DS_Store";

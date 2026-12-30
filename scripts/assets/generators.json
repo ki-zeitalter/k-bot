@@ -1,0 +1,95 @@
+{
+  "meshy/t2.5/image-to-3d": {
+    "name": "Meshy T2.5",
+    "kind": "model",
+    "maxPrice": 0.8,
+    "files": ["image_url", "texture_image_url"],
+    "defaults": { "enable_pbr": true },
+    "allowed": { "enable_animation": [false] },
+    "failuresAreFree": true
+  },
+  "meshy/rigging": {
+    "name": "Meshy rigging",
+    "kind": "model",
+    "maxPrice": 0.2,
+    "files": ["model_url"],
+    "allowed": { "enable_animation": [false] }
+  },
+  "tripo3d/h3.5/image-to-3d": {
+    "name": "Tripo H3.5",
+    "kind": "model",
+    "maxPrice": 0.4,
+    "files": ["image_url"],
+    "allowed": {
+      "texture_quality": ["standard"],
+      "geometry_quality": ["standard"],
+      "upscale": [false]
+    }
+  },
+  "fal-ai/nano-banana-2": {
+    "name": "Nano Banana 2",
+    "kind": "image",
+    "maxPrice": 0.12,
+    "promptField": "prompt",
+    "allowed": {
+      "num_images": [1],
+      "limit_generations": [true],
+      "resolution": ["0.5K", "1K", "2K"],
+      "thinking_level": ["minimal"],
+      "enable_web_search": [false],
+      "enable_image_search": [false],
+      "sync_mode": [false]
+    }
+  },
+  "fal-ai/nano-banana-2/edit": {
+    "name": "Nano Banana 2",
+    "kind": "image",
+    "maxPrice": 0.12,
+    "promptField": "prompt",
+    "files": ["image_urls"],
+    "allowed": {
+      "num_images": [1],
+      "limit_generations": [true],
+      "resolution": ["0.5K", "1K", "2K"],
+      "thinking_level": ["minimal"],
+      "enable_web_search": [false],
+      "enable_image_search": [false],
+      "sync_mode": [false]
+    }
+  },
+  "fal-ai/patina/material": {
+    "name": "Patina",
+    "kind": "texture",
+    "maxPrice": 0.09,
+    "promptField": "prompt",
+    "files": ["image_url", "mask_url"],
+    "allowed": {
+      "num_images": [1],
+      "upscale_factor": [0],
+      "image_size": ["square_hd", "square"]
+    }
+  },
+  "fal-ai/stable-audio-3/small/sfx/text-to-audio": {
+    "name": "Stable Audio 3",
+    "kind": "sound",
+    "maxPrice": 0.022,
+    "promptField": "prompt",
+    "defaults": { "output_format": "wav" },
+    "allowed": { "sync_mode": [false] }
+  },
+  "fal-ai/stable-audio-3/small/music/text-to-audio": {
+    "name": "Stable Audio 3",
+    "kind": "music",
+    "maxPrice": 0.022,
+    "promptField": "prompt",
+    "defaults": { "output_format": "wav" },
+    "allowed": { "sync_mode": [false] }
+  },
+  "fal-ai/chatterbox/text-to-speech": {
+    "name": "Chatterbox",
+    "kind": "sound",
+    "maxPrice": 0.125,
+    "promptField": "text",
+    "files": ["audio_url"]
+  }
+}

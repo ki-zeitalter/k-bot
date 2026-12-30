@@ -1,4 +1,4 @@
-// What the commands that prepare an asset have in common.
+// What the commands that generate or prepare an asset have in common.
 import { resolve } from "node:path";
 
 /** The caller got the arguments wrong. */

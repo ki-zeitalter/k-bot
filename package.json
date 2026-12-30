@@ -20,6 +20,7 @@
     "test:e2e": "npm run build:test && playwright test",
     "screenshot": "npm run build:test && node e2e/screenshot.ts",
     "assets:check": "node scripts/assets/check.ts",
+    "assets:generate": "node scripts/assets/generate.ts",
     "assets:turn": "node scripts/assets/turn.ts",
     "assets:prepare": "node scripts/assets/prepare.ts",
     "assets:prepare-sound": "node scripts/assets/prepare-sound.ts",

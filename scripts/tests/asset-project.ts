@@ -21,6 +21,13 @@ vi.setConfig({ testTimeout: 30_000 });
 function createProject() {
   const folder = mkdtempSync(join(tmpdir(), "assets-test-"));
 
+  /** Replaces variables of the environment. By default, no command finds a real key or fal.ai. */
+  const env: Record<string, string> = {
+    HOME: folder,
+    FAL_QUEUE_URL: "http://127.0.0.1:9",
+    FAL_API_URL: "http://127.0.0.1:9",
+  };
+
   /** Writes a file: a text or bytes as they are, another object as JSON, a number as an empty file of that many bytes. */
   function write(path: string, content: string | number | object) {
     const file = join(folder, path);
@@ -38,24 +45,35 @@ function createProject() {
     }
   }
 
-  async function run(
-    command: "check" | "credits" | "prepare" | "prepare-sound" | "turn",
-    ...args: string[]
-  ) {
+  type Command =
+    "check" | "credits" | "generate" | "prepare" | "prepare-sound" | "turn";
+
+  function start(command: Command, ...args: string[]) {
     const script = fileURLToPath(
       new URL(`../assets/${command}.ts`, import.meta.url),
     );
-    const child = spawn(process.execPath, [script, ...args], { cwd: folder });
+    const child = spawn(process.execPath, [script, ...args], {
+      cwd: folder,
+      env: { ...process.env, ...env },
+    });
     let output = "";
     child.stdout.on("data", (data) => (output += String(data)));
     child.stderr.on("data", (data) => (output += String(data)));
-    await once(child, "close");
-    return { status: child.exitCode, output };
+    const finished = once(child, "close").then(() => ({
+      status: child.exitCode,
+      output,
+    }));
+    return { child, finished };
   }
+
+  const run = (command: Command, ...args: string[]) =>
+    start(command, ...args).finished;
 
   return {
     folder,
+    env,
     write,
+    start,
     run,
     addAsset(name: string, data: object, size = 10) {
       write(`assets/${name}/asset.json`, data);
@@ -67,8 +85,10 @@ function createProject() {
   };
 }
 
+export type Project = ReturnType<typeof createProject>;
+
 export const test = baseTest.extend<{
-  project: ReturnType<typeof createProject>;
+  project: Project;
 }>({
   project: async ({ onTestFinished }, use) => {
     const project = createProject();

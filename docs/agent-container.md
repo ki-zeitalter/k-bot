@@ -57,7 +57,7 @@ Run `fal-login` again when the key expires; the limits of single branches are ke
 scripts/agent-container fal-limit feature/crate 7.50
 ```
 
-Key and limits are in the volume `k-bot-agent_fal-config`, mounted at `~/.config/fal`, and survive `down`/`up`. The agent can read and change them there: the limits guard against mistakes, not against a manipulated agent. Keep the amounts out of the repository, issues and PRs.
+Key, limits and the record of spending are in the volume `k-bot-agent_fal-config`, mounted at `~/.config/fal`, and survive `down`/`up`. `npm run assets:generate` adds up what each branch has spent, across all sessions and worktrees. The agent can read and change all of this: the limits guard against mistakes, not against a manipulated agent. Keep the amounts out of the repository, issues and PRs.
 
 ## Daily Use
 
@@ -85,5 +85,5 @@ Run `setup` again after `package-lock.json` changes; after a Playwright upgrade,
 - **Merging to `main` and releases** stay with you. Agents push feature branches and open pull requests; `main` takes no direct pushes from anyone once its [rulesets](software-factory/setup.md#6-set-up-the-rulesets) are active.
 - **The software factory** builds its image on this one, with its own settings in `.devcontainer/factory/` and the hosts each container may reach in `scripts/factory/` ([what happens in a run](software-factory.md#what-happens-in-a-run)). None of this applies to the Agent Dev Container.
 - **Tests** for the hooks and firewall run without a container: `scripts/tests/agent-container.test.sh`.
-- **Reset everything** (logins, fal.ai key and limits, dependencies): `scripts/agent-container down`, then `podman volume rm` / `docker volume rm` the `k-bot-agent_*` volumes.
+- **Reset everything** (logins, fal.ai key, limits and record of spending, dependencies): `scripts/agent-container down`, then `podman volume rm` / `docker volume rm` the `k-bot-agent_*` volumes.
 - **VS Code Dev Containers / attaching an IDE** to the container is out of scope and not verified as safe.
