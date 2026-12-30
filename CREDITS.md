@@ -11,3 +11,19 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Author: ki-zeitalter
 - Licence: CC BY-NC-SA 4.0
 - Folder: `assets/android`
+
+## Landing
+
+- Kind: sound
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/landing`
+
+## Station hum
+
+- Kind: sound
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/station-hum`

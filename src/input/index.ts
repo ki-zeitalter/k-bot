@@ -36,7 +36,10 @@ function isIgnoredKey(event: KeyboardEvent): boolean {
   );
 }
 
-export function createKeyboardInput(target: Window): KeyboardInput {
+export function createKeyboardInput(
+  target: Window,
+  onToggleMute?: () => void,
+): KeyboardInput {
   const held = new Set<string>();
   const queued = new Set<string>();
   let enabled = true;
@@ -46,15 +49,21 @@ export function createKeyboardInput(target: Window): KeyboardInput {
     queued.clear();
   }
 
-  target.addEventListener("keydown", (event) => {
+  function handleKeyDown(event: KeyboardEvent) {
     if (!enabled || isIgnoredKey(event)) return;
+    if (event.code === "KeyM") {
+      if (!event.repeat) onToggleMute?.();
+      return;
+    }
     if (ONE_SHOT_KEYS.has(event.code)) {
       if (!event.repeat) queued.add(event.code);
       return;
     }
     if (DIRECTIONS.has(event.code) || RUN_KEYS.has(event.code))
       held.add(event.code);
-  });
+  }
+
+  target.addEventListener("keydown", handleKeyDown);
   target.addEventListener("keyup", (event) => held.delete(event.code));
   // The window gets no keyup while it is not focused, and unused Space or R presses must not fire on return.
   target.addEventListener("blur", clear);

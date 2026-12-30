@@ -305,6 +305,76 @@ test("after a long pause, only a quarter of a second is caught up", () => {
   expect(clock.stepsDue(0.001)).toBe(0);
 });
 
+test("a jump reports a landing Simulation Event exactly once on the landing step", () => {
+  const simulation = createSimulation();
+
+  // Standing and walking report no events.
+  expect(simulation.step(IDLE)).toEqual([]);
+  expect(simulation.step(RIGHT)).toEqual([]);
+
+  const eventsByStep = [simulation.step(JUMP)];
+  for (let step = 2; step <= 40; step++) {
+    eventsByStep.push(simulation.step(IDLE));
+  }
+
+  expect(eventsByStep.slice(0, 35).flat()).toEqual([]);
+  expect(eventsByStep[35]).toEqual([
+    { type: "landing", position: simulation.state.object },
+  ]);
+  expect(eventsByStep.slice(36).flat()).toEqual([]);
+
+  // A second jump reports another landing event once.
+  const secondJumpEvents = [simulation.step(JUMP)];
+  for (let step = 2; step <= 36; step++) {
+    secondJumpEvents.push(simulation.step(IDLE));
+  }
+  expect(secondJumpEvents.flat()).toEqual([
+    { type: "landing", position: simulation.state.object },
+  ]);
+});
+
+test("a landing Simulation Event carries the world position where the object landed", () => {
+  const simulation = createSimulation();
+  const events = [...simulation.step({ ...RIGHT, jump: true })];
+  for (let step = 2; step <= 36; step++) {
+    events.push(...simulation.step(RIGHT));
+  }
+
+  expect(events).toHaveLength(1);
+  expect(events[0]?.type).toBe("landing");
+  expect(events[0]?.position.x).toBeCloseTo(1.2);
+  expect(events[0]?.position.y).toBe(0);
+  expect(events[0]?.position.z).toBe(0);
+});
+
+test("reset never reports a landing Simulation Event, mid-jump, on the landing step, or on the ground", () => {
+  const simulation = createSimulation();
+
+  // Reset on the ground.
+  expect(simulation.step(RESET)).toEqual([]);
+  expect(simulation.step(IDLE)).toEqual([]);
+
+  // Reset mid-jump.
+  const midJumpEvents = [...simulation.step(JUMP)];
+  for (let step = 2; step <= 10; step++) {
+    midJumpEvents.push(...simulation.step(IDLE));
+  }
+  midJumpEvents.push(...simulation.step(RESET));
+  for (let step = 1; step <= 40; step++) {
+    midJumpEvents.push(...simulation.step(IDLE));
+  }
+  expect(midJumpEvents).toEqual([]);
+
+  // Reset on the exact step that would otherwise land.
+  const landingStepResetEvents = [...simulation.step(JUMP)];
+  for (let step = 2; step <= 35; step++) {
+    landingStepResetEvents.push(...simulation.step(IDLE));
+  }
+  landingStepResetEvents.push(...simulation.step(RESET));
+  landingStepResetEvents.push(...simulation.step(IDLE));
+  expect(landingStepResetEvents).toEqual([]);
+});
+
 test("starts facing +Z and standing still at step 0 with zero distance", () => {
   const simulation = createSimulation();
   expect(simulation.state.facing).toEqual({ x: 0, z: 1 });

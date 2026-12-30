@@ -51,6 +51,11 @@ const test = base.extend<
 const objectPosition = (page: Page) =>
   page.evaluate(() => window.testHook!.state.object);
 
+const startedSounds = (page: Page) =>
+  page.evaluate(() => window.testHook!.startedSounds);
+
+const isMuted = (page: Page) => page.evaluate(() => window.testHook!.muted);
+
 const playingClip = (page: Page) => page.evaluate(() => window.testHook!.clip);
 
 async function openApp(page: Page, path = "/") {
@@ -542,6 +547,8 @@ test("credits can be opened and closed from the game", async ({ page }) => {
   await expect(dialog).toContainText("Apple");
   await expect(dialog).toContainText(/AI-generated/i);
   await expect(dialog).toContainText("Android");
+  await expect(dialog).toContainText("Landing");
+  await expect(dialog).toContainText("Station hum");
   await expect(dialog).toContainText("handmade");
 
   await dialog.getByRole("button", { name: "Close" }).click();
@@ -669,6 +676,8 @@ test("normal build includes only imported assets and fails when an imported asse
 
     const emitted = listFilePaths(outDir);
     expect(emitted.some((file) => /android.*\.glb$/.test(file))).toBe(true);
+    expect(emitted.some((file) => /landing.*\.mp3$/.test(file))).toBe(true);
+    expect(emitted.some((file) => /station-hum.*\.mp3$/.test(file))).toBe(true);
     expect(emitted.some((file) => file.includes("unused-crate"))).toBe(false);
     expect(emitted.some((file) => file.endsWith("asset.json"))).toBe(false);
     expect(readAllFiles(outDir)).not.toContain("unused-asset-bytes");
@@ -694,6 +703,18 @@ test("normal build includes only imported assets and fails when an imported asse
     rmSync(projectDir, { recursive: true, force: true });
   }
 });
+
+function copyImportedAssets(projectDir: string) {
+  for (const file of [
+    "assets/android/android.glb",
+    "assets/landing/landing.mp3",
+    "assets/station-hum/station-hum.mp3",
+  ]) {
+    const target = join(projectDir, file);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, readFileSync(resolvePath(file)));
+  }
+}
 
 test("credits show assets from asset.json without publishing prompts or settings", async ({
   page,
@@ -751,12 +772,7 @@ test("credits show assets from asset.json without publishing prompts or settings
     execFileSync(process.execPath, [resolvePath("scripts/assets/credits.ts")], {
       cwd: projectDir,
     });
-    const androidDir = join(projectDir, "assets", "android");
-    mkdirSync(androidDir, { recursive: true });
-    writeFileSync(
-      join(androidDir, "android.glb"),
-      readFileSync(resolvePath("assets/android/android.glb")),
-    );
+    copyImportedAssets(projectDir);
     await build({
       root: projectDir,
       configFile: false,
@@ -806,6 +822,244 @@ test("credits show assets from asset.json without publishing prompts or settings
     await app?.close();
     rmSync(projectDir, { recursive: true, force: true });
   }
+});
+
+test("sound stays off until the first key press or click, then the station hum loops evenly everywhere", async ({
+  page,
+}) => {
+  await openApp(page, "/?paused");
+  await page.evaluate(() => window.testHook!.advance(60));
+  expect(await startedSounds(page)).toEqual([]);
+
+  // First click switches sound on and starts the looping station hum without a world position.
+  await page.locator("canvas").click();
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+
+  // Further frames and clicks do not restart the hum.
+  await page.evaluate(() => window.testHook!.advance(120));
+  await page.locator("canvas").click();
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+
+  // A first key press also switches sound on.
+  await openApp(page, "/?paused");
+  expect(await startedSounds(page)).toEqual([]);
+  await page.keyboard.press("ArrowRight");
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+});
+
+test("landing plays once per jump at its world position, even across multi-step frames, and not after reset", async ({
+  page,
+}) => {
+  await openApp(page, "/?paused");
+
+  // Jump while moving right: no landing sound while airborne.
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+
+  // Finish the jump: landing plays once at the landing position.
+  await page.evaluate(() => window.testHook!.advance(18));
+  await page.keyboard.up("ArrowRight");
+  const landedAt = await objectPosition(page);
+  expect(landedAt.y).toBe(0);
+  expect(Math.hypot(landedAt.x, landedAt.z)).toBeCloseTo(1.2);
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+    { name: "landing", loop: false, position: landedAt },
+  ]);
+
+  // Further frames do not replay the landing event.
+  await page.evaluate(() => window.testHook!.advance(20));
+  expect(await startedSounds(page)).toHaveLength(2);
+
+  // One frame covering the whole jump and more steps plays the landing once at its step-36 position.
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(50));
+  await page.keyboard.up("ArrowRight");
+  const afterWalk = await objectPosition(page);
+  const soundsAfterMultiStep = await startedSounds(page);
+  expect(soundsAfterMultiStep).toHaveLength(3);
+  const secondLanding = soundsAfterMultiStep[2]!;
+  expect(secondLanding.name).toBe("landing");
+  expect(secondLanding.loop).toBe(false);
+  expect(secondLanding.position?.y).toBe(0);
+  expect(
+    Math.hypot(
+      secondLanding.position!.x - landedAt.x,
+      secondLanding.position!.z - landedAt.z,
+    ),
+  ).toBeCloseTo(1.2);
+  expect(
+    Math.hypot(afterWalk.x - landedAt.x, afterWalk.z - landedAt.z),
+  ).toBeGreaterThan(1.5);
+
+  // Resetting mid-jump produces no landing sound.
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(10));
+  await page.keyboard.press("KeyR");
+  await page.evaluate(() => window.testHook!.advance(40));
+  expect(await startedSounds(page)).toHaveLength(3);
+});
+
+test("sound and jumping work in a browser without AudioParams on the listener, such as Firefox", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    for (const name of [
+      "positionX",
+      "positionY",
+      "positionZ",
+      "forwardX",
+      "forwardY",
+      "forwardZ",
+      "upX",
+      "upY",
+      "upZ",
+    ])
+      Reflect.deleteProperty(AudioListener.prototype, name);
+  });
+  await openApp(page, "/?paused");
+  expect(
+    await page.evaluate(() => "positionX" in AudioListener.prototype),
+  ).toBe(false);
+
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(36));
+
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+    { name: "landing", loop: false, position: START },
+  ]);
+});
+
+test("M mutes and unmutes sound, ignoring repeat, shortcuts, and credits dialog", async ({
+  page,
+}) => {
+  await openApp(page, "/?paused");
+  expect(await isMuted(page)).toBe(false);
+
+  // Pressing M mutes immediately (and switches sound on if it is the first key press).
+  await page.keyboard.down("KeyM");
+  expect(await isMuted(page)).toBe(true);
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+
+  // Holding M does not flip mute back on auto-repeat.
+  await page.waitForTimeout(600);
+  expect(await isMuted(page)).toBe(true);
+  await page.keyboard.up("KeyM");
+
+  // Pressing M again unmutes.
+  await page.keyboard.press("KeyM");
+  expect(await isMuted(page)).toBe(false);
+
+  // Modifier shortcuts containing M are ignored.
+  for (const modifier of ["Control", "Meta", "Alt"]) {
+    await page.keyboard.down(modifier);
+    await page.keyboard.press("KeyM");
+    await page.keyboard.up(modifier);
+    expect(await isMuted(page)).toBe(false);
+  }
+
+  // Pressing M while the Credits dialog is open does not toggle mute.
+  await page.getByRole("button", { name: "Credits" }).click();
+  const dialog = page.getByRole("dialog", { name: "Credits" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("KeyM");
+  expect(await isMuted(page)).toBe(false);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+
+  // After closing Credits, M toggles mute again without affecting Simulation state.
+  await page.keyboard.press("KeyM");
+  expect(await isMuted(page)).toBe(true);
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect(await objectPosition(page)).toEqual(START);
+});
+
+test("loading display waits until sounds finish loading", async ({ page }) => {
+  let releaseSound!: () => void;
+  const soundPaused = new Promise<void>((resolve) => {
+    releaseSound = resolve;
+  });
+  let soundRequested!: () => void;
+  const sawSoundRequest = new Promise<void>((resolve) => {
+    soundRequested = resolve;
+  });
+
+  await page.route("**/station-hum*.mp3", async (route) => {
+    soundRequested();
+    await soundPaused;
+    await route.continue();
+  });
+
+  await page.goto("/");
+  await sawSoundRequest;
+
+  const loading = page.getByRole("status");
+  await expect(loading).toBeVisible();
+  expect(await page.evaluate(() => window.testHook?.ready)).toBe(false);
+
+  releaseSound();
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  await expect(loading).toBeHidden();
+});
+
+test.describe("when a sound fails to load", () => {
+  test.use({ allowConsoleErrors: true });
+
+  test("a missing landing sound stays silent with a console error while the hum and game work", async ({
+    page,
+    consoleErrors,
+  }) => {
+    await page.route("**/landing*.mp3", (route) => route.abort());
+    await openApp(page, "/?paused");
+    await expect(page.getByRole("status")).toBeHidden();
+
+    expect(
+      consoleErrors.some((message) =>
+        /failed to load sound "landing"/i.test(message),
+      ),
+    ).toBe(true);
+
+    await page.keyboard.press("Space");
+    await page.evaluate(() => window.testHook!.advance(36));
+    expect(await startedSounds(page)).toEqual([
+      { name: "station-hum", loop: true },
+    ]);
+  });
+
+  test("a missing station hum stays silent with a console error while landing and game work", async ({
+    page,
+    consoleErrors,
+  }) => {
+    await page.route("**/station-hum*.mp3", (route) => route.abort());
+    await openApp(page, "/?paused");
+    await expect(page.getByRole("status")).toBeHidden();
+
+    expect(
+      consoleErrors.some((message) =>
+        /failed to load sound "station-hum"/i.test(message),
+      ),
+    ).toBe(true);
+
+    await page.keyboard.press("Space");
+    await page.evaluate(() => window.testHook!.advance(36));
+    expect(await startedSounds(page)).toEqual([
+      { name: "landing", loop: false, position: START },
+    ]);
+  });
 });
 
 test("plays walk and run clips when moving, holds still when standing, and keeps or resets facing", async ({
