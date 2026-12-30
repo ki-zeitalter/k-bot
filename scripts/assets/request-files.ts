@@ -17,7 +17,7 @@ const TYPES: Record<string, string> = {
 };
 
 /** The estimate API refuses embedded files, and does not need them. */
-const PLACEHOLDER = "https://example.com/file";
+export const PLACEHOLDER = "https://example.com/file";
 
 export type NamedFile = { name: string; path: string };
 

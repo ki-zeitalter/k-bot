@@ -3,6 +3,8 @@
 //   node scripts/assets/generate.ts <asset> --model=<ID> [--prompt=<text>]
 //     [--setting=<name>=<value> …] [--file=<name>=<path> …] [--again]
 //
+// In a run of the factory, ASSET_RELAY_URL names a relay that has the key and the limit instead.
+//
 // docs/assets.md explains the options, the limit and what happens after an interruption.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -15,16 +17,14 @@ import { runCommand, UsageError } from "./command.ts";
 import { readKey, readLimit, SPENDING_FILE } from "./fal-config.ts";
 import {
   connectToFal,
+  connectToRelay,
   download,
+  isFree,
   listFiles,
   RequestFailed,
   type Fal,
 } from "./fal.ts";
-import {
-  completeSettings,
-  findGenerator,
-  type Generator,
-} from "./generators.ts";
+import { checkPrompt, completeSettings, findGenerator } from "./generators.ts";
 import { readRequestFiles } from "./request-files.ts";
 import {
   formatPrice,
@@ -32,6 +32,9 @@ import {
   toMicros,
   type Unfinished,
 } from "./spending.ts";
+
+/** Ignored by Git. */
+const RAW = "assets-raw";
 
 const USAGE =
   "npm run assets:generate -- <asset> --model=<ID> [--prompt=<text>] [--setting=<name>=<value> …] [--file=<name>=<path> …] [--again]";
@@ -59,13 +62,6 @@ function parseValue(value: string): unknown {
   } catch {
     return value;
   }
-}
-
-function checkPrompt(model: string, generator: Generator, prompt: string) {
-  if (generator.promptField && !prompt.trim())
-    throw new UsageError(`${model} needs a --prompt.`);
-  if (!generator.promptField && prompt)
-    throw new UsageError(`${model} takes no prompt.`);
 }
 
 /** What the arguments ask for. */
@@ -168,7 +164,7 @@ const fingerprintOf = ({ asset, model, input }: AssetRequest) =>
 /** A folder of its own for each result: attempts never overwrite each other. */
 function createResultFolder(asset: string, model: string): string {
   const name = model.split("/").at(-1) ?? model;
-  const parent = join("assets-raw", asset);
+  const parent = join(RAW, asset);
   mkdirSync(parent, { recursive: true });
   const numbers = readdirSync(parent).map(
     (entry) => Number.parseInt(entry, 10) || 0,
@@ -200,29 +196,68 @@ function saveResult(
   for (const problem of problems) console.log(`${dataFile(asset)}: ${problem}`);
 }
 
-type Spending = ReturnType<typeof openSpending>;
+/** Where requests are sent and booked. */
+type Account = {
+  fal: Fal;
+  spending: ReturnType<typeof openSpending>;
+  /** The branch, or the address of the relay of this run. */
+  bookedOn: string;
+  /** Throws if the request must not be sent. Amounts are in millionths of a dollar. */
+  price: (request: AssetRequest) => Promise<{ price: number; limit: number }>;
+  showTotal: () => void;
+};
+
+function openBranch(): Account {
+  const branch = readBranch();
+  const fal = connectToFal(readKey());
+  const spending = openSpending(SPENDING_FILE);
+  return {
+    fal,
+    spending,
+    bookedOn: branch,
+    async price(request) {
+      const limit = toMicros(readLimit(branch));
+      const { micros, isEstimate } = await findPrice(fal, request);
+      console.log(
+        `Price: ${isEstimate ? "" : "at most "}${formatPrice(micros)}`,
+      );
+      return { price: micros, limit };
+    },
+    showTotal() {
+      console.log(
+        `Spent on the branch ${branch}: ${formatPrice(spending.spentOn(branch))}`,
+      );
+    },
+  };
+}
+
+/** The relay alone knows prices and limit. The record here is only for resuming requests. */
+function openRelay(url: string): Account {
+  mkdirSync(RAW, { recursive: true });
+  return {
+    fal: connectToRelay(url),
+    spending: openSpending(join(RAW, "requests.sqlite")),
+    bookedOn: url,
+    price: () => Promise.resolve({ price: 0, limit: 0 }),
+    showTotal: () => {},
+  };
+}
 
 /** Books the request before it is sent. */
 async function bookAndSend(
   request: AssetRequest,
-  branch: string,
-  fal: Fal,
-  spending: Spending,
+  { fal, spending, bookedOn, price }: Account,
   replaces?: number,
 ): Promise<Required<Unfinished>> {
-  const limit = toMicros(readLimit(branch));
-  const { micros, isEstimate } = await findPrice(fal, request);
-  console.log(`Price: ${isEstimate ? "" : "at most "}${formatPrice(micros)}`);
   const id = spending.book({
-    branch,
+    branch: bookedOn,
     fingerprint: fingerprintOf(request),
-    price: micros,
-    limit,
+    ...(await price(request)),
     replaces,
   });
   if (id === undefined)
     throw new Error(
-      `This request would exceed the limit, so it was not sent. The developer can raise the limit on their computer: scripts/agent-container fal-limit ${branch} <amount>`,
+      `This request would exceed the limit, so it was not sent. The developer can raise the limit on their computer: scripts/agent-container fal-limit ${bookedOn} <amount>`,
     );
   try {
     const tracking = await fal.send(request.model, request.input);
@@ -237,8 +272,7 @@ async function bookAndSend(
 async function finish(
   request: AssetRequest,
   { id, tracking }: Required<Unfinished>,
-  fal: Fal,
-  spending: Spending,
+  { fal, spending }: Account,
 ) {
   try {
     const result = await fal.waitForResult(tracking);
@@ -255,10 +289,7 @@ async function finish(
         `${error instanceof Error ? error.message : String(error)}\nRun the same command again to resume the request. It is not paid again.`,
         { cause: error },
       );
-    const isFree =
-      error.isFree ||
-      (error.isResultOfModel && request.generator.failuresAreFree === true);
-    spending.giveUp(id, isFree);
+    spending.giveUp(id, isFree(error, request.generator));
     throw error;
   }
 }
@@ -267,26 +298,26 @@ await runCommand(USAGE, async () => {
   const request = parseRequest();
   // Before anything is paid
   readRecord(request.asset);
-  const branch = readBranch();
-  const fal = connectToFal(readKey());
-  const spending = openSpending(SPENDING_FILE);
+  const relay = process.env["ASSET_RELAY_URL"];
+  const account = relay ? openRelay(relay) : openBranch();
   for (const path of request.unknownFiles)
     console.log(
       `${path}: unknown how it was made. If it was generated, add its steps to asset.json yourself.`,
     );
   try {
-    const unfinished = spending.findUnfinished(branch, fingerprintOf(request));
+    const unfinished = account.spending.findUnfinished(
+      account.bookedOn,
+      fingerprintOf(request),
+    );
     if (unfinished && !unfinished.tracking && !request.again)
       throw new Error(
         "The same request was interrupted while it was sent, or another process is sending it. fal.ai may have it, so it stays booked. To send and pay it again, add --again.",
       );
     const sent = unfinished?.tracking
       ? { id: unfinished.id, tracking: unfinished.tracking }
-      : await bookAndSend(request, branch, fal, spending, unfinished?.id);
-    await finish(request, sent, fal, spending);
+      : await bookAndSend(request, account, unfinished?.id);
+    await finish(request, sent, account);
   } finally {
-    console.log(
-      `Spent on the branch ${branch}: ${formatPrice(spending.spentOn(branch))}`,
-    );
+    account.showTotal();
   }
 });

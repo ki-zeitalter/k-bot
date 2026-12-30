@@ -15,7 +15,6 @@
 //   ends by itself, it is broken. The agent then gets no more answers.
 // - Its log never contains prompts, answers, the key, amounts or numbers of tokens. The only text of
 //   the agent in it is the name of a refused field, if that is a plain word.
-import { once } from "node:events";
 import {
   createServer,
   request as requestHttp,
@@ -23,13 +22,13 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as requestHttps } from "node:https";
-import { networkInterfaces } from "node:os";
 import { parseArgs } from "node:util";
 import { requireEnv } from "../actions.ts";
 import { writeJson } from "../run-files.ts";
 import { hideCredential } from "../secrets.ts";
 import { API_HOST, readCall, Refusal, type Call } from "./calls.ts";
 import { costsOf } from "./costs.ts";
+import { listen, readAll } from "./http.ts";
 import { createPlaces } from "./places.ts";
 import type { RelayReport } from "./report.ts";
 
@@ -75,12 +74,6 @@ function checkSpend(): void {
     throw new Refusal(
       "The relay ended this run, because the costs of an answer are not known.",
     );
-}
-
-async function readAll(stream: IncomingMessage): Promise<Buffer> {
-  const parts: Buffer[] = [];
-  for await (const part of stream) parts.push(part);
-  return Buffer.concat(parts);
 }
 
 function sendRefusal(response: ServerResponse, refusal: Refusal): void {
@@ -195,16 +188,6 @@ async function handle(
   else await answerCall(call, response);
 }
 
-/** The address at which others reach this relay. */
-function reachableAddress(): string {
-  if (options.host !== "0.0.0.0") return options.host;
-  const own = Object.values(networkInterfaces())
-    .flat()
-    .find((one) => one?.family === "IPv4" && !one.internal);
-  if (!own) throw new Error("The relay has no address that others can reach.");
-  return own.address;
-}
-
 const server = createServer((request, response) => {
   // The agent hung up.
   response.on("error", () => {});
@@ -224,13 +207,10 @@ const server = createServer((request, response) => {
       );
   });
 });
-server.listen(Number(options.port), options.host);
-await once(server, "listening");
-const address = server.address();
-const port = typeof address === "object" && address ? address.port : 0;
+const { address, port } = await listen(server, options);
 
 function writeReport(): void {
-  const content: RelayReport = { state, address: reachableAddress(), port };
+  const content: RelayReport = { state, address, port };
   writeJson(reportFile, content);
 }
 // As the first process of a container, Node would ignore the signal.
