@@ -1,0 +1,73 @@
+import { AnimationMixer, type AnimationAction } from "three";
+import {
+  STEPS_PER_SECOND,
+  type Movement,
+  type SimulationState,
+} from "../simulation/index.ts";
+import type { LoadedModel } from "./assets.ts";
+
+export type ClipName = "idle" | "walk" | "run";
+
+const CLIP_FOR_MOVEMENT: Record<Movement, ClipName> = {
+  standing: "idle",
+  walking: "walk",
+  running: "run",
+};
+
+/** Ground speed in meters per second at which each movement clip plays at 1x without foot sliding. */
+const CLIP_BASE_SPEED: Record<Exclude<ClipName, "idle">, number> = {
+  walk: 2,
+  run: 5,
+};
+
+function isClipName(name: string): name is ClipName {
+  return name === "idle" || name === "walk" || name === "run";
+}
+
+function clipTimeFor(clip: ClipName, state: SimulationState): number {
+  if (clip === "idle") return state.step / STEPS_PER_SECOND;
+  return state.distance / CLIP_BASE_SPEED[clip];
+}
+
+export interface CharacterAnimation {
+  /** Name of the clip currently playing, or null when the model holds a still pose. */
+  readonly clip: ClipName | null;
+  /** Samples the matching clip at the Simulation's game time, or restores the rest pose. */
+  update(state: SimulationState): void;
+}
+
+export function createCharacterAnimation(
+  model: LoadedModel,
+): CharacterAnimation {
+  const mixer = new AnimationMixer(model.object);
+  const actions = new Map<ClipName, AnimationAction>();
+  for (const clip of model.clips) {
+    if (isClipName(clip.name)) actions.set(clip.name, mixer.clipAction(clip));
+  }
+
+  let activeName: ClipName | null = null;
+  let activeAction: AnimationAction | null = null;
+
+  return {
+    get clip() {
+      return activeName;
+    },
+    update(state) {
+      const wanted = CLIP_FOR_MOVEMENT[state.movement];
+      const nextAction = actions.get(wanted) ?? null;
+
+      if (nextAction !== activeAction) {
+        activeAction?.stop();
+        activeAction = nextAction;
+        activeName = nextAction ? wanted : null;
+        activeAction?.play();
+      }
+
+      if (activeAction && activeName) {
+        mixer.setTime(clipTimeFor(activeName, state));
+      } else {
+        mixer.update(0);
+      }
+    },
+  };
+}

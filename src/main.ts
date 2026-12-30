@@ -50,6 +50,9 @@ if (import.meta.env.MODE !== "production") {
     get state() {
       return simulation.state;
     },
+    get clip() {
+      return rendering?.clip ?? null;
+    },
     pause() {
       paused = true;
     },

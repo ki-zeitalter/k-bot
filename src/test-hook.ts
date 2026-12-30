@@ -8,6 +8,8 @@ export interface TestHook {
   /** True once every asset has loaded or failed and the game has started. */
   readonly ready: boolean;
   readonly state: SimulationState;
+  /** Name of the animation clip currently playing, or null when the model holds a still pose. */
+  readonly clip: string | null;
   /** Stops the frame loop from advancing the Simulation. Rendering goes on. */
   pause(): void;
   /** Advances by exactly this many Simulation Steps while paused, using the keys held down now, and draws. */

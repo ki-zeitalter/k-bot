@@ -804,3 +804,44 @@ test("credits show assets from asset.json without publishing prompts or settings
     rmSync(projectDir, { recursive: true, force: true });
   }
 });
+
+test("plays walk and run clips when moving, holds still when standing, and keeps or resets facing", async ({
+  page,
+}) => {
+  const playingClip = () => page.evaluate(() => window.testHook!.clip);
+  const facing = () => page.evaluate(() => window.testHook!.state.facing);
+
+  await openApp(page, "/?paused");
+  expect(await playingClip()).toBeNull();
+  expect(await facing()).toEqual({ x: 0, z: 1 });
+
+  // Walking plays "walk" and faces the movement direction.
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(15));
+  expect(await playingClip()).toBe("walk");
+  const walkedFacing = await facing();
+  expect(walkedFacing.x).toBeCloseTo(Math.SQRT1_2);
+  expect(walkedFacing.z).toBeCloseTo(-Math.SQRT1_2);
+
+  // Holding Shift switches to "run".
+  await page.keyboard.down("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(15));
+  expect(await playingClip()).toBe("run");
+
+  // Releasing Shift returns to "walk".
+  await page.keyboard.up("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(15));
+  expect(await playingClip()).toBe("walk");
+
+  // Stopping returns to no clip (android has no idle clip) and keeps facing.
+  await page.keyboard.up("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect(await playingClip()).toBeNull();
+  expect(await facing()).toEqual(walkedFacing);
+
+  // Reset restores the first facing direction and standing state.
+  await page.keyboard.press("KeyR");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect(await playingClip()).toBeNull();
+  expect(await facing()).toEqual({ x: 0, z: 1 });
+});
