@@ -187,7 +187,7 @@ A run leaves `check:factory` out, because it takes long and the agent may not ch
 
 Neither script runs `scripts/tests/agent-container.test.sh`. Run it by hand after a change to the Agent Dev Container.
 
-In CI, both belong to the job `check:all`. On a PR, `scripts/factory/needs-factory-tests.ts` decides about `check:factory`: it runs if the PR changes a protected path, instructions for agents, a check setting, a `package.json` or `package-lock.json`. The list is the one in `scripts/factory/refused-changes.ts`, so a path you add there counts here too. The log of the job gives the reason. If a factory test starts to use a file from elsewhere, add that file to the list.
+In CI, the job `check:all` runs both, except for the browser tests: these have a job of their own, `Browser tests`, so that they run at the same time. On a PR, `scripts/factory/needs-factory-tests.ts` decides about `check:factory`: it runs if the PR changes a protected path, instructions for agents, a check setting, a `package.json` or `package-lock.json`. The list is the one in `scripts/factory/refused-changes.ts`, so a path you add there counts here too. The log of the job gives the reason. If a factory test starts to use a file from elsewhere, add that file to the list.
 
 ### How it is protected
 
