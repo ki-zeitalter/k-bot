@@ -1,4 +1,4 @@
-// The boundary of the Simulation (ADR 0002), tested by linting files that try to cross it.
+// The boundary of the Simulation (ADR 0009), tested by linting files that try to cross it.
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,

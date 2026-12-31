@@ -38,6 +38,10 @@ _Avoid_: Level, map, world
 The tool in which people build and change a **Mission**, including the code of its objects.
 _Avoid_: Level editor, map editor
 
+**Object Code**:
+Code that belongs to an object of a **Mission** and decides how the object behaves. It is part of the Mission, not of the game.
+_Avoid_: Script, plugin, mod
+
 ### Software factory
 
 **Ticket**:

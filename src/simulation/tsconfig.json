@@ -1,5 +1,5 @@
 {
-  // The Simulation again, without browser or Node types, so that using their APIs is an error (ADR 0002).
+  // The Simulation again, without browser or Node types, so that using their APIs is an error (ADR 0009).
   // Its tests live in tests/, because Vitest's types would bring those types back in.
   "extends": "../../tsconfig.base.json",
   "include": ["."]
