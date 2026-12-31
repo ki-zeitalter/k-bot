@@ -1,4 +1,4 @@
-// Lint rule for the boundary of the Simulation (ADR 0002): plain TypeScript that knows neither
+// Lint rule for the boundary of the Simulation (ADR 0009): plain TypeScript that knows neither
 // three.js nor Rendering nor the browser. `src/simulation/tsconfig.json` leaves out the types of the
 // browser; this rule rejects what would bring them back or hide their use from the compiler.
 // Oxlint loads it as a plugin; `.oxlintrc.json` says for which files.
@@ -25,7 +25,7 @@ function create(context: Context) {
       context.report({
         node,
         message:
-          "The Simulation imports only its own files: no three.js, no Rendering, no packages (ADR 0002).",
+          "The Simulation imports only its own files: no three.js, no Rendering, no packages (ADR 0009).",
       });
   }
   function checkDeclaration(node: Node): void {
@@ -33,7 +33,7 @@ function create(context: Context) {
       context.report({
         node,
         message:
-          "The Simulation declares nothing that exists elsewhere, such as the browser's objects (ADR 0002).",
+          "The Simulation declares nothing that exists elsewhere, such as the browser's objects (ADR 0009).",
       });
   }
 
@@ -44,7 +44,7 @@ function create(context: Context) {
         context.report({
           node,
           message:
-            "The Simulation consists of .ts files only: the compiler does not check others (ADR 0002).",
+            "The Simulation consists of .ts files only: the compiler does not check others (ADR 0009).",
         });
     },
     ImportDeclaration: checkImport,
