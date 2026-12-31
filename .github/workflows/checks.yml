@@ -13,6 +13,8 @@ permissions:
   contents: read
 
 jobs:
+  # Named after the npm script `check:all`, but runs only `check` of it, and the factory tests. The
+  # browser tests are the job below. The name stays, because the rulesets refer to it.
   check-all:
     name: "check:all"
     runs-on: ubuntu-24.04
@@ -31,13 +33,27 @@ jobs:
         id: factory-tests
         run: node scripts/factory/needs-factory-tests.ts HEAD^1 HEAD
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run check:all
+      - run: npm run check
       # The tests of the Repowise gate need it.
       - if: steps.factory-tests.outputs.needed != 'false'
         uses: ./.github/actions/install-repowise
       - if: steps.factory-tests.outputs.needed != 'false'
         run: npm run check:factory
+
+  browser-tests:
+    name: Browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
 
   repowise:
     name: Repowise health and security
