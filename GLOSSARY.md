@@ -62,6 +62,14 @@ _Avoid_: Attribute, setting, option, parameter
 Code that belongs to an **Object Definition** and decides how all its **Object Instances** behave. It is part of the **Mission**, not of the game.
 _Avoid_: Script, plugin, mod
 
+**Object Event**:
+Something that happened to an object or that its **Object Code** announces, such as "accepted" or "alarm". It reaches the Object Code of every object interested in its name, but not **Rendering** or **Sound**, which get **Simulation Events**.
+_Avoid_: Trigger, signal, message, bare "event"
+
+**Object Action**:
+Something that one particular object can be asked to do, such as "press" or "open", by the player, **Object Code** or an AI alike.
+_Avoid_: Command, method, interaction, bare "action"
+
 ### Software factory
 
 **Ticket**:
