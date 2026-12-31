@@ -15,7 +15,7 @@ A task here is a ticket or a developer's request in a session. Take each asset i
 - **Make exactly the assets the task names.** No extras, no variants to choose from.
 - **Our own world.** Names, quotes and designs from the Murderbot books or the TV series stay out of everything: assets, file names, spoken lines, reference images and prompts, even as "not like …". Describe what you want in your own words.
 - **Generate only with `npm run assets:generate`.** It keeps the limit and records the steps.
-- **Money stays private.** Prices, totals and limits appear in no commit, issue, PR or other file of the repo.
+- **Limits stay private.** The amount of a spending limit appears in no commit, issue, PR or other file of the repo. Prices and costs may be named.
 - **In a factory run**, the run's prompt decides how you commit, report and give up. It wins over this file.
 
 ## Steps

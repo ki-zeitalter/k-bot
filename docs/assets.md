@@ -37,7 +37,7 @@ The first argument is the name of the asset's folder. The page of a model on fal
 
 **The price** is printed before the request is sent. It is fal.ai's estimate, or "at most" the maximum price of the model list if there is no estimate.
 
-**The limit** counts per Git branch, so the command refuses to work on `main`. Each request is booked before it is sent. At the limit, the command shows what was spent; only the developer raises it, with `scripts/agent-container fal-limit`. Keep these amounts out of the repository, issues and PRs.
+**The limit** counts per Git branch, so the command refuses to work on `main`. Each request is booked before it is sent. At the limit, the command shows what was spent; only the developer raises it, with `scripts/agent-container fal-limit`. Keep the amount of the limit out of the repository, issues and PRs; prices and costs may be named.
 
 **Failed requests** are booked back if fal.ai does not bill them: errors of its own while generating, requests it did not accept, and all failures of Meshy T2.5. Others stay booked, because fal.ai may bill them.
 
