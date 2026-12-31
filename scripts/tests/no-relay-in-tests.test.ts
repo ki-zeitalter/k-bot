@@ -1,5 +1,5 @@
 // In a run of the factory that generates assets, the agent's shells have ASSET_RELAY_URL, and the agent
-// runs all tests. Their requests must not reach the relay, where they would cost real money.
+// could run any test. Their requests must not reach the relay, where they would cost real money.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";

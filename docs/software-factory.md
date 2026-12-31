@@ -178,12 +178,14 @@ These rules bind only agents in a run. CI does not enforce them, so your own PRs
 
 ### Which script checks what
 
-| Script                  | Checks                                                                                                                                        | Runs                                                                                  |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `npm run check:all`     | The app: format, lint and types of the whole repo, assets, the tests in `tests/`, the build and the browser tests                             | On every PR and every push to `main`, by the agent, and in the checks after the agent |
-| `npm run check:factory` | The tests in `scripts/factory/tests/` and `scripts/tests/`: those of the factory, the asset scripts, the Repowise gate and the check settings | On every push to `main`, and on PRs that can affect them                              |
+| Script                  | Checks                                                                                                                                                         | Runs                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `npm run check:all`     | The app: format, lint and types of the whole repo, assets, the tests in `tests/` and any others outside the two folders below, the build and the browser tests | On every PR and every push to `main`, by the agent, and in the checks after the agent |
+| `npm run check:factory` | The tests in `scripts/factory/tests/` and `scripts/tests/`: those of the factory, the asset scripts, the Repowise gate and the check settings                  | On every push to `main`, and on PRs that can affect them                              |
 
-A run leaves `check:factory` out, because it takes long and the agent may not change what it tests.
+A run leaves `check:factory` out, because it takes long and the agent may not change the code it tests. The agent may change packages, though, and that can break these tests: then the run opens a PR, and the check fails there.
+
+Neither script runs `scripts/tests/agent-container.test.sh`. Run it by hand after a change to the Agent Dev Container.
 
 In CI, both belong to the job `check:all`. On a PR, `scripts/factory/needs-factory-tests.ts` decides about `check:factory`: it runs if the PR changes a protected path, instructions for agents, a check setting, a `package.json` or `package-lock.json`. The list is the one in `scripts/factory/refused-changes.ts`, so a path you add there counts here too. The log of the job gives the reason. If a factory test starts to use a file from elsewhere, add that file to the list.
 
