@@ -122,7 +122,7 @@ Rulesets protect `main` and limit which branches the App can write. The reasons 
 **Before you start**
 
 - `.github/CODEOWNERS` and `.github/workflows/checks.yml` must be on `main`. GitHub reads the code owners from the PR's base branch.
-- The three checks named below must have run on at least one PR. If a required check never runs, no PR can be merged.
+- The four checks named below must have run on at least one PR. If a required check never runs, no PR can be merged.
 
 **Create the rulesets**
 
@@ -146,8 +146,9 @@ To change a bypass to **For pull requests only**, open the **...** menu next to 
 Settings in `main: checks`:
 
 - **Require a pull request before merging**: **Required approvals** is `0`, and none of the review options is selected. Approval belongs in the other ruleset, because this one has no bypass.
-- **Require status checks to pass**: add these three checks. Type each name exactly and click **+**. If GitHub offers a source for the check, choose **GitHub Actions**.
+- **Require status checks to pass**: add these four checks. Type each name exactly and click **+**. If GitHub offers a source for the check, choose **GitHub Actions**.
   - `check:all`
+  - `Browser tests`
   - `Repowise health and security`
   - `Dependency review`
 - **Require branches to be up to date before merging**: not selected.
