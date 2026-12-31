@@ -32,7 +32,16 @@ export default defineConfig({
     environment: "node",
     // In a run of the software factory, it leads to a relay that spends real money (ADR 0008).
     env: { ASSET_RELAY_URL: "" },
-    include: ["tests/**/*.test.ts", "scripts/**/*.test.ts"],
+    projects: [
+      // `npm test`, a part of `check:all`
+      { extends: true, test: { name: "app", include: ["tests/**/*.test.ts"] } },
+      // `npm run check:factory`: the tests of the factory and of the other tooling that only humans
+      // change (scripts/factory/refused-changes.ts). App work cannot break them.
+      {
+        extends: true,
+        test: { name: "factory", include: ["scripts/**/*.test.ts"] },
+      },
+    ],
     ...(reportDir && {
       reporters: ["default", "json"],
       outputFile: { json: `${reportDir}/vitest.json` },

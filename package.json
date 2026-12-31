@@ -16,7 +16,7 @@
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "typecheck": "tsc -p src && tsc -p src/simulation && tsc -p e2e && tsc -p scripts/factory/dashboard/page && tsc -p .",
-    "test": "vitest run",
+    "test": "vitest run --project app",
     "test:e2e": "npm run build:test && playwright test",
     "screenshot": "npm run build:test && node e2e/screenshot.ts",
     "assets:check": "node scripts/assets/check.ts",
@@ -29,7 +29,8 @@
     "assets:pictures": "node e2e/asset-pictures.ts",
     "assets:credits": "node scripts/assets/credits.ts",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run assets:check && npm run test && npm run build",
-    "check:all": "npm run check && npm run test:e2e"
+    "check:all": "npm run check && npm run test:e2e",
+    "check:factory": "vitest run --project factory"
   },
   "dependencies": {
     "three": "0.188.0"

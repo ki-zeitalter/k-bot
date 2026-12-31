@@ -20,15 +20,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # On a PR, this is a merge commit. Its first parent is the target branch.
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: package.json
-      # The tests of the Repowise gate need it.
-      - uses: ./.github/actions/install-repowise
+      # On a PR, only if it changes what they depend on. On main always.
+      - name: Decide whether to run the factory tests
+        id: factory-tests
+        run: node scripts/factory/needs-factory-tests.ts HEAD^1 HEAD
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run check:all
+      # The tests of the Repowise gate need it.
+      - if: steps.factory-tests.outputs.needed != 'false'
+        uses: ./.github/actions/install-repowise
+      - if: steps.factory-tests.outputs.needed != 'false'
+        run: npm run check:factory
 
   repowise:
     name: Repowise health and security
