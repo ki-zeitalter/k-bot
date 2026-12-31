@@ -30,6 +30,14 @@ _Avoid_: Audio
 A model, texture, image, sound or video that the game shows or plays, whether generated or handmade. Reference images and raw generator output are only material for making one.
 _Avoid_: Resource, media, sample
 
+**Mission**:
+One playable place with its objects, their code and a goal to reach.
+_Avoid_: Level, map, world
+
+**Mission Editor**:
+The tool in which people build and change a **Mission**, including the code of its objects.
+_Avoid_: Level editor, map editor
+
 ### Software factory
 
 **Ticket**:
