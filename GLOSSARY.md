@@ -42,8 +42,24 @@ _Avoid_: Level editor, map editor
 The surface that someone stands on at a given spot of a **Mission**: the floor or the top of a walkable object. Each spot has exactly one.
 _Avoid_: Terrain, surface, level
 
+**Object Definition**:
+The description that all **Object Instances** of the same sort share: their **Parts**, their **Properties** with default values, and their **Object Code**.
+_Avoid_: Template, prefab, kind, class, blueprint
+
+**Object Instance**:
+One particular object in a **Mission**, made from an **Object Definition**. It has its own id, name, place and **Property** values, but never its own Parts or **Object Code**.
+_Avoid_: Copy, entity
+
+**Part**:
+A piece of an object that can move and block on its own, such as one leaf of a door. It shows at most one model.
+_Avoid_: Mesh, component, node
+
+**Property**:
+A named value of an object that decides what it can do or how it behaves. The game knows the meaning of a **built-in** Property; an **own** Property is declared by the author of the **Object Definition** and gets its meaning from the **Object Code**.
+_Avoid_: Attribute, setting, option, parameter
+
 **Object Code**:
-Code that belongs to an object of a **Mission** and decides how the object behaves. It is part of the Mission, not of the game.
+Code that belongs to an **Object Definition** and decides how all its **Object Instances** behave. It is part of the **Mission**, not of the game.
 _Avoid_: Script, plugin, mod
 
 ### Software factory
