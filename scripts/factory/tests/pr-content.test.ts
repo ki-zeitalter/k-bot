@@ -71,7 +71,7 @@ test("changed, moved and deleted tests are listed, whatever the agent claims", a
     "tests/untouched.test.ts": "// untouched\n",
     "e2e/app.spec.ts": "// strict\n",
     "e2e/off.spec.ts": lines("off"),
-    "scripts/tests/tool.test.sh": "# strict\n",
+    "scripts/tool/check.test.sh": "# strict\n",
     "scripts/tool/disabled.test.ts": lines("disabled"),
     "src/latest.ts": "// old\n",
   });
@@ -86,7 +86,7 @@ test("changed, moved and deleted tests are listed, whatever the agent claims", a
       "- moved: `tests/renamed.test.ts` to `tests/moved/renamed.test.ts`",
       "- moved and changed: `tests/weakened.test.ts` to `tests/moved/weakened.test.ts`",
       "- changed: `e2e/app.spec.ts`",
-      "- changed: `scripts/tests/tool.test.sh`",
+      "- changed: `scripts/tool/check.test.sh`",
       "- changed: `tests/changed.test.ts`",
     ].join("\n"),
   );

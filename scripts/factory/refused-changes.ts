@@ -26,6 +26,8 @@ const PROTECTED_PATHS = [
   // The check of assets, and the exceptions to its limits.
   "scripts/assets",
   "assets/exceptions.json",
+  // The tests of all this. Agents do not run them: `check:all` leaves them out.
+  "scripts/tests",
 ];
 
 /** Files and folders with instructions or settings for agents, which also work in subfolders. */
@@ -101,6 +103,17 @@ function packageRuleFor(folded: string): PackageRule | undefined {
   // In other folders, npm does not use it.
   if (folded === "package-lock.json") return findLockfileProblem;
   return undefined;
+}
+
+/**
+ * Whether the tests of `npm run check:factory` can depend on a file: on everything protected here, and
+ * on the files with the project's scripts and packages, whatever changed in them.
+ */
+export function affectsFactoryTests(path: string): boolean {
+  const folded = foldPath(path);
+  return (
+    protectionOf(folded) !== undefined || packageRuleFor(folded) !== undefined
+  );
 }
 
 function findPackageProblem(

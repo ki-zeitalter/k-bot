@@ -15,7 +15,7 @@ npm install
 npm run dev
 ```
 
-`npm run check` runs all checks except the browser tests, `npm run check:all` includes them.
+`npm run check` runs all checks except the browser tests, `npm run check:all` includes them. Neither runs the tests of the software factory and the other tooling in `scripts/`: after a change to these, run `npm run check:factory` as well.
 
 ## Documentation
 

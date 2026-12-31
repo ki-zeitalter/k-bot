@@ -161,7 +161,7 @@ A refused run explains the reason on the ticket and removes the label. If you ed
 
 Changes to these files are refused, even if a later commit reverts them ([ADR 0004](adr/0004-factory-acts-as-one-github-app.md)). If a feature needs one, change it in a PR of your own first.
 
-- **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`, the check of [assets](assets.md) and the [model list](assets.md#the-model-list) in `scripts/assets/`, and the [exceptions](assets.md#exceptions) to the check in `assets/exceptions.json`
+- **Protected paths**: `.github/`, `.devcontainer/`, `scripts/factory/`, the Repowise gate and the Agent Dev Container's scripts in `scripts/`, the tests in `scripts/tests/`, the check of [assets](assets.md) and the [model list](assets.md#the-model-list) in `scripts/assets/`, and the [exceptions](assets.md#exceptions) to the check in `assets/exceptions.json`
 - **Instructions for agents**, in any folder: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/`, `.agents/`, `.agent/`, `.gemini/`, `.mcp.json`
 - **Check settings**, in any folder: those of Oxlint, Prettier, TypeScript, Vite, Vitest, Playwright, Repowise and npm. `.gitignore` and `.editorconfig` belong to them, because Oxlint or Prettier obeys them.
 - **`package.json`**, in any folder: everything except `dependencies` and `devDependencies`
@@ -175,6 +175,19 @@ New comments that suppress a finding, skipped or focused tests, and code that Re
 Skipped tests are also counted when `check:all` runs, because code can skip a test without looking like it. Only if there are any, the tests of the starting commit run as well, for comparison; that takes part of the time for the checks.
 
 These rules bind only agents in a run. CI does not enforce them, so your own PRs are not affected. `node scripts/factory/agent-check.ts <starting commit>` checks the commits in the current repo.
+
+### Which script checks what
+
+| Script                  | Checks                                                                                                                                                         | Runs                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `npm run check:all`     | The app: format, lint and types of the whole repo, assets, the tests in `tests/` and any others outside the two folders below, the build and the browser tests | On every PR and every push to `main`, by the agent, and in the checks after the agent |
+| `npm run check:factory` | The tests in `scripts/factory/tests/` and `scripts/tests/`: those of the factory, the asset scripts, the Repowise gate and the check settings                  | On every push to `main`, and on PRs that can affect them                              |
+
+A run leaves `check:factory` out, because it takes long and the agent may not change the code it tests. The agent may change packages, though, and that can break these tests: then the run opens a PR, and the check fails there.
+
+Neither script runs `scripts/tests/agent-container.test.sh`. Run it by hand after a change to the Agent Dev Container.
+
+In CI, both belong to the job `check:all`. On a PR, `scripts/factory/needs-factory-tests.ts` decides about `check:factory`: it runs if the PR changes a protected path, instructions for agents, a check setting, a `package.json` or `package-lock.json`. The list is the one in `scripts/factory/refused-changes.ts`, so a path you add there counts here too. The log of the job gives the reason. If a factory test starts to use a file from elsewhere, add that file to the list.
 
 ### How it is protected
 

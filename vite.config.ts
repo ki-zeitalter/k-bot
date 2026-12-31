@@ -1,9 +1,16 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 // Agents' worktrees are full copies of this project inside the repository. The path is absolute,
 // because "**/.claude/**" would also match everything when Vite runs inside such a worktree.
 const agentFiles = fileURLToPath(new URL(".claude/**", import.meta.url));
+
+/**
+ * The tests of the factory and of the other tooling that only humans change. App work cannot break
+ * them. Both folders must be protected in scripts/factory/refused-changes.ts, or a change in them
+ * would not run them.
+ */
+const factoryTests = "scripts/{factory,tests}/**/*.test.ts";
 
 /** Set by the software factory, which looks for skipped tests (scripts/factory/skipped-tests.ts). */
 const reportDir = process.env["TEST_REPORT_DIR"];
@@ -32,7 +39,19 @@ export default defineConfig({
     environment: "node",
     // In a run of the software factory, it leads to a relay that spends real money (ADR 0008).
     env: { ASSET_RELAY_URL: "" },
-    include: ["tests/**/*.test.ts", "scripts/**/*.test.ts"],
+    projects: [
+      // `npm test`, a part of `check:all`
+      {
+        extends: true,
+        test: {
+          name: "app",
+          include: ["tests/**/*.test.ts", "scripts/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, factoryTests],
+        },
+      },
+      // `npm run check:factory`
+      { extends: true, test: { name: "factory", include: [factoryTests] } },
+    ],
     ...(reportDir && {
       reporters: ["default", "json"],
       outputFile: { json: `${reportDir}/vitest.json` },
