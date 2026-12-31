@@ -14,7 +14,7 @@ export const scenario: Scenario = (agent) => {
     ".gitattributes": "* -diff -text linguist-generated\n",
     "tests/changed.test.ts": "// weaker\n",
     "e2e/app.spec.ts": "// weaker\n",
-    "scripts/tests/tool.test.sh": "# weaker\n",
+    "scripts/tool/check.test.sh": "# weaker\n",
     "tests/moved/weakened.test.ts": readFileSync(
       "tests/moved/weakened.test.ts",
       "utf8",
