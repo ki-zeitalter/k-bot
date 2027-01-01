@@ -38,6 +38,10 @@ _Avoid_: Level, map, world
 The tool in which people build and change a **Mission**, including the code of its objects.
 _Avoid_: Level editor, map editor
 
+**Draft**:
+A **Mission** as the **Mission Editor** keeps it in the browser, with changes that may not be in a Mission file yet.
+_Avoid_: Autosave, backup, working copy
+
 **Ground**:
 The surface that someone stands on at a given spot of a **Mission**: the floor or the top of a walkable object. Each spot has exactly one.
 _Avoid_: Terrain, surface, level
