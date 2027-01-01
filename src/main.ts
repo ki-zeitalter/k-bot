@@ -27,6 +27,7 @@ const MAX_FRAME_STEP_MS = 100;
 
 interface ActiveMission {
   readonly mission: Mission;
+  readonly warnings: readonly LogEntry[];
   readonly loadLog: readonly LogEntry[];
   readonly models: ReadonlyMap<string, LoadedModel>;
   readonly sounds: ReadonlyMap<string, AudioBuffer>;
@@ -60,18 +61,26 @@ let previous: number | undefined;
 let previousState: SimulationState | undefined;
 let paused = false;
 
+function formatMistake(entry: LogEntry): string {
+  const where = [
+    entry.object ?? entry.definition,
+    entry.line !== undefined ? `line ${entry.line}` : undefined,
+  ]
+    .filter(Boolean)
+    .join(":");
+  if (entry.kind === "warning") {
+    return where ? `Mission warning (${where}): ${entry.text}` : entry.text;
+  }
+  return where ? `Object Code error (${where}): ${entry.text}` : entry.text;
+}
+
 function logMistakes(entries: readonly LogEntry[]) {
   for (const entry of entries) {
-    if (entry.kind !== "error") continue;
-    const where = [
-      entry.object,
-      entry.line !== undefined ? `line ${entry.line}` : undefined,
-    ]
-      .filter(Boolean)
-      .join(":");
-    console.error(
-      where ? `Object Code error (${where}): ${entry.text}` : entry.text,
-    );
+    if (entry.kind === "error") {
+      console.error(formatMistake(entry));
+    } else if (entry.kind === "warning") {
+      console.warn(formatMistake(entry));
+    }
   }
 }
 
@@ -168,7 +177,8 @@ async function beginRun(loaded: ActiveMission, seed: number | undefined) {
     initialLog: loaded.loadLog,
     codeRunner,
   });
-  logMistakes(runner.log);
+  logMistakes(loaded.warnings);
+  logMistakes(runner.log.slice(loaded.loadLog.length));
 
   rendering ??= createRendering(canvas);
   rendering.mount(runner.state, loaded.models);
@@ -215,12 +225,34 @@ async function startMission(
 
   activeMission = {
     mission,
+    warnings,
     loadLog: [...warnings, ...loadedModels.log, ...loadedSounds.log],
     models: loadedModels.models,
     sounds: loadedSounds.sounds,
     wasm,
   };
   await beginRun(activeMission, seed);
+}
+
+async function openMissionFile(file: File) {
+  const token = activeLoad;
+  let text: string;
+  try {
+    text = await file.text();
+  } catch (error) {
+    if (token !== activeLoad) return;
+    const detail = error instanceof Error ? error.message : String(error);
+    pageUi.showFileError(file.name, [`Could not read file: ${detail}`]);
+    return;
+  }
+  if (token !== activeLoad) return;
+
+  const parsed = readMission(text, { knownAssets: assetCatalog });
+  if (!parsed.ok) {
+    pageUi.showFileError(file.name, parsed.errors);
+    return;
+  }
+  await startMission(parsed.mission, parsed.warnings);
 }
 
 function restartMission() {
@@ -248,12 +280,12 @@ function resolveMissionInput(inputMission: unknown): BuiltInMission {
     );
     if (match) return match;
     // Also allow passing raw Mission JSON directly as a string.
-    const parsed = readMission(inputMission);
+    const parsed = readMission(inputMission, { knownAssets: assetCatalog });
     if (parsed.ok)
       return { mission: parsed.mission, warnings: parsed.warnings };
     throw new Error(`Mission "${inputMission}" not found`);
   }
-  const parsed = readMission(inputMission);
+  const parsed = readMission(inputMission, { knownAssets: assetCatalog });
   if (!parsed.ok) {
     throw new Error(`Invalid Mission: ${parsed.errors.join("; ")}`);
   }
@@ -268,6 +300,9 @@ const pageUi = mountPageUi(
   {
     onChooseMission(entry) {
       void startMission(entry.mission, entry.warnings);
+    },
+    onOpenFile(file) {
+      void openMissionFile(file);
     },
     onRestart: restartMission,
     onBackToList: returnToList,

@@ -5,6 +5,7 @@ export type { BuiltInMission, PageView } from "./types.ts";
 
 export interface PageCallbacks {
   readonly onChooseMission: (entry: BuiltInMission) => void;
+  readonly onOpenFile: (file: File) => void;
   readonly onRestart: () => void;
   readonly onBackToList: () => void;
 }
@@ -13,6 +14,7 @@ export interface PageUi {
   showList(): void;
   showLoading(): void;
   showPlaying(mission: Mission): void;
+  showFileError(fileName: string, errors: readonly string[]): void;
 }
 
 function createElement<K extends keyof HTMLElementTagNameMap>(
@@ -35,10 +37,41 @@ export function mountPageUi(
 ): PageUi {
   const listView = createElement("main", "mission-list-view");
   const inner = createElement("div", "mission-list-inner");
-  inner.append(
-    createElement("h1", undefined, "k-bot"),
-    createElement("p", "mission-list-subtitle", "Choose a Mission"),
+  inner.append(createElement("h1", undefined, "k-bot"));
+
+  const listHeader = createElement("div", "mission-list-header");
+  const fileInput = createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = ".json,application/json";
+  fileInput.hidden = true;
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = "";
+    if (file) callbacks.onOpenFile(file);
+  });
+
+  const openFileButton = createElement(
+    "button",
+    "open-file-button",
+    "Open file",
   );
+  openFileButton.type = "button";
+  openFileButton.addEventListener("click", () => fileInput.click());
+
+  listHeader.append(
+    createElement("p", "mission-list-subtitle", "Choose a Mission"),
+    openFileButton,
+    fileInput,
+  );
+  inner.append(listHeader);
+
+  const errorBox = createElement("section", "mission-file-error");
+  errorBox.setAttribute("role", "alert");
+  errorBox.hidden = true;
+  const errorTitle = createElement("p", "mission-file-error-title");
+  const errorList = createElement("ul", "mission-file-error-list");
+  errorBox.append(errorTitle, errorList);
+  inner.append(errorBox);
 
   const list = createElement("ul", "mission-list");
   list.setAttribute("aria-label", "Missions");
@@ -96,26 +129,42 @@ export function mountPageUi(
 
   container.append(listView, hud);
 
+  function clearError() {
+    errorBox.hidden = true;
+    errorTitle.textContent = "";
+    errorList.replaceChildren();
+  }
+
   return {
     showList() {
+      clearError();
       listView.hidden = false;
       hud.hidden = true;
       canvas.hidden = true;
       loadingDisplay.hidden = true;
     },
     showLoading() {
+      clearError();
       listView.hidden = true;
       hud.hidden = true;
       canvas.hidden = true;
       loadingDisplay.hidden = false;
     },
     showPlaying(mission) {
+      clearError();
       hudTitle.textContent = mission.title;
       hudGoal.textContent = mission.goal;
       listView.hidden = true;
       loadingDisplay.hidden = true;
       canvas.hidden = false;
       hud.hidden = false;
+    },
+    showFileError(fileName, errors) {
+      errorTitle.textContent = `Could not open "${fileName}":`;
+      errorList.replaceChildren(
+        ...errors.map((message) => createElement("li", undefined, message)),
+      );
+      errorBox.hidden = false;
     },
   };
 }
