@@ -2706,3 +2706,90 @@ test("Object Code looks around with id, name, tags, position, rotation, visible,
   expect(codeLogs).toContain("dist-android-1 4.12 2.00 90");
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
+
+test("an own Property with the same name as something in the interface is logged while loading and wins over the interface", async () => {
+  const parsed = readMission({
+    formatVersion: 1,
+    id: "44444444-4444-4444-8444-444444444444",
+    title: "Shadowing test",
+    description: "Tests own Property colliding with interface names.",
+    goal: "Property wins.",
+    author: "tester",
+    bounds: { minX: -10, minZ: -10, maxX: 10, maxZ: 10 },
+    light: {
+      surroundings: { color: "#5f7f9f", strength: 0.5 },
+      main: {
+        direction: { x: 1, y: -2, z: -1 },
+        color: "#ffffff",
+        strength: 1,
+      },
+    },
+    floor: { type: "metal-plate", tiles: [] },
+    definitions: {
+      shadowed: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  log("own", self.name, self.visible, self.hasTag, self.position);',
+          "});",
+        ]),
+        properties: {
+          name: { type: "text", default: "custom-name" },
+          visible: { type: "text", default: "always-bright" },
+          hasTag: { type: "number", default: 77 },
+          position: { type: "text", default: "top-shelf" },
+        },
+      },
+      observer: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  const found = find("target")[0];',
+          '  log("obs", found.name, found.visible, found.hasTag, found.position, self.distanceTo(found));',
+          "});",
+        ]),
+      },
+    },
+    objects: [
+      { id: "android-1", definition: "android", position: { x: 0, y: 0, z: 0 } },
+      {
+        id: "sh-1",
+        definition: "shadowed",
+        name: "Instance Name",
+        tags: ["target"],
+        position: { x: 3, y: 0, z: 4 },
+        visible: false,
+      },
+      {
+        id: "obs-1",
+        definition: "observer",
+        position: { x: 0, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+
+  expect(parsed.warnings).toHaveLength(4);
+  for (const prop of ["name", "visible", "hasTag", "position"]) {
+    expect(parsed.warnings).toContainEqual(
+      expect.objectContaining({
+        step: 0,
+        kind: "warning",
+        definition: "shadowed",
+        text: expect.stringContaining(prop),
+      }),
+    );
+  }
+
+  const runner = createMissionRunner({ wasm: quickjsWasm });
+  activeRunners.push(runner);
+  await runner.start(parsed.mission, { seed: 1, initialLog: parsed.warnings });
+  runner.step(IDLE);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  expect(codeLogs).toContain("own custom-name always-bright 77 top-shelf");
+  expect(codeLogs).toContain("obs custom-name always-bright 77 top-shelf 5");
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});

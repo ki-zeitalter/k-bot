@@ -13,7 +13,12 @@ import {
   type TileRotation,
 } from "../simulation/index.ts";
 import { readDefinitions } from "./definitions.ts";
-import { checkAssets, checkFloorTypes, type KnownAssets } from "./details.ts";
+import {
+  checkAssets,
+  checkFloorTypes,
+  checkPropertyInterfaceCollisions,
+  type KnownAssets,
+} from "./details.ts";
 import { formatJsonSyntaxError } from "./json-error.ts";
 import { readObjects } from "./objects.ts";
 import {
@@ -380,6 +385,7 @@ export function readMission(
     options.knownFloorTypes ?? KNOWN_FLOOR_TYPES,
     warnings,
   );
+  checkPropertyInterfaceCollisions(mission, warnings);
   if (options.knownAssets) {
     checkAssets(mission, options.knownAssets, warnings);
   }
