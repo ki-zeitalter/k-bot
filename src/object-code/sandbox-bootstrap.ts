@@ -682,16 +682,21 @@ export const SANDBOX_BOOTSTRAP = `
     host.registerListener(objectId, name, selfOnly);
   }
 
+  function defineFrozenAccessor(target, name, getter, setter, configurable) {
+    origDefineProperty(target, name, {
+      get: origFreeze(getter),
+      set: setter ? origFreeze(setter) : undefined,
+      enumerable: true,
+      configurable: Boolean(configurable),
+    });
+  }
+
   function defineOwnPropertyOnHandle(handle, prop) {
     if (prop.type === "reference") {
       const targetId = typeof prop.value === "string" ? prop.value : null;
-      origDefineProperty(handle, prop.name, {
-        get() {
-          if (!targetId || !setHas.call(missionObjectIds, targetId)) return null;
-          return mapGet.call(handles, targetId) ?? null;
-        },
-        enumerable: true,
-        configurable: false,
+      defineFrozenAccessor(handle, prop.name, function () {
+        if (!targetId || !setHas.call(missionObjectIds, targetId)) return null;
+        return mapGet.call(handles, targetId) ?? null;
       });
       return;
     }
@@ -700,23 +705,19 @@ export const SANDBOX_BOOTSTRAP = `
         ? origArraySlice.call(prop.value)
         : [];
       let cached = null;
-      origDefineProperty(handle, prop.name, {
-        get() {
-          if (cached === null) {
-            const list = [];
-            for (let i = 0; i < targetIds.length; i++) {
-              const id = targetIds[i];
-              if (typeof id === "string" && setHas.call(missionObjectIds, id)) {
-                const target = mapGet.call(handles, id);
-                if (target) list.push(target);
-              }
+      defineFrozenAccessor(handle, prop.name, function () {
+        if (cached === null) {
+          const list = [];
+          for (let i = 0; i < targetIds.length; i++) {
+            const id = targetIds[i];
+            if (typeof id === "string" && setHas.call(missionObjectIds, id)) {
+              const target = mapGet.call(handles, id);
+              if (target) list.push(target);
             }
-            cached = origFreeze(list);
           }
-          return cached;
-        },
-        enumerable: true,
-        configurable: false,
+          cached = origFreeze(list);
+        }
+        return cached;
       });
       return;
     }
@@ -786,6 +787,14 @@ export const SANDBOX_BOOTSTRAP = `
       if (activeHasEnded || activeEntry.removed) return;
       activeEntry.removed = true;
       activeHasEnded = true;
+      if (
+        activeAction &&
+        !activeAction.settled &&
+        activeAction.objectId === objectId &&
+        activeRoutineId === null
+      ) {
+        activeAction.settled = true;
+      }
       activeEntry.listeners.length = 0;
       mapClear.call(activeEntry.actionHandlers);
       clearPendingWaitsFor(objectId);
@@ -812,6 +821,17 @@ export const SANDBOX_BOOTSTRAP = `
       return origHypot(to.x - from.x, to.y - from.y, to.z - from.z);
     });
 
+    function runPartMovement(methodName, actionLabel, seconds, startFn) {
+      if (!activeEntry || activeEntry.objectId !== objectId) {
+        throw new origTypeError("Cannot " + actionLabel + " a Part of another object");
+      }
+      if (typeof seconds !== "number" || !origIsFinite(seconds) || seconds < 0) {
+        throw new origTypeError(methodName + " expects a non-negative number of seconds");
+      }
+      if (isReplaced(activeRoutineId) || activeEntry.removed) return waitForever();
+      return trackWait(objectId, startFn(activeRoutineId));
+    }
+
     const partsObj = {};
     for (let i = 0; i < partNames.length; i++) {
       const partName = partNames[i];
@@ -820,18 +840,9 @@ export const SANDBOX_BOOTSTRAP = `
           throw new origTypeError("Cannot move a Part of another object");
         }
         const target = validatePlace(place);
-        if (typeof seconds !== "number" || !origIsFinite(seconds) || seconds < 0) {
-          throw new origTypeError("moveTo expects a non-negative number of seconds");
-        }
-        if (isReplaced(activeRoutineId) || activeEntry.removed) return waitForever();
-        const waitId = host.startPartMove(
-          objectId,
-          activeRoutineId,
-          partName,
-          target,
-          seconds,
+        return runPartMovement("moveTo", "move", seconds, (routineId) =>
+          host.startPartMove(objectId, routineId, partName, target, seconds),
         );
-        return trackWait(objectId, waitId);
       });
       const turnTo = origFreeze(function turnTo(angle, seconds) {
         if (!activeEntry || activeEntry.objectId !== objectId) {
@@ -840,33 +851,16 @@ export const SANDBOX_BOOTSTRAP = `
         if (typeof angle !== "number" || !origIsFinite(angle)) {
           throw new origTypeError("turnTo expects a finite angle in degrees");
         }
-        if (typeof seconds !== "number" || !origIsFinite(seconds) || seconds < 0) {
-          throw new origTypeError("turnTo expects a non-negative number of seconds");
-        }
-        if (isReplaced(activeRoutineId) || activeEntry.removed) return waitForever();
-        const waitId = host.startPartTurn(
-          objectId,
-          activeRoutineId,
-          partName,
-          angle,
-          seconds,
+        return runPartMovement("turnTo", "turn", seconds, (routineId) =>
+          host.startPartTurn(objectId, routineId, partName, angle, seconds),
         );
-        return trackWait(objectId, waitId);
       });
       const partHandle = { moveTo, turnTo };
-      origDefineProperty(partHandle, "position", {
-        get() {
-          return freezePosition(host.getPartPosition(objectId, partName));
-        },
-        enumerable: true,
-        configurable: false,
+      defineFrozenAccessor(partHandle, "position", function () {
+        return freezePosition(host.getPartPosition(objectId, partName));
       });
-      origDefineProperty(partHandle, "rotation", {
-        get() {
-          return host.getPartRotation(objectId, partName) ?? 0;
-        },
-        enumerable: true,
-        configurable: false,
+      defineFrozenAccessor(partHandle, "rotation", function () {
+        return host.getPartRotation(objectId, partName) ?? 0;
       });
       partsObj[partName] = origFreeze(partHandle);
     }
@@ -885,25 +879,31 @@ export const SANDBOX_BOOTSTRAP = `
       distanceTo,
       parts: partsObj,
     };
-    origDefineProperty(handle, "position", {
-      get() {
+    defineFrozenAccessor(
+      handle,
+      "position",
+      function () {
         return freezePosition(host.getObjectPosition(objectId));
       },
-      enumerable: true,
-      configurable: true,
-    });
-    origDefineProperty(handle, "rotation", {
-      get() {
+      undefined,
+      true,
+    );
+    defineFrozenAccessor(
+      handle,
+      "rotation",
+      function () {
         return host.getObjectRotation(objectId) ?? 0;
       },
-      enumerable: true,
-      configurable: true,
-    });
-    origDefineProperty(handle, "visible", {
-      get() {
+      undefined,
+      true,
+    );
+    defineFrozenAccessor(
+      handle,
+      "visible",
+      function () {
         return host.getObjectVisible(objectId) ?? false;
       },
-      set(value) {
+      function (value) {
         if (!activeEntry || activeEntry.objectId !== objectId) {
           throw new origTypeError("Cannot change another object's visible property");
         }
@@ -913,9 +913,8 @@ export const SANDBOX_BOOTSTRAP = `
         if (activeHasEnded || activeEntry.removed) return;
         host.setObjectVisible(objectId, value);
       },
-      enumerable: true,
-      configurable: true,
-    });
+      true,
+    );
     if (origIsArray(ownProperties)) {
       for (let i = 0; i < ownProperties.length; i++) {
         defineOwnPropertyOnHandle(handle, ownProperties[i]);
@@ -934,12 +933,8 @@ export const SANDBOX_BOOTSTRAP = `
   }
 
   const mission = {};
-  origDefineProperty(mission, "time", {
-    get() {
-      return host.getMissionTime();
-    },
-    enumerable: true,
-    configurable: false,
+  defineFrozenAccessor(mission, "time", function () {
+    return host.getMissionTime();
   });
   origFreeze(mission);
 

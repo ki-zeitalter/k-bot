@@ -42,9 +42,6 @@ export const OBJECT_INTERFACE_NAMES: ReadonlySet<string> = new Set([
   "isAvailable",
   "setAvailable",
   "remove",
-  "sound",
-  "playSound",
-  "playAnimation",
 ]);
 
 /** Code of an object that waits, and the Routine it belongs to, if any. */
