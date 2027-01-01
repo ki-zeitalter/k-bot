@@ -170,6 +170,13 @@ function countMagentaPixels(pixels: readonly number[]): number {
   return count;
 }
 
+function isCyanPixel(data: readonly number[], index: number): boolean {
+  const r = data[index] ?? 0;
+  const g = data[index + 1] ?? 0;
+  const b = data[index + 2] ?? 0;
+  return g > 150 && b > 150 && g - r > 50 && b - r > 50;
+}
+
 /** Counts bright cyan pixels within a small square around a CSS-pixel screen position. */
 function countCyanNear(
   frame: { width: number; height: number; data: readonly number[] },
@@ -179,17 +186,14 @@ function countCyanNear(
 ): number {
   const cx = Math.round(point.x * dpr);
   const cy = Math.round(point.y * dpr);
+  const minX = Math.max(0, cx - radius);
+  const maxX = Math.min(frame.width - 1, cx + radius);
+  const minY = Math.max(0, cy - radius);
+  const maxY = Math.min(frame.height - 1, cy + radius);
   let count = 0;
-  for (let dy = -radius; dy <= radius; dy++) {
-    for (let dx = -radius; dx <= radius; dx++) {
-      const px = cx + dx;
-      const py = cy + dy;
-      if (px < 0 || py < 0 || px >= frame.width || py >= frame.height) continue;
-      const idx = (py * frame.width + px) * 4;
-      const r = frame.data[idx] ?? 0;
-      const g = frame.data[idx + 1] ?? 0;
-      const b = frame.data[idx + 2] ?? 0;
-      if (g > 150 && b > 150 && g - r > 50 && b - r > 50) count++;
+  for (let py = minY; py <= maxY; py++) {
+    for (let px = minX; px <= maxX; px++) {
+      if (isCyanPixel(frame.data, (py * frame.width + px) * 4)) count++;
     }
   }
   return count;

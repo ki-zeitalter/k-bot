@@ -24,13 +24,14 @@ const MAX_FRAME_STEP_MS = 100;
 
 interface ActiveMission {
   readonly mission: Mission;
-  readonly warnings: readonly LogEntry[];
+  readonly loadLog: readonly LogEntry[];
   readonly models: ReadonlyMap<string, LoadedModel>;
   readonly sounds: ReadonlyMap<string, AudioBuffer>;
 }
 
-const canvas = document.querySelector("canvas");
-if (!canvas) throw new Error("index.html has no canvas");
+const foundCanvas = document.querySelector("canvas");
+if (!foundCanvas) throw new Error("index.html has no canvas");
+const canvas: HTMLCanvasElement = foundCanvas;
 const loadingDisplay = document.querySelector<HTMLElement>(".loading-display");
 if (!loadingDisplay) throw new Error("index.html has no loading display");
 
@@ -87,35 +88,35 @@ function advance(steps: number) {
   sound.update(runner.state, events);
 }
 
+function stepWithinBudget(steps: number): SimulationEvent[] {
+  if (paused || steps <= 0) return [];
+  const startedAt = performance.now();
+  const events: SimulationEvent[] = [];
+  for (let i = 0; i < steps; i++) {
+    events.push(...runner.step(input.read()).events);
+    if (i + 1 < steps && performance.now() - startedAt >= MAX_FRAME_STEP_MS) {
+      break;
+    }
+  }
+  return events;
+}
+
 function frame(now: number) {
   if (view !== "playing" || !runner.running || !rendering || !sound) return;
   const steps = clock.stepsDue((now - (previous ?? now)) / 1000);
   previous = now;
-  const events: SimulationEvent[] = [];
-  if (!paused && steps > 0) {
-    const startedAt = performance.now();
-    for (let i = 0; i < steps; i++) {
-      events.push(...runner.step(input.read()).events);
-      if (i + 1 < steps && performance.now() - startedAt >= MAX_FRAME_STEP_MS) {
-        break;
-      }
-    }
-  }
+  const events = stepWithinBudget(steps);
   rendering.draw(runner.state);
   sound.update(runner.state, events);
   rafId = requestAnimationFrame(frame);
 }
 
-function beginRun(
-  loaded: ActiveMission,
-  seed: number | undefined,
-  initialLog: readonly LogEntry[],
-) {
+function beginRun(loaded: ActiveMission, seed: number | undefined) {
   stopLoop();
   clock.reset();
-  runner.start(loaded.mission, { seed, initialLog });
+  runner.start(loaded.mission, { seed, initialLog: loaded.loadLog });
 
-  rendering ??= createRendering(canvas!);
+  rendering ??= createRendering(canvas);
   rendering.mount(runner.state, loaded.models);
 
   sound?.dispose();
@@ -157,21 +158,17 @@ async function startMission(
 
   activeMission = {
     mission,
-    warnings,
+    loadLog: [...warnings, ...loadedModels.log, ...loadedSounds.log],
     models: loadedModels.models,
     sounds: loadedSounds.sounds,
   };
-  beginRun(activeMission, seed, [
-    ...warnings,
-    ...loadedModels.log,
-    ...loadedSounds.log,
-  ]);
+  beginRun(activeMission, seed);
 }
 
 function restartMission() {
   if (!activeMission) return;
   if (sound) persistedMuted = sound.muted;
-  beginRun(activeMission, undefined, activeMission.warnings);
+  beginRun(activeMission, undefined);
 }
 
 function returnToList() {

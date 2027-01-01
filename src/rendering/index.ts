@@ -1,6 +1,11 @@
 import { Group } from "three";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
-import type { Position, SimulationState } from "../simulation/index.ts";
+import type {
+  ObjectState,
+  PartState,
+  Position,
+  SimulationState,
+} from "../simulation/index.ts";
 import { createPlaceholderBox, type LoadedModel } from "./assets.ts";
 import {
   createCharacterAnimation,
@@ -41,6 +46,50 @@ export interface Rendering {
   toScreen(position: Position): { x: number; y: number };
 }
 
+function buildPartGroup(
+  part: PartState,
+  models: ReadonlyMap<string, LoadedModel>,
+  isAndroid: boolean,
+): { group: Group; animation?: CharacterAnimation } {
+  const partGroup = new Group();
+  partGroup.position.set(part.position.x, part.position.y, part.position.z);
+  partGroup.rotation.y = part.rotation * DEG_TO_RAD;
+
+  if (part.model === null) return { group: partGroup };
+
+  const loaded = models.get(part.model);
+  const visual = loaded ? cloneSkeleton(loaded.object) : createPlaceholderBox();
+  partGroup.add(visual);
+
+  const animation =
+    isAndroid && loaded
+      ? createCharacterAnimation({ object: visual, clips: loaded.clips })
+      : undefined;
+  return animation ? { group: partGroup, animation } : { group: partGroup };
+}
+
+function buildObjectNode(
+  obj: ObjectState,
+  androidId: string,
+  models: ReadonlyMap<string, LoadedModel>,
+): { node: ObjectNodes; animation?: CharacterAnimation } {
+  const objectGroup = new Group();
+  const partGroups = new Map<string, Group>();
+  const isAndroid = obj.id === androidId;
+  let animation: CharacterAnimation | undefined;
+
+  for (const part of Object.values(obj.parts)) {
+    const built = buildPartGroup(part, models, isAndroid);
+    objectGroup.add(built.group);
+    partGroups.set(part.name, built.group);
+    if (!animation && built.animation) animation = built.animation;
+  }
+
+  return animation
+    ? { node: { group: objectGroup, parts: partGroups }, animation }
+    : { node: { group: objectGroup, parts: partGroups } };
+}
+
 export function createRendering(canvas: HTMLCanvasElement): Rendering {
   const night = createNightView(canvas, { lamps: false });
   const gameCamera = createGameCamera();
@@ -75,38 +124,10 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
 
     const root = new Group();
     for (const obj of state.objects) {
-      const objectGroup = new Group();
-      const partGroups = new Map<string, Group>();
-
-      for (const part of Object.values(obj.parts)) {
-        const partGroup = new Group();
-        partGroup.position.set(
-          part.position.x,
-          part.position.y,
-          part.position.z,
-        );
-        partGroup.rotation.y = part.rotation * DEG_TO_RAD;
-
-        if (part.model !== null) {
-          const loaded = models.get(part.model);
-          const visual = loaded
-            ? cloneSkeleton(loaded.object)
-            : createPlaceholderBox();
-          partGroup.add(visual);
-          if (obj.id === state.android.id && loaded && !animation) {
-            animation = createCharacterAnimation({
-              object: visual,
-              clips: loaded.clips,
-            });
-          }
-        }
-
-        objectGroup.add(partGroup);
-        partGroups.set(part.name, partGroup);
-      }
-
-      root.add(objectGroup);
-      objectNodes.set(obj.id, { group: objectGroup, parts: partGroups });
+      const built = buildObjectNode(obj, state.android.id, models);
+      root.add(built.node.group);
+      objectNodes.set(obj.id, built.node);
+      if (built.animation) animation = built.animation;
     }
 
     missionRoot = root;

@@ -101,6 +101,8 @@ export interface SimulationState {
   readonly outcome: MissionOutcome;
   readonly android: AndroidState;
   readonly objects: readonly ObjectState[];
+  /** Internal state of the Simulation's random number generator, kept in plain data. */
+  readonly randomState: number;
 }
 
 export interface LandingEvent {
@@ -196,7 +198,10 @@ function buildObjectState(
   };
 }
 
-function initialState(mission: Mission): {
+function initialState(
+  mission: Mission,
+  randomState: number,
+): {
   state: SimulationState;
   androidIndex: number;
 } {
@@ -237,14 +242,14 @@ function initialState(mission: Mission): {
         distance: 0,
       },
       objects,
+      randomState,
     },
   };
 }
 
 export function createSimulation(mission: Mission, seed: number): Simulation {
-  // Random generator state belongs to the Simulation so Object Code stays repeatable (ADR 0009).
-  createRandom(seed);
-  const initial = initialState(mission);
+  const random = createRandom(seed);
+  const initial = initialState(mission, random.state);
   let state: SimulationState = initial.state;
   const { androidIndex } = initial;
   let jumpStep = 0;
@@ -314,6 +319,7 @@ export function createSimulation(mission: Mission, seed: number): Simulation {
         step: state.step + 1,
         android,
         objects,
+        randomState: random.state,
       };
       return landed ? [{ type: "landing", position }] : [];
     },

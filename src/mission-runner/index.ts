@@ -36,8 +36,6 @@ export interface MissionRunner {
   start(mission: Mission, options?: StartMissionOptions): void;
   stop(): void;
   step(input: SimulationInput): StepResult;
-  /** Appends an external log entry (e.g. a missing Asset during loading). */
-  appendLog(entry: LogEntry): void;
 }
 
 function generateSeed(): number {
@@ -101,10 +99,6 @@ export function createMissionRunner(): MissionRunner {
         events,
         log: [],
       };
-    },
-    appendLog(entry) {
-      if (!simulation) return;
-      log.push(entry);
     },
   };
 }
