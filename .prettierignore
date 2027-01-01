@@ -8,3 +8,5 @@
 /CREDITS.md
 # Editor settings, written by VS Code and `repowise init`
 /.vscode/
+# Mission files have one value per line; Prettier would put short lists on one line
+/missions/

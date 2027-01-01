@@ -9,14 +9,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
-/** Lints files as part of the Simulation and returns the names of those with a finding. */
-function lint(files: Record<string, string>): string[] {
+interface Finding {
+  readonly filename: string;
+  readonly message: string;
+  /** Where Oxlint's own rules put the message from our settings. */
+  readonly help?: string;
+}
+
+/** Lints files, named by their path from the folder of the Simulation. */
+function findings(files: Record<string, string>): Finding[] {
   const project = mkdtempSync(join(tmpdir(), "simulation-boundary-"));
   onTestFinished(() => rmSync(project, { recursive: true, force: true }));
   const folder = join(project, "src", "simulation");
@@ -29,23 +36,29 @@ function lint(files: Record<string, string>): string[] {
     "src/simulation/tsconfig.json",
   ])
     copyFileSync(join(ROOT, file), join(project, file));
-  for (const [name, content] of Object.entries(files))
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
     writeFileSync(join(folder, name), content);
+  }
 
   const { stdout, stderr } = spawnSync(
     process.execPath,
     [join(ROOT, "node_modules/oxlint/bin/oxlint"), "--format", "json", "src"],
     { cwd: project, encoding: "utf8" },
   );
-  let report: { diagnostics: { filename: string }[] };
   try {
-    report = JSON.parse(stdout);
+    const report: { diagnostics: Finding[] } = JSON.parse(stdout);
+    return report.diagnostics;
   } catch {
     throw new Error(
       `Oxlint gave no report: ${(stdout + stderr).slice(0, 2000)}`,
     );
   }
-  const names = report.diagnostics.map(
+}
+
+/** Returns the names of the files with a finding, without their folders. */
+function lint(files: Record<string, string>): string[] {
+  const names = findings(files).map(
     ({ filename }) => filename.split("/").at(-1) ?? "",
   );
   return [...new Set(names)].toSorted();
@@ -57,6 +70,10 @@ test(
   () => {
     const files = {
       "browser-types.ts": '/// <reference lib="dom" />\nexport const a = 1;\n',
+      "clock.ts": "export const a = Date.now();\n",
+      "clock-created.ts": "export const a = new Date();\n",
+      "clock-renamed.ts":
+        "const Clock = Date;\nexport const a = Clock.now();\n",
       "declared-global.ts":
         "declare const window: { a: number };\nexport const a = window.a;\n",
       "declared-types.d.ts": "export type A = number;\n",
@@ -70,6 +87,16 @@ test(
       "import-up-in-disguise.ts":
         'export { a } from "./../rendering/index.ts";\n',
       "import-package.ts": 'export type { Vector3 } from "three";\n',
+      "random.ts": "export const a = Math.random();\n",
+      "random-by-string.ts": 'export const a = Math["random"]();\n',
+      "random-by-template.ts": "export const a = Math[`random`]();\n",
+      "random-by-variable.ts":
+        'export const a = (key: "sin" | "random") => Math[key];\n',
+      "random-destructured.ts":
+        "const { random } = Math;\nexport const a = random();\n",
+      "random-passed-on.ts": "export const a = Math.random;\n",
+      "random-renamed.ts":
+        "const Numbers = Math;\nexport const a = Numbers.random();\n",
       "script.js": "export const a = 1;\n",
       "template.tsx": "export const a = 1;\n",
     };
@@ -87,3 +114,37 @@ test("the Simulation may import its own files", { timeout: 30_000 }, () => {
     }),
   ).toEqual([]);
 });
+
+test(
+  "random numbers and time come only from the Simulation",
+  { timeout: 30_000 },
+  () => {
+    const messages = findings({
+      "random.ts": "export const a = Math.random();\n",
+      "time.ts": "export const a = Date.now();\n",
+    }).map(({ message, help }) => `${message} ${help ?? ""}`);
+
+    expect(messages.toSorted()).toEqual([
+      expect.stringMatching(
+        /Math\.random.*random numbers come only from the Simulation.*ADR 0009/,
+      ),
+      expect.stringMatching(
+        /Date.*time comes only from the Simulation.*ADR 0009/,
+      ),
+    ]);
+  },
+);
+
+test(
+  "the rest of Math is allowed in the Simulation, and everything elsewhere",
+  { timeout: 30_000 },
+  () => {
+    expect(
+      lint({
+        "math.ts": "export const a = Math.sin(Math.PI) + Math.max(1, 2);\n",
+        "../rendering/random-and-time.ts":
+          "export const a = Math.random() + Date.now();\n",
+      }),
+    ).toEqual([]);
+  },
+);

@@ -25,7 +25,16 @@
             "types": "never"
           }
         ],
-        "no-restricted-globals": ["error", "globalThis", "eval", "Function"]
+        "no-restricted-globals": [
+          "error",
+          "globalThis",
+          "eval",
+          "Function",
+          {
+            "name": "Date",
+            "message": "No Date here: time comes only from the Simulation, so that it stays repeatable (ADR 0009)."
+          }
+        ]
       }
     }
   ]

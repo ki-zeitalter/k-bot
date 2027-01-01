@@ -19,5 +19,5 @@ This replaces [ADR 0002](0002-simulation-separate-from-rendering.md), which was 
 
 - The Simulation needs its own geometry for collisions and fields of view, and cannot ask three.js for the size or pose of a model.
 - On screens faster than 60 Hz, Rendering has to interpolate between two steps to look smooth.
-- A lint rule rejects forbidden imports, and a separate TypeScript configuration without browser types rejects browser APIs. Neither notices `Math.random` or `Date` yet.
+- A lint rule rejects forbidden imports, and a separate TypeScript configuration without browser types rejects browser APIs. The lint rules for the Simulation also reject `Math.random` and `Date`.
 - If Object Code in real Missions makes the game stutter, move the Simulation to a Worker. The plain data at its boundary keeps that possible.
