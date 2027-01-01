@@ -58,6 +58,10 @@ _Avoid_: Copy, entity
 A piece of an object that can move and block on its own, such as one leaf of a door. It shows at most one model.
 _Avoid_: Mesh, component, node
 
+**Area**:
+An invisible **Part** that does not block, but notices which characters enter and leave it.
+_Avoid_: Trigger, zone, region, sensor
+
 **Property**:
 A named value of an object that decides what it can do or how it behaves. The game knows the meaning of a **built-in** Property; an **own** Property is declared by the author of the **Object Definition** and gets its meaning from the **Object Code**.
 _Avoid_: Attribute, setting, option, parameter
