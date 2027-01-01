@@ -228,10 +228,10 @@ export async function createObjectCodeRunner(
       return false;
     }
     workRemainder += amount;
-    const ticks = Math.floor(workRemainder / WORK_ELEMENTS_PER_INTERRUPT);
-    if (ticks > 0) {
-      workRemainder -= ticks * WORK_ELEMENTS_PER_INTERRUPT;
-      interruptCount += ticks;
+    const rounds = Math.floor(workRemainder / WORK_ELEMENTS_PER_INTERRUPT);
+    if (rounds > 0) {
+      workRemainder -= rounds * WORK_ELEMENTS_PER_INTERRUPT;
+      interruptCount += rounds;
     }
     return interruptCount > INTERRUPT_LIMIT;
   };

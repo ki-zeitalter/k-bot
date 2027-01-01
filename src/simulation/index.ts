@@ -331,6 +331,19 @@ function cloneMovements(
   }));
 }
 
+function partition<T>(
+  items: readonly T[],
+  shouldRemove: (item: T) => boolean,
+): { kept: T[]; removed: T[] } {
+  const kept: T[] = [];
+  const removed: T[] = [];
+  for (const item of items) {
+    if (shouldRemove(item)) removed.push(item);
+    else kept.push(item);
+  }
+  return { kept, removed };
+}
+
 function cloneWaits(items: readonly ActiveWait[]): ActiveWait[] {
   return items.map((w) => ({ ...w }));
 }
@@ -369,40 +382,33 @@ export function createSimulation(
       readonly routineId: number | null;
     }) => boolean,
   ): number[] {
-    const cancelled: number[] = [];
+    const partitionedWaits = partition(waits, predicate);
+    waits = partitionedWaits.kept;
 
-    const remainingWaits: ActiveWait[] = [];
-    for (const entry of waits) {
-      if (predicate(entry)) cancelled.push(entry.waitId);
-      else remainingWaits.push(entry);
-    }
-    waits = remainingWaits;
+    const partitionedMovements = partition(movements, predicate);
+    movements = partitionedMovements.kept;
 
-    const remainingMovements: ActivePartMovement[] = [];
-    for (const entry of movements) {
-      if (predicate(entry)) cancelled.push(entry.waitId);
-      else remainingMovements.push(entry);
-    }
-    movements = remainingMovements;
+    const isMatchingResume = (item: QueueItem): boolean =>
+      item.kind === "resume" && predicate(item);
 
-    const remainingQueue: QueueItem[] = [];
-    for (const item of queue) {
-      if (item.kind === "resume" && predicate(item)) {
-        cancelled.push(item.waitId);
-      } else {
-        remainingQueue.push(item);
-      }
-    }
-    queue = remainingQueue;
+    const partitionedQueue = partition(queue, isMatchingResume);
+    queue = partitionedQueue.kept;
 
-    for (let i = processingCursor; i < processingQueue.length; i++) {
-      const item = processingQueue[i]!;
-      if (item.kind === "resume" && predicate(item)) {
-        cancelled.push(item.waitId);
-      }
-    }
+    const queuedWaitIds = partitionedQueue.removed.flatMap((item) =>
+      item.kind === "resume" ? [item.waitId] : [],
+    );
+    const inFlightWaitIds = processingQueue
+      .slice(processingCursor)
+      .flatMap((item) =>
+        isMatchingResume(item) && item.kind === "resume" ? [item.waitId] : [],
+      );
 
-    return cancelled;
+    return [
+      ...partitionedWaits.removed.map((entry) => entry.waitId),
+      ...partitionedMovements.removed.map((entry) => entry.waitId),
+      ...queuedWaitIds,
+      ...inFlightWaitIds,
+    ];
   }
 
   function disableObject(objectId: string): void {
@@ -592,6 +598,44 @@ export function createSimulation(
     return objectOrder.filter((id) => matched.has(id));
   }
 
+  function dispatchQueuedEvent(
+    item: Extract<QueueItem, { readonly kind: "event" }>,
+  ): void {
+    const receivers = findEventReceivers(item.name, item.sender);
+    activeLog.push({
+      step: stepNumber,
+      kind: "event",
+      text:
+        receivers.length > 0
+          ? `Event "${item.name}" -> ${receivers.join(", ")}`
+          : `Event "${item.name}" -> nobody listened`,
+    });
+    for (const receiverId of receivers) {
+      if (disabledObjects.has(receiverId)) continue;
+      codeRunner?.dispatchEvent(
+        receiverId,
+        item.name,
+        item.sender,
+        item.values,
+      );
+    }
+  }
+
+  function dispatchQueuedResume(
+    item: Extract<QueueItem, { readonly kind: "resume" }>,
+  ): void {
+    if (disabledObjects.has(item.objectId)) return;
+    if (item.routineId !== null && routines[item.objectId] !== item.routineId) {
+      return;
+    }
+    codeRunner?.resumeWait(
+      item.waitId,
+      item.objectId,
+      item.routineId,
+      item.value,
+    );
+  }
+
   function processQueuePhase(): void {
     processingQueue = queue;
     processingCursor = 0;
@@ -604,38 +648,9 @@ export function createSimulation(
     ) {
       const item = processingQueue[processingCursor]!;
       if (item.kind === "event") {
-        const receivers = findEventReceivers(item.name, item.sender);
-        activeLog.push({
-          step: stepNumber,
-          kind: "event",
-          text:
-            receivers.length > 0
-              ? `Event "${item.name}" -> ${receivers.join(", ")}`
-              : `Event "${item.name}" -> nobody listened`,
-        });
-        for (const receiverId of receivers) {
-          if (disabledObjects.has(receiverId)) continue;
-          codeRunner?.dispatchEvent(
-            receiverId,
-            item.name,
-            item.sender,
-            item.values,
-          );
-        }
+        dispatchQueuedEvent(item);
       } else if (item.kind === "resume") {
-        if (disabledObjects.has(item.objectId)) continue;
-        if (
-          item.routineId !== null &&
-          routines[item.objectId] !== item.routineId
-        ) {
-          continue;
-        }
-        codeRunner?.resumeWait(
-          item.waitId,
-          item.objectId,
-          item.routineId,
-          item.value,
-        );
+        dispatchQueuedResume(item);
       }
     }
     processingQueue = [];

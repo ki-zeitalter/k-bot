@@ -129,6 +129,71 @@ function indexObjects(
   return map;
 }
 
+function updatePartGroup(
+  partGroup: Group,
+  part: PartState,
+  prevPart: PartState | undefined,
+  alpha: number,
+): void {
+  const position = prevPart
+    ? lerpPosition(prevPart.position, part.position, alpha)
+    : part.position;
+  const rotation = prevPart
+    ? lerp(prevPart.rotation, part.rotation, alpha)
+    : part.rotation;
+  partGroup.position.set(position.x, position.y, position.z);
+  partGroup.rotation.y = rotation * DEG_TO_RAD;
+}
+
+function objectRotationRadians(
+  obj: ObjectState,
+  prevObj: ObjectState | undefined,
+  state: SimulationState,
+  previous: SimulationState | undefined,
+  alpha: number,
+): number {
+  if (obj.id === state.android.id) {
+    const currAngle = facingAngle(state.android.facing);
+    const prevAngle = previous
+      ? facingAngle(previous.android.facing)
+      : currAngle;
+    return lerpAngleRadians(prevAngle, currAngle, alpha);
+  }
+  const rotation = prevObj
+    ? lerp(prevObj.rotation, obj.rotation, alpha)
+    : obj.rotation;
+  return rotation * DEG_TO_RAD;
+}
+
+function updateObjectNode(
+  node: ObjectNodes,
+  obj: ObjectState,
+  prevObj: ObjectState | undefined,
+  state: SimulationState,
+  previous: SimulationState | undefined,
+  alpha: number,
+): void {
+  const position = prevObj
+    ? lerpPosition(prevObj.position, obj.position, alpha)
+    : obj.position;
+  node.group.visible = obj.visible;
+  node.group.position.set(position.x, position.y, position.z);
+  node.group.rotation.y = objectRotationRadians(
+    obj,
+    prevObj,
+    state,
+    previous,
+    alpha,
+  );
+
+  for (const part of Object.values(obj.parts)) {
+    const partGroup = node.parts.get(part.name);
+    if (partGroup) {
+      updatePartGroup(partGroup, part, prevObj?.parts[part.name], alpha);
+    }
+  }
+}
+
 export function createRendering(canvas: HTMLCanvasElement): Rendering {
   const night = createNightView(canvas, { lamps: false });
   const gameCamera = createGameCamera();
@@ -180,68 +245,29 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
       return animation?.clip ?? null;
     },
     draw(state, interpolation) {
-      const alpha =
-        interpolation !== undefined
-          ? Math.min(1, Math.max(0, interpolation.alpha))
-          : 1;
-      const previous = interpolation?.previous;
-      const previousObjects =
-        previous && alpha < 1 ? indexObjects(previous) : undefined;
+      const alpha = interpolation
+        ? Math.min(1, Math.max(0, interpolation.alpha))
+        : 1;
+      const previous = alpha < 1 ? interpolation?.previous : undefined;
+      const previousObjects = previous ? indexObjects(previous) : undefined;
 
       for (const obj of state.objects) {
         const node = objectNodes.get(obj.id);
         if (!node) continue;
-        const prevObj = previousObjects?.get(obj.id);
-        const position = prevObj
-          ? lerpPosition(prevObj.position, obj.position, alpha)
-          : obj.position;
-
-        node.group.visible = obj.visible;
-        node.group.position.set(position.x, position.y, position.z);
-        if (obj.id === state.android.id) {
-          const prevAngle = previous
-            ? facingAngle(previous.android.facing)
-            : facingAngle(state.android.facing);
-          node.group.rotation.y = lerpAngleRadians(
-            prevAngle,
-            facingAngle(state.android.facing),
-            alpha,
-          );
-        } else {
-          const rotation = prevObj
-            ? lerp(prevObj.rotation, obj.rotation, alpha)
-            : obj.rotation;
-          node.group.rotation.y = rotation * DEG_TO_RAD;
-        }
-
-        for (const part of Object.values(obj.parts)) {
-          const partGroup = node.parts.get(part.name);
-          if (!partGroup) continue;
-          const prevPart = prevObj?.parts[part.name];
-          const partPosition = prevPart
-            ? lerpPosition(prevPart.position, part.position, alpha)
-            : part.position;
-          const partRotation = prevPart
-            ? lerp(prevPart.rotation, part.rotation, alpha)
-            : part.rotation;
-          partGroup.position.set(
-            partPosition.x,
-            partPosition.y,
-            partPosition.z,
-          );
-          partGroup.rotation.y = partRotation * DEG_TO_RAD;
-        }
+        updateObjectNode(
+          node,
+          obj,
+          previousObjects?.get(obj.id),
+          state,
+          previous,
+          alpha,
+        );
       }
 
       animation?.apply(state, previous ? { previous, alpha } : undefined);
-      const cameraTarget =
-        previous && alpha < 1
-          ? lerpPosition(
-              previous.android.position,
-              state.android.position,
-              alpha,
-            )
-          : state.android.position;
+      const cameraTarget = previous
+        ? lerpPosition(previous.android.position, state.android.position, alpha)
+        : state.android.position;
       gameCamera.follow(cameraTarget);
       night.draw(gameCamera.camera);
     },

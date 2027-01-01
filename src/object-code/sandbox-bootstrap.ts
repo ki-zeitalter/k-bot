@@ -1,5 +1,5 @@
 /**
- * Bootstrap script evaluated once inside a fresh QuickJS VM.
+ * Bootstrap source evaluated once inside a fresh QuickJS VM.
  *
  * It wires Math.random to the Simulation's PRNG, charges work proportional to length on built-in
  * functions and iterators (ADR 0013), applies the override-mistake accessor fix so subclasses such
@@ -18,6 +18,8 @@ export const SANDBOX_BOOTSTRAP = `
   const origIsArray = Array.isArray;
   const origIsFinite = Number.isFinite;
   const origKeys = Object.keys;
+  const origObjectAssign = Object.assign;
+  const origArraySlice = Array.prototype.slice;
   const origMap = Map;
   const origSet = Set;
   const origPromise = Promise;
@@ -30,6 +32,7 @@ export const SANDBOX_BOOTSTRAP = `
   const mapGet = origMap.prototype.get;
   const mapSet = origMap.prototype.set;
   const mapDelete = origMap.prototype.delete;
+  const mapForEach = origMap.prototype.forEach;
   const setHas = origSet.prototype.has;
   const setAdd = origSet.prototype.add;
 
@@ -481,8 +484,8 @@ export const SANDBOX_BOOTSTRAP = `
     dispatchEvent(objectId, eventName, senderId, values) {
       const entry = mapGet.call(objects, objectId);
       if (!entry || entry.disabled) return;
-      const snapshot = entry.listeners.slice();
-      const eventObj = origFreeze(Object.assign({ sender: senderId }, values));
+      const snapshot = origArraySlice.call(entry.listeners);
+      const eventObj = origFreeze(origObjectAssign({ sender: senderId }, values));
       activeObjectId = objectId;
       activeRoutineId = null;
       try {
@@ -546,7 +549,7 @@ export const SANDBOX_BOOTSTRAP = `
         mapDelete.call(objects, objectId);
       }
       const toDelete = [];
-      pendingWaits.forEach((record, waitId) => {
+      mapForEach.call(pendingWaits, (record, waitId) => {
         if (record.objectId === objectId) toDelete.push(waitId);
       });
       for (let i = 0; i < toDelete.length; i++) {

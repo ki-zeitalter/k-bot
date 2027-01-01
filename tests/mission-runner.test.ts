@@ -1033,7 +1033,7 @@ test("Object Code cannot reach page or network, built-ins and interface are froz
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
 
-test("mistakes, syntax errors, endless loops, huge sorts and out-of-memory leave other objects running", async () => {
+test("syntax errors and runtime mistakes are logged with object and line and leave other handlers and objects running", async () => {
   const mission = makeMission({
     definitions: {
       brokenSyntax: doorDefinition(["const bad = ;"]),
@@ -1045,6 +1045,52 @@ test("mistakes, syntax errors, endless loops, huge sorts and out-of-memory leave
         '  log("second-handler-still-ran");',
         "});",
       ]),
+      survivor: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  const small = [3, 1, 2].toSorted();",
+        "  const spread = [...small];",
+        "  await wait(1 / 60);",
+        '  log("survivor-ok", spread.join(","));',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "syn-1",
+        definition: "brokenSyntax",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      { id: "err-1", definition: "throwsOnce", position: { x: 1, y: 0, z: 0 } },
+      { id: "ok-1", definition: "survivor", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  expect(
+    runner.log.some(
+      (e) => e.kind === "error" && e.object === "syn-1" && e.line === 1,
+    ),
+  ).toBe(true);
+
+  advance(runner, 3, IDLE);
+
+  expect(
+    runner.log.some(
+      (e) => e.kind === "error" && e.object === "err-1" && e.line === 2,
+    ),
+  ).toBe(true);
+  expect(runner.state.disabledObjects).toEqual([]);
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["err-1", "second-handler-still-ran"],
+    ["ok-1", "survivor-ok 1,2,3"],
+  ]);
+});
+
+test("endless loops, huge sorts, spread loops and out-of-memory switch off only the offending object", async () => {
+  const mission = makeMission({
+    definitions: {
       infiniteLoop: doorDefinition([
         "on(MISSION_STARTED, () => {",
         "  while (true) {}",
@@ -1076,65 +1122,40 @@ test("mistakes, syntax errors, endless loops, huge sorts and out-of-memory leave
       ]),
       survivor: doorDefinition([
         "on(MISSION_STARTED, async () => {",
-        "  const small = [3, 1, 2].toSorted();",
-        "  const spread = [...small];",
         "  await wait(1 / 60);",
-        '  log("survivor-ok", spread.join(","));',
+        '  log("survivor-ok");',
         "});",
       ]),
     },
     extraObjects: [
       {
-        id: "syn-1",
-        definition: "brokenSyntax",
-        position: { x: 0, y: 0, z: 0 },
-      },
-      { id: "err-1", definition: "throwsOnce", position: { x: 1, y: 0, z: 0 } },
-      {
         id: "loop-1",
         definition: "infiniteLoop",
-        position: { x: 2, y: 0, z: 0 },
+        position: { x: 0, y: 0, z: 0 },
       },
-      { id: "sort-1", definition: "hugeSort", position: { x: 3, y: 0, z: 0 } },
+      { id: "sort-1", definition: "hugeSort", position: { x: 1, y: 0, z: 0 } },
       {
         id: "spread-1",
         definition: "spreadLoop",
-        position: { x: 3, y: 0, z: 1 },
+        position: { x: 2, y: 0, z: 0 },
       },
-      { id: "oom-1", definition: "oomHog", position: { x: 4, y: 0, z: 0 } },
-      { id: "ok-1", definition: "survivor", position: { x: 5, y: 0, z: 0 } },
+      { id: "oom-1", definition: "oomHog", position: { x: 3, y: 0, z: 0 } },
+      { id: "ok-1", definition: "survivor", position: { x: 4, y: 0, z: 0 } },
     ],
   });
 
   const runner = await startRunner(mission);
-  expect(
-    runner.log.some(
-      (e) => e.kind === "error" && e.object === "syn-1" && e.line === 1,
-    ),
-  ).toBe(true);
-
   advance(runner, 3, IDLE);
 
   const errors = runner.log.filter((e) => e.kind === "error");
-  expect(errors.some((e) => e.object === "err-1" && e.line === 2)).toBe(true);
-  expect(errors.some((e) => e.object === "loop-1")).toBe(true);
-  expect(errors.some((e) => e.object === "sort-1")).toBe(true);
-  expect(errors.some((e) => e.object === "spread-1")).toBe(true);
-  expect(errors.some((e) => e.object === "oom-1")).toBe(true);
-
-  // Offending resource-limit objects are switched off; normal error object and survivor are not.
-  expect(runner.state.disabledObjects).toEqual(
-    expect.arrayContaining(["loop-1", "sort-1", "spread-1", "oom-1"]),
-  );
-  expect(runner.state.disabledObjects).not.toContain("err-1");
+  for (const offender of ["loop-1", "sort-1", "spread-1", "oom-1"]) {
+    expect(errors.some((e) => e.object === offender)).toBe(true);
+    expect(runner.state.disabledObjects).toContain(offender);
+  }
   expect(runner.state.disabledObjects).not.toContain("ok-1");
-
   expect(
     runner.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
-  ).toEqual([
-    ["err-1", "second-handler-still-ran"],
-    ["ok-1", "survivor-ok 1,2,3"],
-  ]);
+  ).toEqual([["ok-1", "survivor-ok"]]);
 });
 
 test("same Mission, start value and inputs produce identical states, events and log with Object Code and Math.random", async () => {

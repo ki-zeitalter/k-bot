@@ -199,6 +199,7 @@ async function beginRun(
 
   stopLoop();
   clock.reset();
+  // Passing a pre-created codeRunner lets runner.start initialize synchronously before returning.
   void runner.start(loaded.mission, {
     seed,
     initialLog: loaded.loadLog,
