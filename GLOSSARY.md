@@ -43,7 +43,7 @@ The surface that someone stands on at a given spot of a **Mission**: the floor o
 _Avoid_: Terrain, surface, level
 
 **Floor Type**:
-A kind of floor that the game offers, such as metal plate or carpet: how it looks and how steps on it sound. A **Mission** chooses one for each tile of its floor, and a walkable **Part** names one for the sound of steps.
+A kind of floor that the game offers, such as metal plate or carpet: how it looks, how steps on it sound and how far they carry. A **Mission** chooses one for each tile of its floor, and a walkable **Part** names one for the sound of steps.
 _Avoid_: Floor material, floor texture, tile type, floor covering
 
 **Object Definition**:
@@ -61,6 +61,18 @@ _Avoid_: Mesh, component, node
 **Area**:
 An invisible **Part** that does not block, but notices which characters enter and leave it.
 _Avoid_: Trigger, zone, region, sensor
+
+**Watcher**:
+An object with a **Field of View**, such as a camera or a guard, that can notice the android.
+_Avoid_: Observer, enemy, sensor
+
+**Field of View**:
+The space in which a **Watcher** can see the android, as far as nothing blocks the view.
+_Avoid_: Vision cone, sight, view area
+
+**Noise**:
+Something that guards within a certain distance hear, such as a step of the android. It is part of the **Simulation**, unlike **Sound**, which only the player hears.
+_Avoid_: Sound, audio
 
 **Property**:
 A named value of an object that decides what it can do or how it behaves. The game knows the meaning of a **built-in** Property; an **own** Property is declared by the author of the **Object Definition** and gets its meaning from the **Object Code**.
