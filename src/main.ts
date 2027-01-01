@@ -4,6 +4,8 @@ import { createKeyboardInput } from "./input/index.ts";
 import { collectUsedAssets, readMission } from "./mission-files/index.ts";
 import { createMissionRunner } from "./mission-runner/index.ts";
 import { builtInMissions, type BuiltInMission } from "./missions/index.ts";
+import { loadBrowserQuickJsWasm } from "./object-code/browser-wasm.ts";
+import { createObjectCodeRunner } from "./object-code/index.ts";
 import { mountPageUi, type PageView } from "./page/index.ts";
 import {
   createRendering,
@@ -15,6 +17,7 @@ import {
   createStepClock,
   type LogEntry,
   type Mission,
+  type ObjectCodeRunner,
   type SimulationEvent,
 } from "./simulation/index.ts";
 import { createSound, loadMissionSounds, type Sound } from "./sound/index.ts";
@@ -27,6 +30,7 @@ interface ActiveMission {
   readonly loadLog: readonly LogEntry[];
   readonly models: ReadonlyMap<string, LoadedModel>;
   readonly sounds: ReadonlyMap<string, AudioBuffer>;
+  readonly wasm: WebAssembly.Module;
 }
 
 const foundCanvas = document.querySelector("canvas");
@@ -35,7 +39,7 @@ const canvas: HTMLCanvasElement = foundCanvas;
 const loadingDisplay = document.querySelector<HTMLElement>(".loading-display");
 if (!loadingDisplay) throw new Error("index.html has no loading display");
 
-const runner = createMissionRunner();
+const runner = createMissionRunner({ wasm: loadBrowserQuickJsWasm });
 const clock = createStepClock();
 const input = createKeyboardInput(window, () => {
   sound?.toggleMute();
@@ -52,6 +56,52 @@ let creditsOpen = false;
 let persistedMuted = false;
 let previous: number | undefined;
 let paused = false;
+let spareCodeRunner: ObjectCodeRunner | undefined;
+let spareToken = 0;
+
+function clearSpareCodeRunner() {
+  spareToken += 1;
+  spareCodeRunner?.dispose();
+  spareCodeRunner = undefined;
+}
+
+function warmSpareCodeRunner(wasm: WebAssembly.Module) {
+  clearSpareCodeRunner();
+  const token = spareToken;
+  void createObjectCodeRunner(wasm).then(
+    (created) => {
+      if (token !== spareToken) {
+        created.dispose();
+        return;
+      }
+      spareCodeRunner = created;
+    },
+    (error) => {
+      console.error("Failed to prepare Object Code runner:", error);
+    },
+  );
+}
+
+function takeSpareCodeRunner(): ObjectCodeRunner | undefined {
+  const ready = spareCodeRunner;
+  spareCodeRunner = undefined;
+  return ready;
+}
+
+function logMistakes(entries: readonly LogEntry[]) {
+  for (const entry of entries) {
+    if (entry.kind !== "error") continue;
+    const where = [
+      entry.object,
+      entry.line !== undefined ? `line ${entry.line}` : undefined,
+    ]
+      .filter(Boolean)
+      .join(":");
+    console.error(
+      where ? `Object Code error (${where}): ${entry.text}` : entry.text,
+    );
+  }
+}
 
 function syncInput() {
   input.setEnabled(view === "playing" && !creditsOpen);
@@ -67,6 +117,7 @@ function stopLoop() {
 
 function stopActiveRun() {
   stopLoop();
+  clearSpareCodeRunner();
   runner.stop();
   rendering?.unmount();
   if (sound) {
@@ -82,7 +133,9 @@ function advance(steps: number) {
   }
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
-    events.push(...runner.step(input.read()).events);
+    const result = runner.step(input.read());
+    events.push(...result.events);
+    logMistakes(result.log);
   }
   rendering.draw(runner.state);
   sound.update(runner.state, events);
@@ -93,7 +146,9 @@ function stepWithinBudget(steps: number): SimulationEvent[] {
   const startedAt = performance.now();
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
-    events.push(...runner.step(input.read()).events);
+    const result = runner.step(input.read());
+    events.push(...result.events);
+    logMistakes(result.log);
     if (i + 1 < steps && performance.now() - startedAt >= MAX_FRAME_STEP_MS) {
       break;
     }
@@ -111,10 +166,30 @@ function frame(now: number) {
   rafId = requestAnimationFrame(frame);
 }
 
-function beginRun(loaded: ActiveMission, seed: number | undefined) {
+async function beginRun(
+  loaded: ActiveMission,
+  seed: number | undefined,
+  precreatedRunner?: ObjectCodeRunner,
+) {
+  const token = activeLoad;
+  const codeRunner =
+    precreatedRunner ??
+    takeSpareCodeRunner() ??
+    (await createObjectCodeRunner(loaded.wasm));
+  if (token !== activeLoad) {
+    codeRunner.dispose();
+    return;
+  }
+
   stopLoop();
   clock.reset();
-  runner.start(loaded.mission, { seed, initialLog: loaded.loadLog });
+  void runner.start(loaded.mission, {
+    seed,
+    initialLog: loaded.loadLog,
+    codeRunner,
+  });
+  logMistakes(runner.log);
+  warmSpareCodeRunner(loaded.wasm);
 
   rendering ??= createRendering(canvas);
   rendering.mount(runner.state, loaded.models);
@@ -150,25 +225,31 @@ async function startMission(
   syncInput();
 
   const used = collectUsedAssets(mission);
-  const [loadedModels, loadedSounds] = await Promise.all([
+  const [loadedModels, loadedSounds, wasm] = await Promise.all([
     loadMissionModels(used.models, assetCatalog),
     loadMissionSounds(used.sounds, assetCatalog),
+    loadBrowserQuickJsWasm(),
   ]);
-  if (token !== activeLoad) return;
+  const initialRunner = await createObjectCodeRunner(wasm);
+  if (token !== activeLoad) {
+    initialRunner.dispose();
+    return;
+  }
 
   activeMission = {
     mission,
     loadLog: [...warnings, ...loadedModels.log, ...loadedSounds.log],
     models: loadedModels.models,
     sounds: loadedSounds.sounds,
+    wasm,
   };
-  beginRun(activeMission, seed);
+  await beginRun(activeMission, seed, initialRunner);
 }
 
 function restartMission() {
   if (!activeMission) return;
   if (sound) persistedMuted = sound.muted;
-  beginRun(activeMission, undefined);
+  void beginRun(activeMission, undefined);
 }
 
 function returnToList() {

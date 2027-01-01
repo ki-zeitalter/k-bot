@@ -1,4 +1,5 @@
-import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterEach, expect, test } from "vitest";
 import { readMission } from "../src/mission-files/index.ts";
 import {
   createMissionRunner,
@@ -10,6 +11,10 @@ import {
   type Mission,
   type SimulationInput,
 } from "../src/simulation/index.ts";
+
+const quickjsWasm = readFileSync(
+  new URL(import.meta.resolve("quickjs-wasi/quickjs.wasm")),
+);
 
 const IDLE: SimulationInput = { x: 0, z: 0, jump: false, run: false };
 const RIGHT: SimulationInput = { x: 1, z: 0, jump: false, run: false };
@@ -59,9 +64,21 @@ function makeMission(
   return result.mission;
 }
 
-function startRunner(mission = makeMission(), seed = 1): MissionRunner {
-  const runner = createMissionRunner();
-  runner.start(mission, { seed });
+const activeRunners: MissionRunner[] = [];
+
+afterEach(() => {
+  while (activeRunners.length > 0) {
+    activeRunners.pop()!.stop();
+  }
+});
+
+async function startRunner(
+  mission = makeMission(),
+  seed = 1,
+): Promise<MissionRunner> {
+  const runner = createMissionRunner({ wasm: quickjsWasm });
+  activeRunners.push(runner);
+  await runner.start(mission, { seed });
   return runner;
 }
 
@@ -73,16 +90,16 @@ function advance(
   for (let i = 0; i < steps; i++) runner.step(input);
 }
 
-test("the android moves in the input direction, 2 m in 60 Simulation Steps", () => {
-  const runner = startRunner();
+test("the android moves in the input direction, 2 m in 60 Simulation Steps", async () => {
+  const runner = await startRunner();
   advance(runner, 60);
   expect(runner.state.android.position.x).toBeCloseTo(2);
   expect(runner.state.android.position.y).toBe(0);
   expect(runner.state.android.position.z).toBe(0);
 });
 
-test("running moves the android 5 m in 60 Simulation Steps, and stopping run returns to 2", () => {
-  const runner = startRunner();
+test("running moves the android 5 m in 60 Simulation Steps, and stopping run returns to 2", async () => {
+  const runner = await startRunner();
   advance(runner, 60, RUN_RIGHT);
   expect(runner.state.android.position.x).toBeCloseTo(5);
   expect(runner.state.android.position.y).toBe(0);
@@ -92,21 +109,21 @@ test("running moves the android 5 m in 60 Simulation Steps, and stopping run ret
   expect(runner.state.android.position.x).toBeCloseTo(3);
 });
 
-test("running without a direction does not move the android", () => {
-  const runner = startRunner();
+test("running without a direction does not move the android", async () => {
+  const runner = await startRunner();
   advance(runner, 60, { x: 0, z: 0, jump: false, run: true });
   expect(runner.state.android.position).toEqual({ x: 0, y: 0, z: 0 });
 });
 
-test("running diagonally is not faster than running straight", () => {
-  const runner = startRunner();
+test("running diagonally is not faster than running straight", async () => {
+  const runner = await startRunner();
   advance(runner, 60, { x: 1, z: -1, jump: false, run: true });
   expect(runner.state.android.position.x).toBeCloseTo(3.536, 3);
   expect(runner.state.android.position.z).toBeCloseTo(-3.536, 3);
 });
 
-test("running stops at the Mission bounds on the ground and in the air", () => {
-  const runner = startRunner();
+test("running stops at the Mission bounds on the ground and in the air", async () => {
+  const runner = await startRunner();
   advance(runner, 600, RUN_RIGHT);
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: 0 });
 
@@ -121,13 +138,13 @@ test("running stops at the Mission bounds on the ground and in the air", () => {
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: -10 });
 });
 
-test("clamps the android to non-symmetric Mission bounds and starts at its instance position and rotation", () => {
+test("clamps the android to non-symmetric Mission bounds and starts at its instance position and rotation", async () => {
   const mission = makeMission({
     bounds: { minX: 2, minZ: -3, maxX: 8, maxZ: 5 },
     androidPosition: { x: 4, y: 0, z: 1 },
     androidRotation: 90,
   });
-  const runner = startRunner(mission);
+  const runner = await startRunner(mission);
   expect(runner.state.android.position).toEqual({ x: 4, y: 0, z: 1 });
   expect(runner.state.android.facing).toEqual({ x: 1, z: 0 });
 
@@ -144,8 +161,8 @@ test("clamps the android to non-symmetric Mission bounds and starts at its insta
   expect(runner.state.android.position).toEqual({ x: 2, y: 0, z: 5 });
 });
 
-test("running during a jump moves 2.5 times as far with the same height and duration", () => {
-  const runner = startRunner();
+test("running during a jump moves 2.5 times as far with the same height and duration", async () => {
+  const runner = await startRunner();
   const heights: number[] = [];
   runner.step({ x: 1, z: 0, jump: true, run: true });
   heights.push(runner.state.android.position.y);
@@ -162,23 +179,23 @@ test("running during a jump moves 2.5 times as far with the same height and dura
   expect(runner.state.android.position.z).toBe(0);
 });
 
-test("moving diagonally is not faster than moving straight", () => {
-  const runner = startRunner();
+test("moving diagonally is not faster than moving straight", async () => {
+  const runner = await startRunner();
   advance(runner, 60, { x: 1, z: -1, jump: false, run: false });
   expect(runner.state.android.position.x).toBeCloseTo(Math.SQRT2, 3);
   expect(runner.state.android.position.z).toBeCloseTo(-Math.SQRT2, 3);
 });
 
-test("the android stops at the edge of the ground", () => {
-  const runner = startRunner();
+test("the android stops at the edge of the ground", async () => {
+  const runner = await startRunner();
   advance(runner, 600, RIGHT);
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: 0 });
   advance(runner, 600, { x: 0, z: -1, jump: false, run: false });
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: -10 });
 });
 
-test("a jump rises to 1.5 units and lands at exactly 0 after 36 Simulation Steps", () => {
-  const runner = startRunner();
+test("a jump rises to 1.5 units and lands at exactly 0 after 36 Simulation Steps", async () => {
+  const runner = await startRunner();
   expect(runner.state.android.position).toEqual({ x: 0, y: 0, z: 0 });
 
   const heights: number[] = [];
@@ -205,8 +222,8 @@ test("a jump rises to 1.5 units and lands at exactly 0 after 36 Simulation Steps
   expect(heights[18]!).toBeLessThan(heights[17]!);
 });
 
-test("a jump request while in the air is ignored and not carried over to landing", () => {
-  const runner = startRunner();
+test("a jump request while in the air is ignored and not carried over to landing", async () => {
+  const runner = await startRunner();
   runner.step(JUMP);
 
   for (let step = 2; step <= 36; step++) {
@@ -220,8 +237,8 @@ test("a jump request while in the air is ignored and not carried over to landing
   expect(runner.state.android.position.y).toBe(0);
 });
 
-test("a new press after landing starts another jump of the same height", () => {
-  const runner = startRunner();
+test("a new press after landing starts another jump of the same height", async () => {
+  const runner = await startRunner();
   runner.step(JUMP);
   advance(runner, 35, IDLE);
   expect(runner.state.android.position.y).toBe(0);
@@ -235,8 +252,8 @@ test("a new press after landing starts another jump of the same height", () => {
   expect(runner.state.android.position.y).toBe(0);
 });
 
-test("the android steers in the air just as on the ground", () => {
-  const runner = startRunner();
+test("the android steers in the air just as on the ground", async () => {
+  const runner = await startRunner();
   runner.step({ x: 1, z: 0, jump: true, run: false });
   advance(runner, 35, RIGHT);
   expect(runner.state.android.position.y).toBe(0);
@@ -244,8 +261,8 @@ test("the android steers in the air just as on the ground", () => {
   expect(runner.state.android.position.z).toBe(0);
 });
 
-test("the android stops at the edge of the ground while in the air", () => {
-  const runner = startRunner();
+test("the android stops at the edge of the ground while in the air", async () => {
+  const runner = await startRunner();
   advance(runner, 600, RIGHT);
   runner.step({ x: 1, z: 0, jump: true, run: false });
   advance(runner, 17, RIGHT);
@@ -255,8 +272,8 @@ test("the android stops at the edge of the ground while in the air", () => {
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: 0 });
 });
 
-test("a jump reports a landing Simulation Event exactly once on the landing step", () => {
-  const runner = startRunner();
+test("a jump reports a landing Simulation Event exactly once on the landing step", async () => {
+  const runner = await startRunner();
 
   expect(runner.step(IDLE).events).toEqual([]);
   expect(runner.step(RIGHT).events).toEqual([]);
@@ -281,8 +298,8 @@ test("a jump reports a landing Simulation Event exactly once on the landing step
   ]);
 });
 
-test("a landing Simulation Event carries the world position where the android landed", () => {
-  const runner = startRunner();
+test("a landing Simulation Event carries the world position where the android landed", async () => {
+  const runner = await startRunner();
   const events = [...runner.step({ ...RIGHT, jump: true }).events];
   for (let step = 2; step <= 36; step++) {
     events.push(...runner.step(RIGHT).events);
@@ -295,16 +312,16 @@ test("a landing Simulation Event carries the world position where the android la
   expect(events[0]?.position.z).toBe(0);
 });
 
-test("starts facing +Z and standing still at step 0 with zero distance", () => {
-  const runner = startRunner();
+test("starts facing +Z and standing still at step 0 with zero distance", async () => {
+  const runner = await startRunner();
   expect(runner.state.android.facing).toEqual({ x: 0, z: 1 });
   expect(runner.state.android.movement).toBe("standing");
   expect(runner.state.android.distance).toBe(0);
   expect(runner.state.step).toBe(0);
 });
 
-test("faces the movement direction and reports walking or running", () => {
-  const runner = startRunner();
+test("faces the movement direction and reports walking or running", async () => {
+  const runner = await startRunner();
 
   runner.step(RIGHT);
   expect(runner.state.android.facing).toEqual({ x: 1, z: 0 });
@@ -325,8 +342,8 @@ test("faces the movement direction and reports walking or running", () => {
   expect(runner.state.step).toBe(3);
 });
 
-test("keeps facing the same way when movement stops, including Shift alone or jumping in place", () => {
-  const runner = startRunner();
+test("keeps facing the same way when movement stops, including Shift alone or jumping in place", async () => {
+  const runner = await startRunner();
   runner.step(RIGHT);
   const movedDistance = runner.state.android.distance;
 
@@ -348,8 +365,8 @@ test("keeps facing the same way when movement stops, including Shift alone or ju
   expect(runner.state.android.distance).toBe(movedDistance);
 });
 
-test("stopping against the ground edge stands without losing facing, while sliding along it faces the slide", () => {
-  const runner = startRunner();
+test("stopping against the ground edge stands without losing facing, while sliding along it faces the slide", async () => {
+  const runner = await startRunner();
   advance(runner, 600, RUN_RIGHT);
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: 0 });
   const edgeDistance = runner.state.android.distance;
@@ -368,10 +385,11 @@ test("stopping against the ground edge stands without losing facing, while slidi
   );
 });
 
-test("starting again on the same Mission runner leaves nothing behind", () => {
+test("starting again on the same Mission runner leaves nothing behind", async () => {
   const mission = makeMission();
-  const runner = createMissionRunner();
-  runner.start(mission, {
+  const runner = createMissionRunner({ wasm: quickjsWasm });
+  activeRunners.push(runner);
+  await runner.start(mission, {
     seed: 123,
     initialLog: [{ step: 0, kind: "warning", text: "Loaded warning" }],
   });
@@ -387,7 +405,7 @@ test("starting again on the same Mission runner leaves nothing behind", () => {
   expect(runner.state.step).toBe(11);
 
   // Start again with a new start value: position, jump, facing, distance, step, and log are all clean.
-  runner.start(mission, { seed: 456 });
+  await runner.start(mission, { seed: 456 });
   expect(runner.seed).toBe(456);
   expect(runner.state.step).toBe(0);
   expect(runner.state.android).toEqual({
@@ -423,10 +441,10 @@ test("starting again on the same Mission runner leaves nothing behind", () => {
   expect(runner.log).toEqual([]);
 });
 
-test("the same Mission, start value and inputs produce the exact same state, events and log", () => {
+test("the same Mission, start value and inputs produce the exact same state, events and log", async () => {
   const mission = makeMission();
-  const first = startRunner(mission, 98765);
-  const second = startRunner(mission, 98765);
+  const first = await startRunner(mission, 98765);
+  const second = await startRunner(mission, 98765);
 
   const inputs: SimulationInput[] = [
     { x: 1, z: 0, jump: true, run: true },
@@ -442,7 +460,7 @@ test("the same Mission, start value and inputs produce the exact same state, eve
   expect(first.log).toEqual(second.log);
 });
 
-test("exposes objects and their Parts in Simulation state", () => {
+test("exposes objects and their Parts in Simulation state", async () => {
   const mission = makeMission({
     definitions: {
       "crate-pair": {
@@ -489,7 +507,7 @@ test("exposes objects and their Parts in Simulation state", () => {
     ],
   });
 
-  const runner = startRunner(mission);
+  const runner = await startRunner(mission);
   const pair = runner.state.objects.find((o) => o.id === "pair-1");
   expect(pair).toMatchObject({
     id: "pair-1",
@@ -520,7 +538,7 @@ test.each([30, 60, 144])(
   },
 );
 
-test("on a PC that is too slow, uncatchable time is dropped and never a Simulation Step", () => {
+test("on a PC that is too slow, uncatchable time is dropped and never a Simulation Step", async () => {
   const clock = createStepClock();
   // After a huge pause, at most 0.25 s (15 steps) is caught up and the rest is dropped.
   expect(clock.stepsDue(3600)).toBe(15);
@@ -528,8 +546,8 @@ test("on a PC that is too slow, uncatchable time is dropped and never a Simulati
 
   // Repeated slow frames (0.5 s each) drop 0.25 s per frame while advancing sequentially step by step.
   const slowClock = createStepClock();
-  const slowRunner = startRunner();
-  const fastRunner = startRunner();
+  const slowRunner = await startRunner();
+  const fastRunner = await startRunner();
 
   let totalSteps = 0;
   for (let frame = 0; frame < 4; frame++) {
@@ -552,4 +570,112 @@ test("on a PC that is too slow, uncatchable time is dropped and never a Simulati
   slowClock.stepsDue(0.01);
   slowClock.reset();
   expect(slowClock.stepsDue(0.01)).toBe(0);
+});
+
+test("a door opens and closes by itself through Object Code reacting to MISSION_STARTED", async () => {
+  const mission = makeMission({
+    definitions: {
+      "auto-door": {
+        name: "Automatic door",
+        parts: {
+          leaf: {
+            position: { x: 0, y: 0.5, z: 1 },
+            rotation: 0,
+            model: "supply-crate",
+            shapes: [],
+            blocks: true,
+            blocksView: true,
+            walkable: false,
+            routesLeadThrough: true,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          "  behave(async () => {",
+          "    await wait(0.5);",
+          "    const opened = await self.parts.leaf.moveTo({ x: 2 }, 1);",
+          '    log("opened", opened);',
+          "    await wait(0.5);",
+          "    const closed = await self.parts.leaf.moveTo({ x: 0 }, 1);",
+          '    log("closed", closed);',
+          "  });",
+          "});",
+        ],
+      },
+    },
+    extraObjects: [
+      {
+        id: "door-1",
+        definition: "auto-door",
+        position: { x: 3, y: 0, z: -2 },
+        rotation: 90,
+      },
+    ],
+  });
+
+  const runner = createMissionRunner({ wasm: quickjsWasm });
+  await runner.start(mission, { seed: 1 });
+
+  const leafPosition = () =>
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!
+      .position;
+
+  // Step 0: before mission started runs, leaf is at its initial position.
+  expect(leafPosition()).toEqual({ x: 0, y: 0.5, z: 1 });
+
+  // During the initial 0.5 s wait (steps 1..30), leaf stays shut.
+  advance(runner, 30, IDLE);
+  expect(leafPosition()).toEqual({ x: 0, y: 0.5, z: 1 });
+
+  // Step 31 resumes wait and starts moveTo({ x: 2 }, 1) (60 steps: steps 31..90).
+  // Halfway through (after 30 steps of movement -> step 60), x is 1 while y and z are untouched.
+  advance(runner, 30, IDLE);
+  expect(leafPosition().x).toBeCloseTo(1);
+  expect(leafPosition().y).toBe(0.5);
+  expect(leafPosition().z).toBe(1);
+
+  // After 30 more steps (step 90), leaf reaches x = 2.
+  advance(runner, 30, IDLE);
+  expect(leafPosition()).toEqual({ x: 2, y: 0.5, z: 1 });
+
+  // Step 91 resumes moveTo with true and logs "opened true", then waits 0.5 s (steps 91..120).
+  const step91 = runner.step(IDLE);
+  expect(step91.log).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        step: 91,
+        kind: "code",
+        text: "opened true",
+        object: "door-1",
+        definition: "auto-door",
+      }),
+    ]),
+  );
+
+  // Still open during the second wait.
+  advance(runner, 29, IDLE);
+  expect(leafPosition()).toEqual({ x: 2, y: 0.5, z: 1 });
+
+  // Step 121 starts closing (steps 121..180); step 180 reaches x = 0, step 181 logs "closed true".
+  advance(runner, 60, IDLE);
+  expect(leafPosition()).toEqual({ x: 0, y: 0.5, z: 1 });
+
+  const step181 = runner.step(IDLE);
+  expect(step181.log).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        step: 181,
+        kind: "code",
+        text: "closed true",
+        object: "door-1",
+        definition: "auto-door",
+      }),
+    ]),
+  );
+  runner.stop();
 });
