@@ -1,4 +1,5 @@
-import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterEach, expect, test } from "vitest";
 import { readMission } from "../src/mission-files/index.ts";
 import {
   createMissionRunner,
@@ -10,6 +11,10 @@ import {
   type Mission,
   type SimulationInput,
 } from "../src/simulation/index.ts";
+
+const quickjsWasm = readFileSync(
+  new URL(import.meta.resolve("quickjs-wasi/quickjs.wasm")),
+);
 
 const IDLE: SimulationInput = { x: 0, z: 0, jump: false, run: false };
 const RIGHT: SimulationInput = { x: 1, z: 0, jump: false, run: false };
@@ -59,9 +64,21 @@ function makeMission(
   return result.mission;
 }
 
-function startRunner(mission = makeMission(), seed = 1): MissionRunner {
-  const runner = createMissionRunner();
-  runner.start(mission, { seed });
+const activeRunners: MissionRunner[] = [];
+
+afterEach(() => {
+  while (activeRunners.length > 0) {
+    activeRunners.pop()!.stop();
+  }
+});
+
+async function startRunner(
+  mission = makeMission(),
+  seed = 1,
+): Promise<MissionRunner> {
+  const runner = createMissionRunner({ wasm: quickjsWasm });
+  activeRunners.push(runner);
+  await runner.start(mission, { seed });
   return runner;
 }
 
@@ -73,16 +90,16 @@ function advance(
   for (let i = 0; i < steps; i++) runner.step(input);
 }
 
-test("the android moves in the input direction, 2 m in 60 Simulation Steps", () => {
-  const runner = startRunner();
+test("the android moves in the input direction, 2 m in 60 Simulation Steps", async () => {
+  const runner = await startRunner();
   advance(runner, 60);
   expect(runner.state.android.position.x).toBeCloseTo(2);
   expect(runner.state.android.position.y).toBe(0);
   expect(runner.state.android.position.z).toBe(0);
 });
 
-test("running moves the android 5 m in 60 Simulation Steps, and stopping run returns to 2", () => {
-  const runner = startRunner();
+test("running moves the android 5 m in 60 Simulation Steps, and stopping run returns to 2", async () => {
+  const runner = await startRunner();
   advance(runner, 60, RUN_RIGHT);
   expect(runner.state.android.position.x).toBeCloseTo(5);
   expect(runner.state.android.position.y).toBe(0);
@@ -92,21 +109,21 @@ test("running moves the android 5 m in 60 Simulation Steps, and stopping run ret
   expect(runner.state.android.position.x).toBeCloseTo(3);
 });
 
-test("running without a direction does not move the android", () => {
-  const runner = startRunner();
+test("running without a direction does not move the android", async () => {
+  const runner = await startRunner();
   advance(runner, 60, { x: 0, z: 0, jump: false, run: true });
   expect(runner.state.android.position).toEqual({ x: 0, y: 0, z: 0 });
 });
 
-test("running diagonally is not faster than running straight", () => {
-  const runner = startRunner();
+test("running diagonally is not faster than running straight", async () => {
+  const runner = await startRunner();
   advance(runner, 60, { x: 1, z: -1, jump: false, run: true });
   expect(runner.state.android.position.x).toBeCloseTo(3.536, 3);
   expect(runner.state.android.position.z).toBeCloseTo(-3.536, 3);
 });
 
-test("running stops at the Mission bounds on the ground and in the air", () => {
-  const runner = startRunner();
+test("running stops at the Mission bounds on the ground and in the air", async () => {
+  const runner = await startRunner();
   advance(runner, 600, RUN_RIGHT);
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: 0 });
 
@@ -121,13 +138,13 @@ test("running stops at the Mission bounds on the ground and in the air", () => {
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: -10 });
 });
 
-test("clamps the android to non-symmetric Mission bounds and starts at its instance position and rotation", () => {
+test("clamps the android to non-symmetric Mission bounds and starts at its instance position and rotation", async () => {
   const mission = makeMission({
     bounds: { minX: 2, minZ: -3, maxX: 8, maxZ: 5 },
     androidPosition: { x: 4, y: 0, z: 1 },
     androidRotation: 90,
   });
-  const runner = startRunner(mission);
+  const runner = await startRunner(mission);
   expect(runner.state.android.position).toEqual({ x: 4, y: 0, z: 1 });
   expect(runner.state.android.facing).toEqual({ x: 1, z: 0 });
 
@@ -144,8 +161,8 @@ test("clamps the android to non-symmetric Mission bounds and starts at its insta
   expect(runner.state.android.position).toEqual({ x: 2, y: 0, z: 5 });
 });
 
-test("running during a jump moves 2.5 times as far with the same height and duration", () => {
-  const runner = startRunner();
+test("running during a jump moves 2.5 times as far with the same height and duration", async () => {
+  const runner = await startRunner();
   const heights: number[] = [];
   runner.step({ x: 1, z: 0, jump: true, run: true });
   heights.push(runner.state.android.position.y);
@@ -162,23 +179,23 @@ test("running during a jump moves 2.5 times as far with the same height and dura
   expect(runner.state.android.position.z).toBe(0);
 });
 
-test("moving diagonally is not faster than moving straight", () => {
-  const runner = startRunner();
+test("moving diagonally is not faster than moving straight", async () => {
+  const runner = await startRunner();
   advance(runner, 60, { x: 1, z: -1, jump: false, run: false });
   expect(runner.state.android.position.x).toBeCloseTo(Math.SQRT2, 3);
   expect(runner.state.android.position.z).toBeCloseTo(-Math.SQRT2, 3);
 });
 
-test("the android stops at the edge of the ground", () => {
-  const runner = startRunner();
+test("the android stops at the edge of the ground", async () => {
+  const runner = await startRunner();
   advance(runner, 600, RIGHT);
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: 0 });
   advance(runner, 600, { x: 0, z: -1, jump: false, run: false });
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: -10 });
 });
 
-test("a jump rises to 1.5 units and lands at exactly 0 after 36 Simulation Steps", () => {
-  const runner = startRunner();
+test("a jump rises to 1.5 units and lands at exactly 0 after 36 Simulation Steps", async () => {
+  const runner = await startRunner();
   expect(runner.state.android.position).toEqual({ x: 0, y: 0, z: 0 });
 
   const heights: number[] = [];
@@ -205,8 +222,8 @@ test("a jump rises to 1.5 units and lands at exactly 0 after 36 Simulation Steps
   expect(heights[18]!).toBeLessThan(heights[17]!);
 });
 
-test("a jump request while in the air is ignored and not carried over to landing", () => {
-  const runner = startRunner();
+test("a jump request while in the air is ignored and not carried over to landing", async () => {
+  const runner = await startRunner();
   runner.step(JUMP);
 
   for (let step = 2; step <= 36; step++) {
@@ -220,8 +237,8 @@ test("a jump request while in the air is ignored and not carried over to landing
   expect(runner.state.android.position.y).toBe(0);
 });
 
-test("a new press after landing starts another jump of the same height", () => {
-  const runner = startRunner();
+test("a new press after landing starts another jump of the same height", async () => {
+  const runner = await startRunner();
   runner.step(JUMP);
   advance(runner, 35, IDLE);
   expect(runner.state.android.position.y).toBe(0);
@@ -235,8 +252,8 @@ test("a new press after landing starts another jump of the same height", () => {
   expect(runner.state.android.position.y).toBe(0);
 });
 
-test("the android steers in the air just as on the ground", () => {
-  const runner = startRunner();
+test("the android steers in the air just as on the ground", async () => {
+  const runner = await startRunner();
   runner.step({ x: 1, z: 0, jump: true, run: false });
   advance(runner, 35, RIGHT);
   expect(runner.state.android.position.y).toBe(0);
@@ -244,8 +261,8 @@ test("the android steers in the air just as on the ground", () => {
   expect(runner.state.android.position.z).toBe(0);
 });
 
-test("the android stops at the edge of the ground while in the air", () => {
-  const runner = startRunner();
+test("the android stops at the edge of the ground while in the air", async () => {
+  const runner = await startRunner();
   advance(runner, 600, RIGHT);
   runner.step({ x: 1, z: 0, jump: true, run: false });
   advance(runner, 17, RIGHT);
@@ -255,8 +272,8 @@ test("the android stops at the edge of the ground while in the air", () => {
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: 0 });
 });
 
-test("a jump reports a landing Simulation Event exactly once on the landing step", () => {
-  const runner = startRunner();
+test("a jump reports a landing Simulation Event exactly once on the landing step", async () => {
+  const runner = await startRunner();
 
   expect(runner.step(IDLE).events).toEqual([]);
   expect(runner.step(RIGHT).events).toEqual([]);
@@ -281,8 +298,8 @@ test("a jump reports a landing Simulation Event exactly once on the landing step
   ]);
 });
 
-test("a landing Simulation Event carries the world position where the android landed", () => {
-  const runner = startRunner();
+test("a landing Simulation Event carries the world position where the android landed", async () => {
+  const runner = await startRunner();
   const events = [...runner.step({ ...RIGHT, jump: true }).events];
   for (let step = 2; step <= 36; step++) {
     events.push(...runner.step(RIGHT).events);
@@ -295,16 +312,16 @@ test("a landing Simulation Event carries the world position where the android la
   expect(events[0]?.position.z).toBe(0);
 });
 
-test("starts facing +Z and standing still at step 0 with zero distance", () => {
-  const runner = startRunner();
+test("starts facing +Z and standing still at step 0 with zero distance", async () => {
+  const runner = await startRunner();
   expect(runner.state.android.facing).toEqual({ x: 0, z: 1 });
   expect(runner.state.android.movement).toBe("standing");
   expect(runner.state.android.distance).toBe(0);
   expect(runner.state.step).toBe(0);
 });
 
-test("faces the movement direction and reports walking or running", () => {
-  const runner = startRunner();
+test("faces the movement direction and reports walking or running", async () => {
+  const runner = await startRunner();
 
   runner.step(RIGHT);
   expect(runner.state.android.facing).toEqual({ x: 1, z: 0 });
@@ -325,8 +342,8 @@ test("faces the movement direction and reports walking or running", () => {
   expect(runner.state.step).toBe(3);
 });
 
-test("keeps facing the same way when movement stops, including Shift alone or jumping in place", () => {
-  const runner = startRunner();
+test("keeps facing the same way when movement stops, including Shift alone or jumping in place", async () => {
+  const runner = await startRunner();
   runner.step(RIGHT);
   const movedDistance = runner.state.android.distance;
 
@@ -348,8 +365,8 @@ test("keeps facing the same way when movement stops, including Shift alone or ju
   expect(runner.state.android.distance).toBe(movedDistance);
 });
 
-test("stopping against the ground edge stands without losing facing, while sliding along it faces the slide", () => {
-  const runner = startRunner();
+test("stopping against the ground edge stands without losing facing, while sliding along it faces the slide", async () => {
+  const runner = await startRunner();
   advance(runner, 600, RUN_RIGHT);
   expect(runner.state.android.position).toEqual({ x: 10, y: 0, z: 0 });
   const edgeDistance = runner.state.android.distance;
@@ -368,10 +385,11 @@ test("stopping against the ground edge stands without losing facing, while slidi
   );
 });
 
-test("starting again on the same Mission runner leaves nothing behind", () => {
+test("starting again on the same Mission runner leaves nothing behind", async () => {
   const mission = makeMission();
-  const runner = createMissionRunner();
-  runner.start(mission, {
+  const runner = createMissionRunner({ wasm: quickjsWasm });
+  activeRunners.push(runner);
+  await runner.start(mission, {
     seed: 123,
     initialLog: [{ step: 0, kind: "warning", text: "Loaded warning" }],
   });
@@ -387,7 +405,7 @@ test("starting again on the same Mission runner leaves nothing behind", () => {
   expect(runner.state.step).toBe(11);
 
   // Start again with a new start value: position, jump, facing, distance, step, and log are all clean.
-  runner.start(mission, { seed: 456 });
+  await runner.start(mission, { seed: 456 });
   expect(runner.seed).toBe(456);
   expect(runner.state.step).toBe(0);
   expect(runner.state.android).toEqual({
@@ -423,10 +441,10 @@ test("starting again on the same Mission runner leaves nothing behind", () => {
   expect(runner.log).toEqual([]);
 });
 
-test("the same Mission, start value and inputs produce the exact same state, events and log", () => {
+test("the same Mission, start value and inputs produce the exact same state, events and log", async () => {
   const mission = makeMission();
-  const first = startRunner(mission, 98765);
-  const second = startRunner(mission, 98765);
+  const first = await startRunner(mission, 98765);
+  const second = await startRunner(mission, 98765);
 
   const inputs: SimulationInput[] = [
     { x: 1, z: 0, jump: true, run: true },
@@ -442,7 +460,7 @@ test("the same Mission, start value and inputs produce the exact same state, eve
   expect(first.log).toEqual(second.log);
 });
 
-test("exposes objects and their Parts in Simulation state", () => {
+test("exposes objects and their Parts in Simulation state", async () => {
   const mission = makeMission({
     definitions: {
       "crate-pair": {
@@ -489,7 +507,7 @@ test("exposes objects and their Parts in Simulation state", () => {
     ],
   });
 
-  const runner = startRunner(mission);
+  const runner = await startRunner(mission);
   const pair = runner.state.objects.find((o) => o.id === "pair-1");
   expect(pair).toMatchObject({
     id: "pair-1",
@@ -520,7 +538,7 @@ test.each([30, 60, 144])(
   },
 );
 
-test("on a PC that is too slow, uncatchable time is dropped and never a Simulation Step", () => {
+test("on a PC that is too slow, uncatchable time is dropped and never a Simulation Step", async () => {
   const clock = createStepClock();
   // After a huge pause, at most 0.25 s (15 steps) is caught up and the rest is dropped.
   expect(clock.stepsDue(3600)).toBe(15);
@@ -528,8 +546,8 @@ test("on a PC that is too slow, uncatchable time is dropped and never a Simulati
 
   // Repeated slow frames (0.5 s each) drop 0.25 s per frame while advancing sequentially step by step.
   const slowClock = createStepClock();
-  const slowRunner = startRunner();
-  const fastRunner = startRunner();
+  const slowRunner = await startRunner();
+  const fastRunner = await startRunner();
 
   let totalSteps = 0;
   for (let frame = 0; frame < 4; frame++) {
@@ -550,6 +568,977 @@ test("on a PC that is too slow, uncatchable time is dropped and never a Simulati
   // Negative elapsed time never goes backwards, and reset clears any leftover fraction.
   expect(slowClock.stepsDue(-1)).toBe(0);
   slowClock.stepsDue(0.01);
+  expect(slowClock.fraction).toBeCloseTo(0.6);
   slowClock.reset();
+  expect(slowClock.fraction).toBe(0);
   expect(slowClock.stepsDue(0.01)).toBe(0);
+  expect(slowClock.fraction).toBeCloseTo(0.6);
+});
+
+test("a door opens and closes by itself through Object Code reacting to MISSION_STARTED", async () => {
+  const mission = makeMission({
+    definitions: {
+      "auto-door": {
+        name: "Automatic door",
+        parts: {
+          leaf: {
+            position: { x: 0, y: 0.5, z: 1 },
+            rotation: 0,
+            model: "supply-crate",
+            shapes: [],
+            blocks: true,
+            blocksView: true,
+            walkable: false,
+            routesLeadThrough: true,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          "  behave(async () => {",
+          "    await wait(0.5);",
+          "    const opened = await self.parts.leaf.moveTo({ x: 2 }, 1);",
+          '    log("opened", opened);',
+          "    await wait(0.5);",
+          "    const closed = await self.parts.leaf.moveTo({ x: 0 }, 1);",
+          '    log("closed", closed);',
+          "  });",
+          "});",
+        ],
+      },
+    },
+    extraObjects: [
+      {
+        id: "door-1",
+        definition: "auto-door",
+        position: { x: 3, y: 0, z: -2 },
+        rotation: 90,
+      },
+    ],
+  });
+
+  const runner = createMissionRunner({ wasm: quickjsWasm });
+  await runner.start(mission, { seed: 1 });
+
+  const leafPosition = () =>
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!
+      .position;
+
+  // Step 0: before mission started runs, leaf is at its initial position.
+  expect(leafPosition()).toEqual({ x: 0, y: 0.5, z: 1 });
+
+  // During the initial 0.5 s wait (steps 1..30), leaf stays shut.
+  advance(runner, 30, IDLE);
+  expect(leafPosition()).toEqual({ x: 0, y: 0.5, z: 1 });
+
+  // Step 31 resumes wait and starts moveTo({ x: 2 }, 1) (60 steps: steps 31..90).
+  // Halfway through (after 30 steps of movement -> step 60), x is 1 while y and z are untouched.
+  advance(runner, 30, IDLE);
+  expect(leafPosition().x).toBeCloseTo(1);
+  expect(leafPosition().y).toBe(0.5);
+  expect(leafPosition().z).toBe(1);
+
+  // After 30 more steps (step 90), leaf reaches x = 2.
+  advance(runner, 30, IDLE);
+  expect(leafPosition()).toEqual({ x: 2, y: 0.5, z: 1 });
+
+  // Step 91 resumes moveTo with true and logs "opened true", then waits 0.5 s (steps 91..120).
+  const step91 = runner.step(IDLE);
+  expect(step91.log).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        step: 91,
+        kind: "code",
+        text: "opened true",
+        object: "door-1",
+        definition: "auto-door",
+      }),
+    ]),
+  );
+
+  // Still open during the second wait.
+  advance(runner, 29, IDLE);
+  expect(leafPosition()).toEqual({ x: 2, y: 0.5, z: 1 });
+
+  // Step 121 starts closing (steps 121..180); step 180 reaches x = 0, step 181 logs "closed true".
+  advance(runner, 60, IDLE);
+  expect(leafPosition()).toEqual({ x: 0, y: 0.5, z: 1 });
+
+  const step181 = runner.step(IDLE);
+  expect(step181.log).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        step: 181,
+        kind: "code",
+        text: "closed true",
+        object: "door-1",
+        definition: "auto-door",
+      }),
+    ]),
+  );
+  runner.stop();
+});
+
+function doorDefinition(
+  code: string[],
+  partPosition = { x: 1, y: 2, z: 3 },
+): Record<string, unknown> {
+  return {
+    name: "Door",
+    parts: {
+      leaf: {
+        position: partPosition,
+        rotation: 0,
+        model: "supply-crate",
+        shapes: [],
+        blocks: true,
+        blocksView: true,
+        walkable: false,
+        routesLeadThrough: true,
+        floorType: null,
+        light: null,
+      },
+      side: {
+        position: { x: -1, y: 0, z: 0 },
+        rotation: 0,
+        model: "supply-crate",
+        shapes: [],
+        blocks: false,
+        blocksView: false,
+        walkable: false,
+        routesLeadThrough: false,
+        floorType: null,
+        light: null,
+      },
+    },
+    builtIn: {},
+    properties: {},
+    actions: {},
+    code,
+  };
+}
+
+test("moveTo changes only named coordinates relative to the object, returns true when finished and false when replaced", async () => {
+  const mission = makeMission({
+    definitions: {
+      mover: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  const done = await self.parts.leaf.moveTo({ y: 5 }, 0.5);",
+        '  log("first", done);',
+        "  const replaced = self.parts.leaf.moveTo({ x: 9 }, 1);",
+        "  await wait(0.25);",
+        "  const second = self.parts.leaf.moveTo({ z: -4 }, 0.5);",
+        '  log("replaced", await replaced);',
+        '  log("second", await second);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "mover-1",
+        definition: "mover",
+        position: { x: 5, y: 0, z: -3 },
+        rotation: 90,
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const leaf = () =>
+    runner.state.objects.find((o) => o.id === "mover-1")!.parts["leaf"]!
+      .position;
+
+  // Step 1..30: move y from 2 to 5; x=1 and z=3 stay untouched; object world position stays (5, 0, -3).
+  advance(runner, 30, IDLE);
+  expect(leaf()).toEqual({ x: 1, y: 5, z: 3 });
+  expect(
+    runner.state.objects.find((o) => o.id === "mover-1")!.position,
+  ).toEqual({ x: 5, y: 0, z: -3 });
+
+  // Step 31 resumes first move with true, starts move toward x=9 (60 steps), waits 0.25s (15 steps).
+  const step31 = runner.step(IDLE);
+  expect(step31.log.some((e) => e.text === "first true")).toBe(true);
+
+  // During the 15-step wait (steps 31..45), x moves from 1 toward 9 by 15/60 * 8 = 2 -> x = 3.
+  advance(runner, 14, IDLE);
+  expect(leaf().x).toBeCloseTo(3);
+
+  // Step 46 replaces the x-movement with a z-movement to -4 (30 steps) from x=3, y=5, z=3.
+  // Step 47 receives the false resolution for the replaced movement; steps 46..75 finish z -> -4.
+  advance(runner, 2, IDLE);
+  expect(runner.log.some((e) => e.text === "replaced false")).toBe(true);
+
+  advance(runner, 30, IDLE);
+  expect(leaf().x).toBeCloseTo(3);
+  expect(leaf().y).toBe(5);
+  expect(leaf().z).toBe(-4);
+  expect(runner.log.some((e) => e.text === "second true")).toBe(true);
+});
+
+test("every wait lasts at least one Simulation Step, preventing zero-delay loops from blocking", async () => {
+  const mission = makeMission({
+    definitions: {
+      looper: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  for (let i = 1; i <= 4; i++) {",
+        '    log("tick", i);',
+        "    await wait(i === 1 ? 0 : i === 2 ? -1 : 0.001);",
+        "  }",
+        "  const instant = await self.parts.leaf.moveTo({ x: 4 }, 0);",
+        '  log("instant", instant);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "looper-1", definition: "looper", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+
+  // Step 1: tick 1, wait(0) -> 1 step.
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 1, text: "tick 1" },
+  ]);
+  // Step 2: tick 2, wait(-1) -> 1 step.
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 2, text: "tick 2" },
+  ]);
+  // Step 3: tick 3, wait(0.001) -> 1 step.
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 3, text: "tick 3" },
+  ]);
+  // Step 4: tick 4, wait(0.001) -> 1 step.
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 4, text: "tick 4" },
+  ]);
+  // Step 5: moveTo({ x: 4 }, 0) moves to x = 4 in phase 3 of step 5, resolves in step 6.
+  runner.step(IDLE);
+  expect(
+    runner.state.objects.find((o) => o.id === "looper-1")!.parts["leaf"]!
+      .position.x,
+  ).toBe(4);
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 6, text: "instant true" },
+  ]);
+});
+
+test("behave ends the previous Routine together with the movements it waits for", async () => {
+  const mission = makeMission({
+    definitions: {
+      interruptible: doorDefinition(
+        [
+          "on(MISSION_STARTED, async () => {",
+          "  self.parts.side.moveTo({ x: 3 }, 1);",
+          "  behave(async () => {",
+          '    log("routine-1-start");',
+          "    await self.parts.leaf.moveTo({ x: 4 }, 2);",
+          '    log("routine-1-should-not-run");',
+          "  });",
+          "  await wait(0.5);",
+          "  behave(async () => {",
+          '    log("routine-2-start");',
+          "    await wait(0.25);",
+          '    log("routine-2-done");',
+          "  });",
+          "});",
+        ],
+        { x: 0, y: 0, z: 0 },
+      ),
+    },
+    extraObjects: [
+      {
+        id: "door-1",
+        definition: "interruptible",
+        position: { x: 0, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const leafX = () =>
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!.position
+      .x;
+  const sideX = () =>
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["side"]!.position
+      .x;
+
+  // Steps 1..30: routine 1 moves leaf from 0 toward 4 (at 2 m/s -> x = 1 after 30 steps).
+  advance(runner, 30, IDLE);
+  expect(leafX()).toBeCloseTo(1);
+  expect(runner.state.movements).toHaveLength(2);
+
+  // Step 31: handler's wait(0.5) resumes and calls behave(routine 2), ending routine 1 and its leaf movement
+  // while leaving the handler's own side movement untouched.
+  runner.step(IDLE);
+  expect(runner.state.movements).toHaveLength(1);
+  expect(leafX()).toBeCloseTo(1);
+
+  // Run well past the original 2 s movement duration: leaf stays at 1, side finishes at 3, routine 1 never resumes.
+  advance(runner, 120, IDLE);
+  expect(leafX()).toBeCloseTo(1);
+  expect(sideX()).toBe(3);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  expect(codeLogs).toEqual([
+    "routine-1-start",
+    "routine-2-start",
+    "routine-2-done",
+  ]);
+});
+
+test("behave cancels a queued resume from the previous Routine on the same step", async () => {
+  const mission = makeMission({
+    definitions: {
+      canceller: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  await wait(1 / 60);",
+        "  behave(async () => {",
+        '    log("winner");',
+        "  });",
+        "});",
+        "on(MISSION_STARTED, () => {",
+        "  behave(async () => {",
+        "    await wait(1 / 60);",
+        '    log("stale-should-not-run");',
+        "  });",
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "c-1", definition: "canceller", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  advance(runner, 5, IDLE);
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  expect(codeLogs).toEqual(["winner"]);
+});
+
+test("each instance runs its definition once in its own function before MISSION_STARTED, and self.on ignores senderless events", async () => {
+  const mission = makeMission({
+    definitions: {
+      counter: doorDefinition([
+        "let count = 0;",
+        'log("init");',
+        "on(MISSION_STARTED, () => {",
+        "  count += 1;",
+        '  log("started", count);',
+        "});",
+        "self.on(MISSION_STARTED, () => {",
+        '  log("self-on-should-not-fire-without-sender");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "first", definition: "counter", position: { x: 0, y: 0, z: 0 } },
+      { id: "second", definition: "counter", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  // Before step 1, both instances have run init in Mission file order.
+  expect(
+    runner.log
+      .filter((e) => e.kind === "code")
+      .map((e) => [e.step, e.object, e.text]),
+  ).toEqual([
+    [0, "first", "init"],
+    [0, "second", "init"],
+  ]);
+
+  // Step 1 delivers MISSION_STARTED in Mission file order; each instance has its own count = 1.
+  runner.step(IDLE);
+  expect(
+    runner.log
+      .filter((e) => e.kind === "code")
+      .map((e) => [e.step, e.object, e.text]),
+  ).toEqual([
+    [0, "first", "init"],
+    [0, "second", "init"],
+    [1, "first", "started 1"],
+    [1, "second", "started 1"],
+  ]);
+});
+
+test("Object Code cannot reach page or network, built-ins and interface are frozen, and Error subclasses still work", async () => {
+  const mission = makeMission({
+    definitions: {
+      attacker: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  const missing = ["window", "document", "fetch", "XMLHttpRequest", "WebSocket", "Date", "performance", "process"]',
+        '    .every((name) => typeof globalThis[name] === "undefined");',
+        '  log("isolated", missing);',
+        "  const attempts = [",
+        "    () => { Array.prototype.push = () => 999; },",
+        "    () => { Object.prototype.polluted = true; },",
+        "    () => { Math.random = () => 0.5; },",
+        "    () => { Promise.prototype.then = () => {}; },",
+        "    () => { globalThis.leaked = 1; },",
+        '    () => { Error.prototype.name = "Hacked"; },',
+        "    () => { (async () => {}).constructor.prototype.x = 1; },",
+        "    () => { Object.getPrototypeOf([][Symbol.iterator]()).x = 1; },",
+        "    () => { self.on = () => {}; },",
+        "    () => { self.parts.leaf = null; },",
+        "    () => { self.parts.leaf.moveTo = () => {}; },",
+        "    () => { self.extra = 1; },",
+        "  ];",
+        "  let blocked = 0;",
+        "  for (const fn of attempts) {",
+        "    try { fn(); } catch { blocked += 1; }",
+        "  }",
+        '  log("blocked", blocked, attempts.length);',
+        "  class DoorError extends Error {",
+        '    constructor(msg) { super(msg); this.name = "DoorError"; }',
+        "  }",
+        '  const err = new DoorError("jammed");',
+        '  log("subclass", err.name, Error.prototype.name);',
+        "});",
+      ]),
+      bystander: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  const list = [1];",
+        "  list.push(2);",
+        '  log("clean", list.length, "polluted" in {}, "leaked" in globalThis);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "att-1", definition: "attacker", position: { x: 0, y: 0, z: 0 } },
+      { id: "bys-1", definition: "bystander", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  runner.step(IDLE);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => [e.object, e.text]);
+  expect(codeLogs).toEqual([
+    ["att-1", "isolated true"],
+    ["att-1", "blocked 12 12"],
+    ["att-1", "subclass DoorError Error"],
+    ["bys-1", "clean 2 false false"],
+  ]);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
+
+test("syntax errors and runtime mistakes are logged with object and line and leave other handlers and objects running", async () => {
+  const mission = makeMission({
+    definitions: {
+      brokenSyntax: doorDefinition(["const bad = ;"]),
+      throwsOnce: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  throw new Error("boom");',
+        "});",
+        "on(MISSION_STARTED, () => {",
+        '  log("second-handler-still-ran");',
+        "});",
+      ]),
+      survivor: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  const small = [3, 1, 2].toSorted();",
+        "  const spread = [...small];",
+        "  await wait(1 / 60);",
+        '  log("survivor-ok", spread.join(","));',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "syn-1",
+        definition: "brokenSyntax",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      { id: "err-1", definition: "throwsOnce", position: { x: 1, y: 0, z: 0 } },
+      { id: "ok-1", definition: "survivor", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  expect(
+    runner.log.some(
+      (e) => e.kind === "error" && e.object === "syn-1" && e.line === 1,
+    ),
+  ).toBe(true);
+
+  advance(runner, 3, IDLE);
+
+  expect(
+    runner.log.some(
+      (e) => e.kind === "error" && e.object === "err-1" && e.line === 2,
+    ),
+  ).toBe(true);
+  expect(runner.state.disabledObjects).toEqual([]);
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["err-1", "second-handler-still-ran"],
+    ["ok-1", "survivor-ok 1,2,3"],
+  ]);
+});
+
+test("endless loops, huge sorts, spread loops and out-of-memory switch off only the offending object", async () => {
+  const mission = makeMission({
+    definitions: {
+      infiniteLoop: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  while (true) {}",
+        "});",
+      ]),
+      hugeSort: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  const big = new Array(300000).fill(1);",
+        "  big.sort();",
+        '  log("sort-should-not-finish");',
+        "});",
+      ]),
+      spreadLoop: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  const list = [];",
+        "  for (let i = 0; i < 5000; i++) list.push(i);",
+        "  for (let i = 0; i < 1000; i++) {",
+        "    const copy = [...list];",
+        "    if (copy.length === 0) break;",
+        "  }",
+        '  log("spread-should-not-finish");',
+        "});",
+      ]),
+      oomHog: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  const chunks = [];",
+        "  while (true) chunks.push([1, 2, 3]);",
+        "});",
+      ]),
+      survivor: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  await wait(1 / 60);",
+        '  log("survivor-ok");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "loop-1",
+        definition: "infiniteLoop",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      { id: "sort-1", definition: "hugeSort", position: { x: 1, y: 0, z: 0 } },
+      {
+        id: "spread-1",
+        definition: "spreadLoop",
+        position: { x: 2, y: 0, z: 0 },
+      },
+      { id: "oom-1", definition: "oomHog", position: { x: 3, y: 0, z: 0 } },
+      { id: "ok-1", definition: "survivor", position: { x: 4, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  advance(runner, 3, IDLE);
+
+  const errors = runner.log.filter((e) => e.kind === "error");
+  for (const offender of ["loop-1", "sort-1", "spread-1", "oom-1"]) {
+    expect(errors.some((e) => e.object === offender)).toBe(true);
+    expect(runner.state.disabledObjects).toContain(offender);
+  }
+  expect(errors.find((e) => e.object === "oom-1")?.text).toMatch(
+    /out of memory/,
+  );
+  expect(runner.state.disabledObjects).not.toContain("ok-1");
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([["ok-1", "survivor-ok"]]);
+});
+
+test("same Mission, start value and inputs produce identical states, events and log with Object Code and Math.random", async () => {
+  const mission = makeMission({
+    definitions: {
+      randomDoor: doorDefinition(
+        [
+          "on(MISSION_STARTED, () => {",
+          "  behave(async () => {",
+          "    const r1 = Math.random();",
+          "    const r2 = Math.random();",
+          "    log(r1.toFixed(6), r2.toFixed(6));",
+          "    await wait(0.1);",
+          "    await self.parts.leaf.moveTo({ x: 1 + r1 }, 0.2);",
+          '    log("done", Math.random().toFixed(6));',
+          "  });",
+          "});",
+        ],
+        { x: 0, y: 0, z: 0 },
+      ),
+    },
+    extraObjects: [
+      {
+        id: "r-door",
+        definition: "randomDoor",
+        position: { x: 0, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  const first = await startRunner(mission, 777);
+  const second = await startRunner(mission, 777);
+  const different = await startRunner(mission, 888);
+
+  const inputs: SimulationInput[] = [
+    { x: 1, z: 0, jump: true, run: false },
+    ...Array.from({ length: 39 }, () => RIGHT),
+  ];
+
+  const firstEvents = inputs.flatMap((input) => first.step(input).events);
+  const secondEvents = inputs.flatMap((input) => second.step(input).events);
+  inputs.forEach((input) => different.step(input));
+
+  expect(first.state).toEqual(second.state);
+  expect(firstEvents).toEqual(secondEvents);
+  expect(first.log).toEqual(second.log);
+  expect(first.state.objects).not.toEqual(different.state.objects);
+});
+
+test("queue, movements, waiting times and random generator state are plain saveable data", async () => {
+  const mission = makeMission({
+    definitions: {
+      busy: doorDefinition(
+        [
+          "on(MISSION_STARTED, () => {",
+          "  behave(async () => {",
+          "    self.parts.leaf.moveTo({ x: 2 }, 1);",
+          "    await wait(0.5);",
+          "  });",
+          "});",
+        ],
+        { x: 0, y: 0, z: 0 },
+      ),
+    },
+    extraObjects: [
+      { id: "busy-1", definition: "busy", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission, 42);
+  // Step 0 has MISSION_STARTED in the plain-data queue.
+  expect(runner.state.queue).toEqual([
+    { kind: "event", name: "mission started", sender: null, values: {} },
+  ]);
+
+  // After step 1, both a Part movement and a wait are tracked in plain data.
+  runner.step(IDLE);
+  expect(runner.state.movements).toHaveLength(1);
+  expect(runner.state.waits).toHaveLength(1);
+  expect(JSON.parse(JSON.stringify(runner.state))).toEqual(runner.state);
+});
+
+test("the built-in Automatic door Mission opens and closes its door in Node with the real interpreter", async () => {
+  const raw = readFileSync(
+    new URL("../missions/automatic-door.json", import.meta.url),
+    "utf8",
+  );
+  const parsed = readMission(raw);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.warnings).toEqual([]);
+
+  const runner = await startRunner(parsed.mission, 1);
+  const leafX = () =>
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!.position
+      .x;
+
+  expect(leafX()).toBe(0);
+  // Wait 0.5 s (30 steps) + open over 1 s (60 steps) -> open at x = 2.5 on step 90.
+  advance(runner, 90, IDLE);
+  expect(leafX()).toBe(2.5);
+
+  // Resume + wait 1 s (60 steps) + close over 1 s (60 steps) -> closed at x = 0 on step 210.
+  advance(runner, 121, IDLE);
+  expect(leafX()).toBe(0);
+
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => e.text),
+  ).toEqual(["Door opened", "Door closed"]);
+});
+
+/** Runs one object for each piece of Object Code, named "o-0", "o-1" and so on, in this order. */
+async function runObjectCode(codes: string[][], steps: number) {
+  const runner = await startRunner(
+    makeMission({
+      definitions: Object.fromEntries(
+        codes.map((code, index) => [
+          `d-${index}`,
+          doorDefinition(code, { x: 0, y: 0, z: 0 }),
+        ]),
+      ),
+      extraObjects: codes.map((_code, index) => ({
+        id: `o-${index}`,
+        definition: `d-${index}`,
+        position: { x: index, y: 0, z: 0 },
+      })),
+    }),
+  );
+  advance(runner, steps, IDLE);
+  const texts = (kind: string, object: string) =>
+    runner.log
+      .filter((e) => e.kind === kind && e.object === object)
+      .map((e) => e.text);
+  return { runner, texts };
+}
+
+const onStart = (...lines: string[]) => [
+  "on(MISSION_STARTED, async () => {",
+  ...lines,
+  "});",
+];
+
+const BYSTANDER = onStart(
+  'log("started");',
+  "await wait(0);",
+  'log("went on");',
+);
+
+test.each([
+  ["Array.prototype.with", "list.with(0, 1)"],
+  ["Array.prototype.unshift", "list.unshift(1); list.shift()"],
+  ["Array.prototype.flat", "[list, list].flat()"],
+  ["a typed array from a list", "new Uint8Array(list)"],
+  ["an empty typed array", "new Uint8Array(100000)"],
+  [
+    "Object.getOwnPropertyDescriptors",
+    "Object.getOwnPropertyDescriptors(list)",
+  ],
+  ["Object.isFrozen", "Object.isFrozen(Object.freeze(list.slice()))"],
+  ["Reflect.ownKeys", "Reflect.ownKeys(list)"],
+  ["Math.max.apply", "Math.max.apply(null, list)"],
+  ["JSON.stringify of what it leaves out", "JSON.stringify({ hidden })"],
+  ["String.prototype.normalize", "text.normalize()"],
+  ["String.prototype.toLocaleUpperCase", "text.toLocaleUpperCase()"],
+  ["String.prototype.startsWith", "text.startsWith(text)"],
+  ["String.prototype.trimLeft", "text.trimLeft()"],
+  ["encodeURIComponent", "encodeURIComponent(text)"],
+  ["Number", "Number(text)"],
+  ["log", "log(text)"],
+])("an endless loop around %s is stopped", async (_name, call) => {
+  const { runner, texts } = await runObjectCode(
+    [
+      onStart(
+        "const list = [];",
+        "for (let i = 0; i < 50000; i++) list.push(i);",
+        "const hidden = {};",
+        "for (let i = 0; i < 5000; i++) hidden[`key${i}`] = undefined;",
+        'const text = "1".repeat(50000);',
+        `while (true) { ${call}; }`,
+      ),
+      BYSTANDER,
+    ],
+    2,
+  );
+  expect(texts("error", "o-0")).toEqual(["InternalError: interrupted"]);
+  expect(runner.state.disabledObjects).toEqual(["o-0"]);
+  expect(texts("code", "o-1")).toEqual(["started", "went on"]);
+});
+
+test("counting built-in functions still behave as usual, and ordinary work on lists and texts is not stopped", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      onStart(
+        "const list = Array.from({ length: 1000 }, (_, i) => i);",
+        "class Queue extends Array {}",
+        "const queue = Queue.from(list);",
+        "let sum = 0;",
+        "while (queue.length > 0) sum += queue.shift();",
+        "log(sum, queue instanceof Queue, [].constructor === Array);",
+        'const text = "lorem ipsum ".repeat(100);',
+        'log(text.replace(/o/g, "0").split(" ").length, text.match(/i/g).length);',
+        "log([[1, [2]]].flat(Infinity), new Uint8Array([1, 2]).map((x) => x * 2).join());",
+        'log(JSON.stringify({ a: [1], f() {} }), JSON.stringify({ a: 1, b: 2 }, ["a"]));',
+        'log(Number("12"), new RegExp("a+").exec("baa")[0], Math.max(...list));',
+      ),
+    ],
+    1,
+  );
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+  expect(texts("code", "o-0")).toEqual([
+    "499500 true true",
+    "201 100",
+    "[1,2] 2,4",
+    '{"a":[1]} {"a":1}',
+    "12 aa 999",
+  ]);
+});
+
+test("a text that grows without end switches its object off, even if the code tries to catch it", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      onStart(
+        'let text = "x".repeat(1000);',
+        "try { while (true) text += text; } catch { log('caught'); }",
+      ),
+      BYSTANDER,
+    ],
+    2,
+  );
+  expect(texts("error", "o-0")).toEqual(["InternalError: string too long"]);
+  expect(texts("code", "o-0")).toEqual([]);
+  expect(runner.state.disabledObjects).toEqual(["o-0"]);
+  expect(texts("code", "o-1")).toEqual(["started", "went on"]);
+});
+
+test("what a stopped object leaves behind never runs in the turn of the next one", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      onStart(
+        "for (let i = 0; i < 2; i++) Promise.resolve().then(() => { while (true) {} });",
+      ),
+      onStart(
+        "const fork = () => { Promise.resolve().then(fork); Promise.resolve().then(fork); };",
+        "fork();",
+      ),
+      BYSTANDER,
+    ],
+    2,
+  );
+  expect(runner.state.disabledObjects).toEqual(["o-0", "o-1"]);
+  expect(texts("error", "o-2")).toEqual([]);
+  expect(texts("code", "o-2")).toEqual(["started", "went on"]);
+});
+
+test.each([
+  ["a closed bracket", "}); while (true) {} (function () {"],
+  ["a comma", "}, (() => { while (true) {} })(), function () {"],
+  ["a property", "}[(() => { while (true) {} })()] = function () {"],
+])(
+  "code that closes its own function with %s does not run while it is compiled",
+  async (_name, line) => {
+    const { runner, texts } = await runObjectCode([[line], BYSTANDER], 2);
+    expect(texts("error", "o-0")).toEqual([
+      expect.stringMatching(/^SyntaxError: /),
+    ]);
+    expect(runner.state.disabledObjects).toEqual([]);
+    expect(texts("code", "o-1")).toEqual(["started", "went on"]);
+  },
+);
+
+test("the hidden prototypes of iterators are frozen for all objects", async () => {
+  const { texts } = await runObjectCode(
+    [
+      [
+        "const samples = {",
+        "  helper: [1].values().map((x) => x),",
+        "  wrapped: Iterator.from({ next() {} }),",
+        "  concatenated: Iterator.concat([1]),",
+        "  zipped: Iterator.zip([[1]]),",
+        "  list: [1].values(),",
+        '  text: "a"[Symbol.iterator](),',
+        "  map: new Map().values(),",
+        "  set: new Set().values(),",
+        '  matches: "a".matchAll(/a/g),',
+        "};",
+        "for (const [name, sample] of Object.entries(samples)) {",
+        "  const prototype = Object.getPrototypeOf(sample);",
+        "  if (!Object.isFrozen(prototype)) log(name);",
+        "  try { prototype.next = () => ({ done: true }); } catch {}",
+        "}",
+      ],
+      onStart("log([1, 2].values().map((x) => x).toArray().length);"),
+    ],
+    1,
+  );
+  expect(texts("code", "o-0")).toEqual([]);
+  expect(texts("code", "o-1")).toEqual(["2"]);
+});
+
+test("a mistake in an async function called without await is logged with its line, and a caught one is not", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      [
+        "async function open(text) {",
+        "  await wait(0);",
+        "  throw new Error(text);",
+        "}",
+        "on(MISSION_STARTED, async () => {",
+        '  open("lost");',
+        '  try { await open("caught"); } catch (error) { log(error.message); }',
+        '  await open("later").catch((error) => log(error.message));',
+        "});",
+      ],
+    ],
+    4,
+  );
+  expect(runner.log.filter((e) => e.kind === "error")).toMatchObject([
+    { object: "o-0", line: 3, text: "Error: lost" },
+  ]);
+  expect(texts("code", "o-0")).toEqual(["caught", "later"]);
+  expect(runner.state.disabledObjects).toEqual([]);
+});
+
+test("behave also ends a Routine that waits for a promise of other code", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      [
+        "let release;",
+        "const gate = new Promise((resolve) => { release = resolve; });",
+        "on(MISSION_STARTED, async () => {",
+        "  behave(async () => {",
+        "    await gate;",
+        '    log("first went on");',
+        "    await wait(0.1);",
+        '    log("first should have ended");',
+        "    await self.parts.leaf.moveTo({ x: 5 }, 0);",
+        "  });",
+        "  await wait(0);",
+        "  release();",
+        "  await wait(0.05);",
+        '  log("handler keeps its own waits");',
+        '  behave(async () => { await wait(0.2); log("second done"); });',
+        "});",
+      ],
+    ],
+    60,
+  );
+  expect(texts("code", "o-0")).toEqual([
+    "first went on",
+    "handler keeps its own waits",
+    "second done",
+  ]);
+  expect(runner.state.objects.at(-1)?.parts["leaf"]?.position.x).toBe(0);
+});
+
+test("a Routine that has ended can no longer wait, move Parts, log or start another Routine", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      [
+        "let release;",
+        "const gate = new Promise((resolve) => { release = resolve; });",
+        "on(MISSION_STARTED, async () => {",
+        "  behave(async () => {",
+        "    await gate;",
+        '    log("ended");',
+        '    behave(() => log("started by an ended Routine"));',
+        "  });",
+        "  await wait(0);",
+        "  behave(async () => {",
+        '    behave(async () => { await wait(0.1); log("last"); });',
+        "    await self.parts.leaf.moveTo({ x: 5 }, 0);",
+        "  });",
+        "  await wait(0);",
+        "  release();",
+        "});",
+      ],
+    ],
+    30,
+  );
+  expect(texts("code", "o-0")).toEqual(["last"]);
+  expect(runner.state.objects.at(-1)?.parts["leaf"]?.position.x).toBe(0);
 });

@@ -79,6 +79,12 @@ async function openMission(
   await page.waitForFunction(() => window.testHook?.ready === true);
 }
 
+/** Clicks Restart and waits until the new run has started. */
+async function restart(page: Page) {
+  await page.getByRole("button", { name: "Restart" }).click();
+  await page.waitForFunction(() => window.testHook?.ready === true);
+}
+
 const START = { x: 0, y: 0, z: 0 };
 
 /** How far the android is from the origin, in meters along the ground. */
@@ -199,6 +205,28 @@ function countCyanNear(
   return count;
 }
 
+/** Middle of the cyan pixels around a point, in pixels of the frame. */
+function middleOfCyan(
+  frame: { width: number; height: number; data: readonly number[] },
+  point: { x: number; y: number },
+  radius: number,
+): { x: number; y: number } {
+  let count = 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (let y = 0; y < frame.height; y++) {
+    for (let x = 0; x < frame.width; x++) {
+      if (Math.hypot(x - point.x, y - point.y) > radius) continue;
+      if (!isCyanPixel(frame.data, (y * frame.width + x) * 4)) continue;
+      count++;
+      sumX += x;
+      sumY += y;
+    }
+  }
+  expect(count).toBeGreaterThan(20);
+  return { x: sumX / count, y: sumY / count };
+}
+
 /** Counts pixels whose RGB values differ between two frames of the same size. */
 function countDifferentPixels(
   first: readonly number[],
@@ -261,7 +289,7 @@ test("starts with the Mission list, plays a Mission, restarts and goes back with
   await page.keyboard.up("ArrowRight");
 
   // Click Restart: resets state cleanly without reloading the page.
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   expect(
     await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
   ).toBe("same-page");
@@ -723,7 +751,7 @@ test("shows a loading display until the models load, then starts the Simulation"
 
   // Restarting returns to origin; jumping changes pixels, proving the model is drawn.
   await page.evaluate(() => window.testHook!.pause());
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   const groundFrame = await readCanvasPixels(page);
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(18));
@@ -1281,7 +1309,7 @@ test("landing plays once per jump at its world position, even across multi-step 
   // Restarting mid-jump leaves no landing sound from the previous run.
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(10));
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   await page.evaluate(() => window.testHook!.advance(40));
   expect(
     (await startedSounds(page)).filter((entry) => entry.name === "landing"),
@@ -1467,7 +1495,7 @@ test("plays walk and run clips when moving, holds still when standing, and keeps
   expect(await playingClip(page)).toBeNull();
   expect(await facing()).toEqual(walkedFacing);
 
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   expect(await playingClip(page)).toBeNull();
   expect(await facing()).toEqual({ x: 0, z: 1 });
 });
@@ -1518,7 +1546,7 @@ test("animations freeze while paused and the same Simulation Step gives the same
   expect(countDifferentPixels(pausedFirst.data, pausedSecond.data)).toBe(0);
 
   await page.keyboard.up("ArrowRight");
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
 
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => {
@@ -1571,7 +1599,7 @@ test("playback speed follows movement speed along the ground edge", async ({
   });
   const fullSpeedFrame = await readCanvasPixels(page);
 
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   await reachRightEdge();
 
   await page.keyboard.down("ArrowRight");
@@ -1679,4 +1707,241 @@ test("plays an idle clip on game time when present, and holds still when a movem
   expect(await playingClip(page)).toBeNull();
   await page.keyboard.up("ShiftLeft");
   await page.keyboard.up("ArrowRight");
+});
+
+test("the Automatic door Mission from the list visibly opens and closes by itself through Object Code", async ({
+  page,
+}) => {
+  const pointerGlb = await createPointerGlb();
+  await page.route("**/supply-crate*.glb", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "model/gltf-binary",
+      body: pointerGlb,
+    }),
+  );
+
+  await page.setViewportSize({ width: 640, height: 480 });
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+
+  await page.goto("/?paused");
+  const list = page.getByRole("list", { name: "Missions" });
+  const doorMission = list.getByRole("button", { name: /Automatic door/i });
+  await expect(doorMission).toBeVisible();
+  await doorMission.click();
+  await page.waitForFunction(() => window.testHook?.ready === true);
+
+  const leafX = () =>
+    page.evaluate(
+      () =>
+        window.testHook!.state!.objects.find((o) => o.id === "door-1")!.parts[
+          "leaf"
+        ]!.position.x,
+    );
+
+  // Door starts closed at world (0, 0, -1.5); pointer fin sits around (0, 0.8, -0.6).
+  expect(await leafX()).toBe(0);
+  const closedSpot = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 0, y: 0.8, z: -0.6 }),
+  );
+  const openSpot = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 2.5, y: 0.8, z: -0.6 }),
+  );
+  const closedFrame = await readCanvasPixels(page);
+  expect(countCyanNear(closedFrame, closedSpot, dpr)).toBeGreaterThan(10);
+  expect(countCyanNear(closedFrame, openSpot, dpr)).toBe(0);
+
+  // Advance 90 steps (0.5 s wait + 1 s open): leaf visibly slides to x = 2.5.
+  await page.evaluate(() => window.testHook!.advance(90));
+  expect(await leafX()).toBe(2.5);
+  const openFrame = await readCanvasPixels(page);
+  expect(countCyanNear(openFrame, openSpot, dpr)).toBeGreaterThan(10);
+  expect(countCyanNear(openFrame, closedSpot, dpr)).toBe(0);
+
+  // Advance 121 more steps (1 s wait + 1 s close + log): leaf visibly closes back to x = 0.
+  await page.evaluate(() => window.testHook!.advance(121));
+  expect(await leafX()).toBe(0);
+  const reclosedFrame = await readCanvasPixels(page);
+  expect(countCyanNear(reclosedFrame, closedSpot, dpr)).toBeGreaterThan(10);
+  expect(countCyanNear(reclosedFrame, openSpot, dpr)).toBe(0);
+
+  const codeLogs = await page.evaluate(() =>
+    window.testHook!.log.filter((e) => e.kind === "code").map((e) => e.text),
+  );
+  expect(codeLogs).toEqual(["Door opened", "Door closed"]);
+
+  // Restart returns the door cleanly to closed and opens it again.
+  await restart(page);
+  expect(await leafX()).toBe(0);
+  await page.evaluate(() => window.testHook!.advance(90));
+  expect(await leafX()).toBe(2.5);
+});
+
+test("Rendering interpolates moving Parts and the android smoothly between two Simulation Steps", async ({
+  page,
+}) => {
+  const pointerGlb = await createPointerGlb();
+  for (const model of ["supply-crate", "android"]) {
+    await page.route(`**/${model}*.glb`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "model/gltf-binary",
+        body: pointerGlb,
+      }),
+    );
+  }
+
+  // Control animation frames to simulate a 120 Hz screen (8 ms sub-step frames).
+  await page.addInitScript(() => {
+    let nextId = 1;
+    let pending: { id: number; cb: FrameRequestCallback }[] = [];
+    window.requestAnimationFrame = (cb) => {
+      const id = nextId++;
+      pending.push({ id, cb });
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      pending = pending.filter((entry) => entry.id !== id);
+    };
+    Object.defineProperty(window, "__renderFrame", {
+      value(timestamp: number, capturePixels: boolean) {
+        const batch = pending;
+        pending = [];
+        for (const entry of batch) entry.cb(timestamp);
+        if (!capturePixels) {
+          return { step: window.testHook!.state!.step, data: [] };
+        }
+        const canvas = document.querySelector("canvas")!;
+        const copy = new OffscreenCanvas(canvas.width, canvas.height);
+        const context = copy.getContext("2d")!;
+        context.drawImage(canvas, 0, 0);
+        const { data } = context.getImageData(0, 0, copy.width, copy.height);
+        return {
+          step: window.testHook!.state!.step,
+          data: Array.from(data),
+        };
+      },
+    });
+  });
+
+  await page.setViewportSize({ width: 640, height: 480 });
+
+  const fastDoorMission = makeCustomMission({
+    definitions: {
+      "fast-door": {
+        name: "Fast door",
+        parts: {
+          leaf: {
+            position: { x: 0, y: 0, z: 0 },
+            rotation: 0,
+            model: "supply-crate",
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          "  behave(async () => {",
+          "    await self.parts.leaf.moveTo({ x: 6 }, 0.25);",
+          "  });",
+          "});",
+        ],
+      },
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 2 },
+        rotation: 180,
+      },
+      {
+        id: "door-1",
+        definition: "fast-door",
+        position: { x: 0, y: 0, z: -1 },
+        rotation: 0,
+      },
+    ],
+  });
+
+  await openMission(page, "/", { mission: fastDoorMission, seed: 1 });
+
+  const renderAt = (timestamp: number, capturePixels = true) =>
+    page.evaluate(
+      ({ ts, capture }): { step: number; data: number[] } => {
+        const render: unknown = Reflect.get(window, "__renderFrame");
+        if (typeof render !== "function") {
+          throw new Error("__renderFrame helper missing");
+        }
+        const result: unknown = Reflect.apply(render, window, [ts, capture]);
+        if (
+          typeof result !== "object" ||
+          result === null ||
+          !("step" in result) ||
+          !("data" in result) ||
+          typeof result.step !== "number" ||
+          !Array.isArray(result.data)
+        ) {
+          throw new Error("Unexpected __renderFrame result");
+        }
+        return {
+          step: result.step,
+          data: result.data.filter(
+            (entry): entry is number => typeof entry === "number",
+          ),
+        };
+      },
+      { ts: timestamp, capture: capturePixels },
+    );
+
+  const STEP_MS = 1000 / 60;
+  // Establish baseline frame, then advance 2 exact Simulation Steps so the Part is mid-move.
+  await renderAt(1000, false);
+  await renderAt(1000 + STEP_MS, false);
+  const startOfStep = await renderAt(1000 + 2 * STEP_MS + 0.1);
+  expect(startOfStep.step).toBe(2);
+
+  // Advance half a 60 Hz step: Simulation Step stays at 2, yet the moving Part visibly shifts.
+  const midStepPart = await renderAt(1000 + 2.5 * STEP_MS);
+  expect(midStepPart.step).toBe(2);
+  expect(
+    countDifferentPixels(startOfStep.data, midStepPart.data),
+  ).toBeGreaterThan(20);
+
+  // Finish the door's 0.25 s movement (15 steps), then move the android and verify sub-step interpolation.
+  for (let step = 3; step <= 20; step++) {
+    await renderAt(1000 + step * STEP_MS + 0.1, false);
+  }
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("ShiftLeft");
+  await renderAt(1000 + 21 * STEP_MS + 0.1, false);
+  const androidStart = await renderAt(1000 + 22 * STEP_MS + 0.1);
+  const androidMidStep = await renderAt(1000 + 22.5 * STEP_MS);
+  await page.keyboard.up("ShiftLeft");
+  await page.keyboard.up("ArrowRight");
+
+  expect(androidMidStep.step).toBe(androidStart.step);
+  expect(
+    countDifferentPixels(androidStart.data, androidMidStep.data),
+  ).toBeGreaterThan(20);
+
+  // The camera follows the android, so the ground moves while the android stays at the same place on
+  // the screen. Without interpolation it would be drawn more than a pixel ahead of the camera.
+  const android = await androidPosition(page);
+  const spot = await page.evaluate(
+    (position) => window.testHook!.toScreen(position),
+    android,
+  );
+  const size = { width: 640, height: 480 };
+  const before = middleOfCyan({ ...size, data: androidStart.data }, spot, 80);
+  const after = middleOfCyan({ ...size, data: androidMidStep.data }, spot, 80);
+  expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(0.5);
 });

@@ -5,6 +5,7 @@ import {
   type SimulationState,
 } from "../simulation/index.ts";
 import type { LoadedModel } from "./assets.ts";
+import type { Interpolation } from "./interpolation.ts";
 
 export type ClipName = "idle" | "walk" | "run";
 
@@ -24,16 +25,28 @@ function isClipName(name: string): name is ClipName {
   return name === "idle" || name === "walk" || name === "run";
 }
 
-function clipTimeFor(clip: ClipName, state: SimulationState): number {
-  if (clip === "idle") return state.step / STEPS_PER_SECOND;
-  return state.android.distance / CLIP_BASE_SPEED[clip];
+function clipTimeFor(
+  clip: ClipName,
+  state: SimulationState,
+  interpolation?: Interpolation,
+): number {
+  const alpha = interpolation?.alpha ?? 1;
+  const prev = interpolation?.previous ?? state;
+  if (clip === "idle") {
+    const step = prev.step + (state.step - prev.step) * alpha;
+    return step / STEPS_PER_SECOND;
+  }
+  const distance =
+    prev.android.distance +
+    (state.android.distance - prev.android.distance) * alpha;
+  return distance / CLIP_BASE_SPEED[clip];
 }
 
 export interface CharacterAnimation {
   /** Name of the clip currently playing, or null when the model holds a still pose. */
   readonly clip: ClipName | null;
   /** Applies the matching clip at the Simulation's game time, or restores the rest pose. */
-  apply(state: SimulationState): void;
+  apply(state: SimulationState, interpolation?: Interpolation): void;
   /** Stops all active clips. */
   dispose(): void;
 }
@@ -56,7 +69,7 @@ export function createCharacterAnimation(
     get clip() {
       return active?.name ?? null;
     },
-    apply(state) {
+    apply(state, interpolation) {
       const wanted = CLIP_FOR_MOVEMENT[state.android.movement];
       const nextAction = actions.get(wanted) ?? null;
 
@@ -67,7 +80,7 @@ export function createCharacterAnimation(
       }
 
       if (active) {
-        mixer.setTime(clipTimeFor(active.name, state));
+        mixer.setTime(clipTimeFor(active.name, state, interpolation));
       } else {
         mixer.update(0);
       }

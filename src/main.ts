@@ -4,6 +4,8 @@ import { createKeyboardInput } from "./input/index.ts";
 import { collectUsedAssets, readMission } from "./mission-files/index.ts";
 import { createMissionRunner } from "./mission-runner/index.ts";
 import { builtInMissions, type BuiltInMission } from "./missions/index.ts";
+import { loadBrowserQuickJsWasm } from "./object-code/browser-wasm.ts";
+import { createObjectCodeRunner } from "./object-code/index.ts";
 import { mountPageUi, type PageView } from "./page/index.ts";
 import {
   createRendering,
@@ -16,6 +18,7 @@ import {
   type LogEntry,
   type Mission,
   type SimulationEvent,
+  type SimulationState,
 } from "./simulation/index.ts";
 import { createSound, loadMissionSounds, type Sound } from "./sound/index.ts";
 
@@ -27,6 +30,7 @@ interface ActiveMission {
   readonly loadLog: readonly LogEntry[];
   readonly models: ReadonlyMap<string, LoadedModel>;
   readonly sounds: ReadonlyMap<string, AudioBuffer>;
+  readonly wasm: WebAssembly.Module;
 }
 
 const foundCanvas = document.querySelector("canvas");
@@ -35,7 +39,7 @@ const canvas: HTMLCanvasElement = foundCanvas;
 const loadingDisplay = document.querySelector<HTMLElement>(".loading-display");
 if (!loadingDisplay) throw new Error("index.html has no loading display");
 
-const runner = createMissionRunner();
+const runner = createMissionRunner({ wasm: loadBrowserQuickJsWasm });
 const clock = createStepClock();
 const input = createKeyboardInput(window, () => {
   sound?.toggleMute();
@@ -47,11 +51,29 @@ let rendering: Rendering | undefined;
 let sound: Sound | undefined;
 let activeMission: ActiveMission | undefined;
 let activeLoad = 0;
+/** The value of `activeLoad` for which the current run started; differs while another is prepared. */
+let startedLoad = 0;
 let rafId: number | undefined;
 let creditsOpen = false;
 let persistedMuted = false;
 let previous: number | undefined;
+let previousState: SimulationState | undefined;
 let paused = false;
+
+function logMistakes(entries: readonly LogEntry[]) {
+  for (const entry of entries) {
+    if (entry.kind !== "error") continue;
+    const where = [
+      entry.object,
+      entry.line !== undefined ? `line ${entry.line}` : undefined,
+    ]
+      .filter(Boolean)
+      .join(":");
+    console.error(
+      where ? `Object Code error (${where}): ${entry.text}` : entry.text,
+    );
+  }
+}
 
 function syncInput() {
   input.setEnabled(view === "playing" && !creditsOpen);
@@ -68,6 +90,7 @@ function stopLoop() {
 function stopActiveRun() {
   stopLoop();
   runner.stop();
+  previousState = undefined;
   rendering?.unmount();
   if (sound) {
     persistedMuted = sound.muted;
@@ -76,13 +99,20 @@ function stopActiveRun() {
   }
 }
 
+function stepOnce(): readonly SimulationEvent[] {
+  previousState = runner.state;
+  const result = runner.step(input.read());
+  logMistakes(result.log);
+  return result.events;
+}
+
 function advance(steps: number) {
   if (!runner.running || !rendering || !sound) {
     throw new Error("No Mission is currently playing");
   }
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
-    events.push(...runner.step(input.read()).events);
+    events.push(...stepOnce());
   }
   rendering.draw(runner.state);
   sound.update(runner.state, events);
@@ -93,7 +123,7 @@ function stepWithinBudget(steps: number): SimulationEvent[] {
   const startedAt = performance.now();
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
-    events.push(...runner.step(input.read()).events);
+    events.push(...stepOnce());
     if (i + 1 < steps && performance.now() - startedAt >= MAX_FRAME_STEP_MS) {
       break;
     }
@@ -103,18 +133,42 @@ function stepWithinBudget(steps: number): SimulationEvent[] {
 
 function frame(now: number) {
   if (view !== "playing" || !runner.running || !rendering || !sound) return;
+  if (paused) {
+    previous = now;
+    rendering.draw(runner.state);
+    rafId = requestAnimationFrame(frame);
+    return;
+  }
   const steps = clock.stepsDue((now - (previous ?? now)) / 1000);
   previous = now;
   const events = stepWithinBudget(steps);
-  rendering.draw(runner.state);
+  rendering.draw(
+    runner.state,
+    previousState
+      ? { previous: previousState, alpha: clock.fraction }
+      : undefined,
+  );
   sound.update(runner.state, events);
   rafId = requestAnimationFrame(frame);
 }
 
-function beginRun(loaded: ActiveMission, seed: number | undefined) {
+async function beginRun(loaded: ActiveMission, seed: number | undefined) {
+  const token = activeLoad;
+  const codeRunner = await createObjectCodeRunner(loaded.wasm);
+  if (token !== activeLoad) {
+    codeRunner.dispose();
+    return;
+  }
+
   stopLoop();
   clock.reset();
-  runner.start(loaded.mission, { seed, initialLog: loaded.loadLog });
+  // Passing a pre-created codeRunner lets runner.start initialize synchronously before returning.
+  void runner.start(loaded.mission, {
+    seed,
+    initialLog: loaded.loadLog,
+    codeRunner,
+  });
+  logMistakes(runner.log);
 
   rendering ??= createRendering(canvas);
   rendering.mount(runner.state, loaded.models);
@@ -130,6 +184,8 @@ function beginRun(loaded: ActiveMission, seed: number | undefined) {
   );
 
   view = "playing";
+  startedLoad = token;
+  previousState = runner.state;
   pageUi.showPlaying(loaded.mission);
   rendering.draw(runner.state);
   sound.update(runner.state, []);
@@ -150,9 +206,10 @@ async function startMission(
   syncInput();
 
   const used = collectUsedAssets(mission);
-  const [loadedModels, loadedSounds] = await Promise.all([
+  const [loadedModels, loadedSounds, wasm] = await Promise.all([
     loadMissionModels(used.models, assetCatalog),
     loadMissionSounds(used.sounds, assetCatalog),
+    loadBrowserQuickJsWasm(),
   ]);
   if (token !== activeLoad) return;
 
@@ -161,14 +218,17 @@ async function startMission(
     loadLog: [...warnings, ...loadedModels.log, ...loadedSounds.log],
     models: loadedModels.models,
     sounds: loadedSounds.sounds,
+    wasm,
   };
-  beginRun(activeMission, seed);
+  await beginRun(activeMission, seed);
 }
 
 function restartMission() {
   if (!activeMission) return;
   if (sound) persistedMuted = sound.muted;
-  beginRun(activeMission, undefined);
+  // A second click while the interpreter is being created replaces the first.
+  activeLoad += 1;
+  void beginRun(activeMission, undefined);
 }
 
 function returnToList() {
@@ -228,7 +288,7 @@ if (import.meta.env.MODE !== "production") {
   paused = new URLSearchParams(location.search).has("paused");
   window.testHook = {
     get ready() {
-      return view === "playing";
+      return view === "playing" && startedLoad === activeLoad;
     },
     get view() {
       return view;

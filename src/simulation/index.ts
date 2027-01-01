@@ -3,12 +3,25 @@ import {
   definitionFor,
   type Bounds,
   type Direction,
+  type LogEntry,
   type Mission,
   type ObjectInstance,
   type PartLight,
   type Position,
   type PropertyValue,
 } from "./mission.ts";
+import {
+  MISSION_STARTED,
+  type ActivePartMovement,
+  type ActiveWait,
+  type ObjectCodeHost,
+  type ObjectCodeRunner,
+  type PartialPosition,
+  type QueueItem,
+  type QueuedObjectEvent,
+  type QueuedResume,
+  type Waiter,
+} from "./object-code.ts";
 import { createRandom } from "./random.ts";
 import { STEPS_PER_SECOND } from "./step-clock.ts";
 
@@ -40,6 +53,20 @@ export {
   type ShapeKind,
   type TileRotation,
 } from "./mission.ts";
+export {
+  MISSION_STARTED,
+  type ActivePartMovement,
+  type ActiveWait,
+  type ObjectCodeErrorOptions,
+  type ObjectCodeHost,
+  type ObjectCodeRunner,
+  type PartialPosition,
+  type QueueItem,
+  type QueuedActionCall,
+  type QueuedObjectEvent,
+  type QueuedResume,
+  type Waiter,
+} from "./object-code.ts";
 export { createRandom, type RandomGenerator } from "./random.ts";
 export {
   createStepClock,
@@ -103,6 +130,18 @@ export interface SimulationState {
   readonly objects: readonly ObjectState[];
   /** Internal state of the Simulation's random number generator, kept in plain data. */
   readonly randomState: number;
+  /** Pending events, action calls and wait resumes for the next Simulation Step. */
+  readonly queue: readonly QueueItem[];
+  /** Active Part movements in progress, kept in plain data. */
+  readonly movements: readonly ActivePartMovement[];
+  /** Active waiting times in progress, kept in plain data. */
+  readonly waits: readonly ActiveWait[];
+  /** Active Routine id per object id, kept in plain data. */
+  readonly routines: Readonly<Record<string, number>>;
+  /** Objects whose Object Code was switched off (endless loop or out of memory). */
+  readonly disabledObjects: readonly string[];
+  readonly nextWaitId: number;
+  readonly nextRoutineId: number;
 }
 
 export interface LandingEvent {
@@ -129,10 +168,25 @@ export interface SimulationInput {
   readonly actionCalls?: readonly ActionCallInput[];
 }
 
+export interface SimulationStepResult {
+  readonly events: readonly SimulationEvent[];
+  readonly log: readonly LogEntry[];
+}
+
 export interface Simulation {
   readonly state: SimulationState;
-  /** Advances the Simulation by one Simulation Step and reports any Simulation Events. */
-  step(input: SimulationInput): readonly SimulationEvent[];
+  /** Log entries produced while initializing Object Code at step 0. */
+  readonly initialLog: readonly LogEntry[];
+  /** Advances the Simulation by one Simulation Step and reports Simulation Events and log entries. */
+  step(input: SimulationInput): SimulationStepResult;
+  /** Disposes the Object Code runner owned by this Simulation, if any. */
+  dispose(): void;
+}
+
+interface ListenerRegistration {
+  readonly objectId: string;
+  readonly objectEvent: string;
+  readonly selfOnly: boolean;
 }
 
 function cleanZero(value: number): number {
@@ -161,6 +215,23 @@ function clampToBounds(position: Position, bounds: Bounds): Position {
     x: clamp(position.x, bounds.minX, bounds.maxX),
     y: position.y,
     z: clamp(position.z, bounds.minZ, bounds.maxZ),
+  };
+}
+
+function stepsForSeconds(seconds: number): number {
+  return Math.max(1, Math.round(seconds * STEPS_PER_SECOND));
+}
+
+/** The position at the fraction `t` of the way from `start` to `target`. */
+export function lerpPosition(
+  start: Position,
+  target: Position,
+  t: number,
+): Position {
+  return {
+    x: start.x + (target.x - start.x) * t,
+    y: start.y + (target.y - start.y) * t,
+    z: start.z + (target.z - start.z) * t,
   };
 }
 
@@ -198,12 +269,12 @@ function buildObjectState(
   };
 }
 
-function initialState(
-  mission: Mission,
-  randomState: number,
-): {
-  state: SimulationState;
+function initialBaseState(mission: Mission): {
+  objects: ObjectState[];
+  android: AndroidState;
   androidIndex: number;
+  objectIndexById: Map<string, number>;
+  definitionById: Map<string, string>;
 } {
   const androidIndex = mission.objects.findIndex(
     (obj) => obj.definition === ANDROID_DEFINITION_ID,
@@ -220,108 +291,513 @@ function initialState(
   );
   const facing = facingFromDegrees(androidInstance.rotation);
 
-  const objects = mission.objects.map((instance, index) =>
-    buildObjectState(
+  const objectIndexById = new Map<string, number>();
+  const definitionById = new Map<string, string>();
+  const objects = mission.objects.map((instance, index) => {
+    objectIndexById.set(instance.id, index);
+    definitionById.set(instance.id, instance.definition);
+    return buildObjectState(
       mission,
       instance,
       index === androidIndex ? androidPosition : undefined,
-    ),
-  );
+    );
+  });
 
   return {
     androidIndex,
-    state: {
-      step: 0,
-      bounds: { ...mission.bounds },
-      outcome: { status: "running" },
-      android: {
-        id: androidInstance.id,
-        position: androidPosition,
-        facing,
-        movement: "standing",
-        distance: 0,
-      },
-      objects,
-      randomState,
+    objectIndexById,
+    definitionById,
+    objects,
+    android: {
+      id: androidInstance.id,
+      position: androidPosition,
+      facing,
+      movement: "standing",
+      distance: 0,
     },
   };
 }
 
-export function createSimulation(mission: Mission, seed: number): Simulation {
+function cloneQueue(items: readonly QueueItem[]): QueueItem[] {
+  return items.map((item) => {
+    if (item.kind === "event") {
+      return { ...item, values: { ...item.values } };
+    }
+    if (item.kind === "action") {
+      return { ...item, values: { ...item.values } };
+    }
+    return { ...item };
+  });
+}
+
+function cloneMovements(
+  items: readonly ActivePartMovement[],
+): ActivePartMovement[] {
+  return items.map((m) => ({
+    ...m,
+    start: { ...m.start },
+    target: { ...m.target },
+  }));
+}
+
+function partition<T>(
+  items: readonly T[],
+  shouldRemove: (item: T) => boolean,
+): { kept: T[]; removed: T[] } {
+  const kept: T[] = [];
+  const removed: T[] = [];
+  for (const item of items) {
+    if (shouldRemove(item)) removed.push(item);
+    else kept.push(item);
+  }
+  return { kept, removed };
+}
+
+function cloneWaits(items: readonly ActiveWait[]): ActiveWait[] {
+  return items.map((w) => ({ ...w }));
+}
+
+export function createSimulation(
+  mission: Mission,
+  seed: number,
+  codeRunner?: ObjectCodeRunner,
+): Simulation {
   const random = createRandom(seed);
-  const initial = initialState(mission, random.state);
-  let state: SimulationState = initial.state;
-  const { androidIndex } = initial;
+  const base = initialBaseState(mission);
+  const { androidIndex, objectIndexById, definitionById } = base;
+  const objectOrder = mission.objects.map((instance) => instance.id);
+
+  let currentObjects: ObjectState[] = base.objects;
+  let currentAndroid: AndroidState = base.android;
+  let outcome: MissionOutcome = { status: "running" };
+  let stepNumber = 0;
   let jumpStep = 0;
+
+  let queue: QueueItem[] = [];
+  let processingQueue: QueueItem[] = [];
+  let processingCursor = 0;
+  let movements: ActivePartMovement[] = [];
+  let waits: ActiveWait[] = [];
+  const routines: Record<string, number> = {};
+  const disabledObjects = new Set<string>();
+  const listeners: ListenerRegistration[] = [];
+  let nextWaitId = 1;
+  let nextRoutineId = 1;
+  let activeLog: LogEntry[] = [];
+
+  function removeMatchingWaitsAndMovements(
+    predicate: (entry: Waiter) => boolean,
+  ): number[] {
+    const partitionedWaits = partition(waits, predicate);
+    waits = partitionedWaits.kept;
+
+    const partitionedMovements = partition(movements, predicate);
+    movements = partitionedMovements.kept;
+
+    const isMatchingResume = (item: QueueItem): boolean =>
+      item.kind === "resume" && predicate(item);
+
+    const partitionedQueue = partition(queue, isMatchingResume);
+    queue = partitionedQueue.kept;
+
+    const queuedWaitIds = partitionedQueue.removed.flatMap((item) =>
+      item.kind === "resume" ? [item.waitId] : [],
+    );
+    const inFlightWaitIds = processingQueue
+      .slice(processingCursor)
+      .flatMap((item) =>
+        isMatchingResume(item) && item.kind === "resume" ? [item.waitId] : [],
+      );
+
+    return [
+      ...partitionedWaits.removed.map((entry) => entry.waitId),
+      ...partitionedMovements.removed.map((entry) => entry.waitId),
+      ...queuedWaitIds,
+      ...inFlightWaitIds,
+    ];
+  }
+
+  /** Lets waiting code go on in the next Simulation Step. */
+  function queueResume(
+    { waitId, objectId, routineId }: Waiter,
+    value: unknown,
+  ): void {
+    queue.push({ kind: "resume", waitId, objectId, routineId, value });
+  }
+
+  function disableObject(objectId: string): void {
+    if (disabledObjects.has(objectId)) return;
+    disabledObjects.add(objectId);
+    delete routines[objectId];
+    for (let i = listeners.length - 1; i >= 0; i--) {
+      if (listeners[i]!.objectId === objectId) listeners.splice(i, 1);
+    }
+    const cancelled = removeMatchingWaitsAndMovements(
+      (entry) => entry.objectId === objectId,
+    );
+    if (cancelled.length > 0) codeRunner?.cancelWaits(cancelled);
+    codeRunner?.disableObject(objectId);
+  }
+
+  function setPartPosition(
+    objectId: string,
+    partName: string,
+    position: Position,
+  ): void {
+    const index = objectIndexById.get(objectId);
+    if (index === undefined) return;
+    const obj = currentObjects[index];
+    if (!obj) return;
+    const part = obj.parts[partName];
+    if (!part) return;
+
+    currentObjects = currentObjects.slice();
+    currentObjects[index] = {
+      ...obj,
+      parts: {
+        ...obj.parts,
+        [partName]: {
+          ...part,
+          position,
+        },
+      },
+    };
+  }
+
+  const host: ObjectCodeHost = {
+    registerListener(objectId, objectEvent, selfOnly) {
+      if (disabledObjects.has(objectId)) return;
+      listeners.push({ objectId, objectEvent, selfOnly });
+    },
+
+    startWait(objectId, routineId, seconds) {
+      const waitId = nextWaitId++;
+      if (!disabledObjects.has(objectId)) {
+        waits.push({
+          waitId,
+          objectId,
+          routineId,
+          remainingSteps: stepsForSeconds(seconds),
+        });
+      }
+      return waitId;
+    },
+
+    startPartMove(
+      objectId: string,
+      routineId: number | null,
+      partName: string,
+      partialTarget: PartialPosition,
+      seconds: number,
+    ) {
+      const waitId = nextWaitId++;
+      if (disabledObjects.has(objectId)) return waitId;
+
+      const index = objectIndexById.get(objectId);
+      const obj = index !== undefined ? currentObjects[index] : undefined;
+      const part = obj?.parts[partName];
+      if (!part) return waitId;
+
+      // A new movement on the same Part replaces the old one, resolving the old waiter with false.
+      const existingIndex = movements.findIndex(
+        (m) => m.objectId === objectId && m.partName === partName,
+      );
+      if (existingIndex >= 0) {
+        const replaced = movements[existingIndex]!;
+        movements.splice(existingIndex, 1);
+        queueResume(replaced, false);
+      }
+
+      const start: Position = { ...part.position };
+      const target: Position = {
+        x: partialTarget.x ?? start.x,
+        y: partialTarget.y ?? start.y,
+        z: partialTarget.z ?? start.z,
+      };
+      movements.push({
+        waitId,
+        objectId,
+        routineId,
+        partName,
+        start,
+        target,
+        elapsedSteps: 0,
+        totalSteps: stepsForSeconds(seconds),
+      });
+      return waitId;
+    },
+
+    beginRoutine(objectId) {
+      const prevRoutineId = routines[objectId];
+      if (prevRoutineId !== undefined) {
+        const cancelled = removeMatchingWaitsAndMovements(
+          (entry) =>
+            entry.objectId === objectId && entry.routineId === prevRoutineId,
+        );
+        if (cancelled.length > 0) codeRunner?.cancelWaits(cancelled);
+      }
+      const routineId = nextRoutineId++;
+      if (!disabledObjects.has(objectId)) {
+        routines[objectId] = routineId;
+      }
+      return routineId;
+    },
+
+    log(objectId, text, line) {
+      const definition = definitionById.get(objectId);
+      activeLog.push({
+        step: stepNumber,
+        kind: "code",
+        text,
+        object: objectId,
+        ...(definition ? { definition } : {}),
+        ...(line !== undefined ? { line } : {}),
+      });
+    },
+
+    random() {
+      return random.next();
+    },
+
+    reportError(objectId, text, options) {
+      const definition = definitionById.get(objectId);
+      activeLog.push({
+        step: stepNumber,
+        kind: "error",
+        text,
+        object: objectId,
+        ...(definition ? { definition } : {}),
+        ...(options?.line !== undefined ? { line: options.line } : {}),
+      });
+      if (options?.disable) {
+        disableObject(objectId);
+      }
+    },
+  };
+
+  function snapshotState(): SimulationState {
+    return {
+      step: stepNumber,
+      bounds: { ...mission.bounds },
+      outcome,
+      android: currentAndroid,
+      objects: currentObjects,
+      randomState: random.state,
+      queue: cloneQueue(queue),
+      movements: cloneMovements(movements),
+      waits: cloneWaits(waits),
+      routines: { ...routines },
+      disabledObjects: [...disabledObjects],
+      nextWaitId,
+      nextRoutineId,
+    };
+  }
+
+  function findReceivers(objectEvent: string, sender: string | null): string[] {
+    const matched = new Set<string>();
+    for (const reg of listeners) {
+      if (reg.objectEvent !== objectEvent) continue;
+      if (reg.selfOnly && reg.objectId !== sender) continue;
+      if (!disabledObjects.has(reg.objectId)) matched.add(reg.objectId);
+    }
+    return objectOrder.filter((id) => matched.has(id));
+  }
+
+  function dispatchQueuedObjectEvent(item: QueuedObjectEvent): void {
+    const receivers = findReceivers(item.name, item.sender);
+    activeLog.push({
+      step: stepNumber,
+      kind: "event",
+      text:
+        receivers.length > 0
+          ? `Object Event "${item.name}" -> ${receivers.join(", ")}`
+          : `Object Event "${item.name}" -> nobody listened`,
+    });
+    for (const receiverId of receivers) {
+      if (disabledObjects.has(receiverId)) continue;
+      codeRunner?.dispatchObjectEvent(
+        receiverId,
+        item.name,
+        item.sender,
+        item.values,
+      );
+    }
+  }
+
+  function dispatchQueuedResume(item: QueuedResume): void {
+    if (disabledObjects.has(item.objectId)) return;
+    if (item.routineId !== null && routines[item.objectId] !== item.routineId) {
+      return;
+    }
+    codeRunner?.resumeWait(item, item.value);
+  }
+
+  function processQueuePhase(): void {
+    processingQueue = queue;
+    processingCursor = 0;
+    queue = [];
+
+    for (
+      processingCursor = 0;
+      processingCursor < processingQueue.length;
+      processingCursor++
+    ) {
+      const item = processingQueue[processingCursor]!;
+      if (item.kind === "event") {
+        dispatchQueuedObjectEvent(item);
+      } else if (item.kind === "resume") {
+        dispatchQueuedResume(item);
+      }
+    }
+    processingQueue = [];
+    processingCursor = 0;
+  }
+
+  function processMovementsAndWaitsPhase(): void {
+    const nextMovements: ActivePartMovement[] = [];
+    for (const move of movements) {
+      if (disabledObjects.has(move.objectId)) continue;
+      const elapsedSteps = move.elapsedSteps + 1;
+      const finished = elapsedSteps >= move.totalSteps;
+      const position = finished
+        ? { ...move.target }
+        : lerpPosition(move.start, move.target, elapsedSteps / move.totalSteps);
+      setPartPosition(move.objectId, move.partName, position);
+
+      if (finished) {
+        queueResume(move, true);
+      } else {
+        nextMovements.push({ ...move, elapsedSteps });
+      }
+    }
+    movements = nextMovements;
+
+    const nextWaits: ActiveWait[] = [];
+    for (const entry of waits) {
+      if (disabledObjects.has(entry.objectId)) continue;
+      const remainingSteps = entry.remainingSteps - 1;
+      if (remainingSteps <= 0) {
+        queueResume(entry, undefined);
+      } else {
+        nextWaits.push({ ...entry, remainingSteps });
+      }
+    }
+    waits = nextWaits;
+  }
+
+  function stepAndroidPhase(input: SimulationInput): SimulationEvent[] {
+    const speed = input.run ? RUN_SPEED : SPEED;
+    // An input longer than 1, such as a diagonal one, must not make the android faster.
+    const stepDistance =
+      speed / STEPS_PER_SECOND / Math.max(1, Math.hypot(input.x, input.z));
+    if (input.jump && jumpStep === 0) jumpStep = 1;
+    let y = 0;
+    let landed = false;
+    if (jumpStep > 0) {
+      // Constant-gravity parabola from 0 back to 0 in JUMP_STEPS, peaking at JUMP_HEIGHT.
+      const progress = jumpStep / JUMP_STEPS;
+      y = 4 * JUMP_HEIGHT * progress * (1 - progress);
+      if (jumpStep < JUMP_STEPS) {
+        jumpStep += 1;
+      } else {
+        jumpStep = 0;
+        landed = true;
+      }
+    }
+
+    const prevAndroid = currentAndroid;
+    const x = clamp(
+      prevAndroid.position.x + input.x * stepDistance,
+      mission.bounds.minX,
+      mission.bounds.maxX,
+    );
+    const z = clamp(
+      prevAndroid.position.z + input.z * stepDistance,
+      mission.bounds.minZ,
+      mission.bounds.maxZ,
+    );
+    const { facing, movement, moved } = stepMovement(
+      x - prevAndroid.position.x,
+      z - prevAndroid.position.z,
+      input.run,
+      prevAndroid.facing,
+    );
+    const position: Position = { x, y, z };
+    currentAndroid = {
+      id: prevAndroid.id,
+      position,
+      facing,
+      movement,
+      distance: prevAndroid.distance + moved,
+    };
+
+    const objects = currentObjects.slice();
+    const prevAndroidObject = objects[androidIndex]!;
+    objects[androidIndex] = {
+      ...prevAndroidObject,
+      position,
+      rotation: degreesFromFacing(facing),
+    };
+    currentObjects = objects;
+
+    return landed ? [{ type: "landing", position }] : [];
+  }
+
+  // Run each instance's definition code once before "mission started".
+  codeRunner?.initialize(mission, host);
+  queue.push({
+    kind: "event",
+    name: MISSION_STARTED,
+    sender: null,
+    values: {},
+  });
+
+  const initialLog: readonly LogEntry[] = activeLog.slice();
+  activeLog = [];
+  let state: SimulationState = snapshotState();
 
   return {
     get state() {
       return state;
     },
+    get initialLog() {
+      return initialLog;
+    },
     step(input) {
-      if (state.outcome.status !== "running") return [];
+      if (outcome.status !== "running") return { events: [], log: [] };
 
-      const speed = input.run ? RUN_SPEED : SPEED;
-      // An input longer than 1, such as a diagonal one, must not make the android faster.
-      const stepDistance =
-        speed / STEPS_PER_SECOND / Math.max(1, Math.hypot(input.x, input.z));
-      if (input.jump && jumpStep === 0) jumpStep = 1;
-      let y = 0;
-      let landed = false;
-      if (jumpStep > 0) {
-        // Constant-gravity parabola from 0 back to 0 in JUMP_STEPS, peaking at JUMP_HEIGHT.
-        const progress = jumpStep / JUMP_STEPS;
-        y = 4 * JUMP_HEIGHT * progress * (1 - progress);
-        if (jumpStep < JUMP_STEPS) {
-          jumpStep += 1;
-        } else {
-          jumpStep = 0;
-          landed = true;
+      stepNumber += 1;
+      activeLog = [];
+
+      // 1. Inputs: player movement (used in phase 4) and external action calls.
+      if (input.actionCalls) {
+        for (const call of input.actionCalls) {
+          queue.push({
+            kind: "action",
+            caller: call.caller,
+            target: call.target,
+            action: call.action,
+            values: call.values ? { ...call.values } : {},
+          });
         }
       }
 
-      const prevAndroid = state.android;
-      const x = clamp(
-        prevAndroid.position.x + input.x * stepDistance,
-        state.bounds.minX,
-        state.bounds.maxX,
-      );
-      const z = clamp(
-        prevAndroid.position.z + input.z * stepDistance,
-        state.bounds.minZ,
-        state.bounds.maxZ,
-      );
-      const { facing, movement, moved } = stepMovement(
-        x - prevAndroid.position.x,
-        z - prevAndroid.position.z,
-        input.run,
-        prevAndroid.facing,
-      );
-      const position: Position = { x, y, z };
-      const android: AndroidState = {
-        id: prevAndroid.id,
-        position,
-        facing,
-        movement,
-        distance: prevAndroid.distance + moved,
-      };
+      // 2. Queue from the previous step.
+      processQueuePhase();
 
-      const objects = state.objects.slice();
-      const prevAndroidObject = objects[androidIndex]!;
-      objects[androidIndex] = {
-        ...prevAndroidObject,
-        position,
-        rotation: degreesFromFacing(facing),
-      };
+      // 3. Movements of Parts and waiting times.
+      processMovementsAndWaitsPhase();
 
-      state = {
-        ...state,
-        step: state.step + 1,
-        android,
-        objects,
-        randomState: random.state,
-      };
-      return landed ? [{ type: "landing", position }] : [];
+      // 4. The android.
+      const events = stepAndroidPhase(input);
+
+      const stepLog = activeLog;
+      activeLog = [];
+      state = snapshotState();
+      return { events, log: stepLog };
+    },
+    dispose() {
+      codeRunner?.dispose();
     },
   };
 }
