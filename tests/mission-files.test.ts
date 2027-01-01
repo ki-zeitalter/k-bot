@@ -594,6 +594,7 @@ describe("readMission", () => {
             builtIn: {},
             properties: {
               opener: { type: "reference", default: null },
+              linked: { type: "references", default: [] },
             },
             actions: {},
             code: [],
@@ -611,6 +612,7 @@ describe("readMission", () => {
             position: { x: 4, y: 0, z: 4 },
             properties: {
               opener: "missing-button",
+              linked: ["android-1", "missing-sensor"],
               unknownProp: 42,
             },
           },
@@ -620,10 +622,251 @@ describe("readMission", () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.warnings.length).toBe(2);
-    expect(result.warnings.every((entry) => entry.object === "door-1")).toBe(
-      true,
+    expect(result.warnings).toHaveLength(3);
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          object: "door-1",
+          definition: "door",
+          text: expect.stringMatching(/unknownProp/),
+        }),
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          object: "door-1",
+          definition: "door",
+          text: expect.stringMatching(/missing-button/),
+        }),
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          object: "door-1",
+          definition: "door",
+          text: expect.stringMatching(/missing-sensor/),
+        }),
+      ]),
     );
+  });
+
+  test("logs warnings without refusing for missing Floor Types while accepting the built-in ones", () => {
+    const validFloors = readMission(
+      minimalMissionJson({
+        floor: {
+          type: "metal-plate",
+          tiles: [
+            { x: 0, z: 0, type: "carpet", rotation: 0 },
+            { x: 1, z: 0, type: "grating", rotation: 90 },
+          ],
+        },
+        definitions: {
+          platform: {
+            name: "Platform",
+            parts: {
+              top: {
+                position: { x: 0, y: 0, z: 0 },
+                rotation: 0,
+                model: null,
+                shapes: [],
+                blocks: true,
+                blocksView: false,
+                walkable: true,
+                routesLeadThrough: false,
+                floorType: "carpet",
+                light: null,
+              },
+            },
+            builtIn: {},
+            properties: {},
+            actions: {},
+            code: [],
+          },
+        },
+      }),
+    );
+    expect(validFloors.ok).toBe(true);
+    if (!validFloors.ok) return;
+    expect(validFloors.warnings).toEqual([]);
+
+    const missingFloors = readMission(
+      minimalMissionJson({
+        floor: {
+          type: "lava-floor",
+          tiles: [{ x: 2, z: 3, type: "ice-tile", rotation: 180 }],
+        },
+        definitions: {
+          platform: {
+            name: "Platform",
+            parts: {
+              top: {
+                position: { x: 0, y: 0, z: 0 },
+                rotation: 0,
+                model: null,
+                shapes: [],
+                blocks: true,
+                blocksView: false,
+                walkable: true,
+                routesLeadThrough: false,
+                floorType: "marble",
+                light: null,
+              },
+            },
+            builtIn: {},
+            properties: {},
+            actions: {},
+            code: [],
+          },
+        },
+      }),
+    );
+    expect(missingFloors.ok).toBe(true);
+    if (!missingFloors.ok) return;
+    expect(missingFloors.warnings).toHaveLength(3);
+    expect(missingFloors.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          text: expect.stringMatching(/lava-floor/),
+        }),
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          text: expect.stringMatching(/ice-tile/),
+        }),
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          definition: "platform",
+          text: expect.stringMatching(/marble/),
+        }),
+      ]),
+    );
+  });
+
+  test("logs warnings without refusing for missing Assets when knownAssets is provided", () => {
+    const knownAssets = new Map<
+      string,
+      { readonly kind: "model" | "sound" | "image" }
+    >([
+      ["android", { kind: "model" }],
+      ["supply-crate", { kind: "model" }],
+      ["station-hum", { kind: "sound" }],
+    ]);
+
+    const result = readMission(
+      minimalMissionJson({
+        backgroundSound: "missing-hum",
+        definitions: {
+          gadget: {
+            name: "Gadget",
+            parts: {
+              body: {
+                position: { x: 0, y: 0, z: 0 },
+                rotation: 0,
+                model: "missing-model",
+                shapes: [],
+                blocks: false,
+                blocksView: false,
+                walkable: false,
+                routesLeadThrough: false,
+                floorType: null,
+                light: null,
+              },
+              wrongKind: {
+                position: { x: 0, y: 0, z: 0 },
+                rotation: 0,
+                model: "station-hum",
+                shapes: [],
+                blocks: false,
+                blocksView: false,
+                walkable: false,
+                routesLeadThrough: false,
+                floorType: null,
+                light: null,
+              },
+            },
+            builtIn: {},
+            properties: {
+              chime: { type: "asset", default: "missing-default-asset" },
+              overrideSound: { type: "asset", default: "station-hum" },
+            },
+            actions: {
+              ring: {
+                label: "Ring",
+                player: false,
+                available: true,
+                values: {
+                  clip: { type: "asset", default: "missing-action-asset" },
+                },
+              },
+            },
+            code: [],
+          },
+        },
+        objects: [
+          {
+            id: "android-1",
+            definition: "android",
+            position: { x: 0, y: 0, z: 0 },
+          },
+          {
+            id: "gadget-1",
+            definition: "gadget",
+            position: { x: 2, y: 0, z: 2 },
+            properties: {
+              overrideSound: "missing-instance-asset",
+            },
+          },
+        ],
+      }),
+      { knownAssets },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          text: expect.stringMatching(/missing-hum/),
+        }),
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          definition: "gadget",
+          text: expect.stringMatching(/missing-model/),
+        }),
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          definition: "gadget",
+          text: expect.stringMatching(/station-hum/),
+        }),
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          definition: "gadget",
+          text: expect.stringMatching(/missing-default-asset/),
+        }),
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          definition: "gadget",
+          text: expect.stringMatching(/missing-action-asset/),
+        }),
+        expect.objectContaining({
+          step: 0,
+          kind: "warning",
+          object: "gadget-1",
+          definition: "gadget",
+          text: expect.stringMatching(/missing-instance-asset/),
+        }),
+      ]),
+    );
+    expect(result.warnings).toHaveLength(6);
   });
 });
 
