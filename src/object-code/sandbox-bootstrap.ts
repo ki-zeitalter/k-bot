@@ -659,6 +659,16 @@ export const SANDBOX_BOOTSTRAP = `
     return origFreeze(payload);
   }
 
+  function clearPendingWaitsFor(objectId) {
+    const toDelete = [];
+    mapForEach.call(pendingWaits, (record, waitId) => {
+      if (record.objectId === objectId) toDelete.push(waitId);
+    });
+    for (let i = 0; i < toDelete.length; i++) {
+      mapDelete.call(pendingWaits, toDelete[i]);
+    }
+  }
+
   function registerListenerFor(objectId, name, handler, selfOnly) {
     if (typeof name !== "string" || name.length === 0) {
       throw new origTypeError("The name of an Object Event must be a non-empty string");
@@ -667,7 +677,7 @@ export const SANDBOX_BOOTSTRAP = `
       throw new origTypeError("The handler of an Object Event must be a function");
     }
     const entry = mapGet.call(objects, objectId);
-    if (!entry || entry.disabled || activeHasEnded) return;
+    if (!entry || entry.disabled || entry.removed || activeHasEnded) return;
     entry.listeners.push({ name, handler, selfOnly });
     host.registerListener(objectId, name, selfOnly);
   }
@@ -741,7 +751,7 @@ export const SANDBOX_BOOTSTRAP = `
         throw new origTypeError("The name of an Object Action must be a non-empty string");
       }
       const valuesJson = serializeValues(values);
-      if (!activeEntry || activeEntry.disabled || activeHasEnded) return;
+      if (!activeEntry || activeEntry.disabled || activeEntry.removed || activeHasEnded) return;
       host.callObjectAction(activeEntry.objectId, objectId, actionName, valuesJson);
     });
 
@@ -763,10 +773,23 @@ export const SANDBOX_BOOTSTRAP = `
       if (typeof yesOrNo !== "boolean") {
         throw new origTypeError("setAvailable expects a boolean");
       }
-      if (activeHasEnded) return;
+      if (activeHasEnded || activeEntry.removed) return;
       if (!host.setActionAvailable(objectId, actionName, yesOrNo)) {
         throw new origError('Unknown Object Action "' + actionName + '"');
       }
+    });
+
+    const remove = origFreeze(function remove() {
+      if (!activeEntry || activeEntry.objectId !== objectId) {
+        throw new origTypeError("Cannot remove another object");
+      }
+      if (activeHasEnded || activeEntry.removed) return;
+      activeEntry.removed = true;
+      activeHasEnded = true;
+      activeEntry.listeners.length = 0;
+      mapClear.call(activeEntry.actionHandlers);
+      clearPendingWaitsFor(objectId);
+      host.removeObject(objectId);
     });
 
     const hasTag = origFreeze(function hasTag(tag) {
@@ -800,7 +823,7 @@ export const SANDBOX_BOOTSTRAP = `
         if (typeof seconds !== "number" || !origIsFinite(seconds) || seconds < 0) {
           throw new origTypeError("moveTo expects a non-negative number of seconds");
         }
-        if (isReplaced(activeRoutineId)) return waitForever();
+        if (isReplaced(activeRoutineId) || activeEntry.removed) return waitForever();
         const waitId = host.startPartMove(
           objectId,
           activeRoutineId,
@@ -820,7 +843,7 @@ export const SANDBOX_BOOTSTRAP = `
         if (typeof seconds !== "number" || !origIsFinite(seconds) || seconds < 0) {
           throw new origTypeError("turnTo expects a non-negative number of seconds");
         }
-        if (isReplaced(activeRoutineId)) return waitForever();
+        if (isReplaced(activeRoutineId) || activeEntry.removed) return waitForever();
         const waitId = host.startPartTurn(
           objectId,
           activeRoutineId,
@@ -857,6 +880,7 @@ export const SANDBOX_BOOTSTRAP = `
       call,
       isAvailable,
       setAvailable,
+      remove,
       hasTag,
       distanceTo,
       parts: partsObj,
@@ -886,7 +910,7 @@ export const SANDBOX_BOOTSTRAP = `
         if (typeof value !== "boolean") {
           throw new origTypeError("visible must be a boolean");
         }
-        if (activeHasEnded) return;
+        if (activeHasEnded || activeEntry.removed) return;
         host.setObjectVisible(objectId, value);
       },
       enumerable: true,
@@ -930,6 +954,7 @@ export const SANDBOX_BOOTSTRAP = `
       actionHandlers: new origMap(),
       currentRoutineId: null,
       disabled: false,
+      removed: false,
     };
     mapSet.call(objects, objectId, entry);
 
@@ -945,7 +970,7 @@ export const SANDBOX_BOOTSTRAP = `
         throw new origError('Cannot send predefined Object Event "' + name + '"');
       }
       const valuesJson = serializeValues(values);
-      if (activeHasEnded) return;
+      if (activeHasEnded || entry.removed) return;
       host.sendObjectEvent(objectId, name, valuesJson);
     });
 
@@ -956,7 +981,7 @@ export const SANDBOX_BOOTSTRAP = `
       if (typeof handler !== "function") {
         throw new origTypeError("The handler of an Object Action must be a function");
       }
-      if (entry.disabled || activeHasEnded) return;
+      if (entry.disabled || entry.removed || activeHasEnded) return;
       mapSet.call(entry.actionHandlers, name, handler);
     });
 
@@ -983,7 +1008,7 @@ export const SANDBOX_BOOTSTRAP = `
       if (typeof seconds !== "number" || !origIsFinite(seconds)) {
         throw new origTypeError("wait expects a finite number of seconds");
       }
-      if (isReplaced(activeRoutineId)) return waitForever();
+      if (isReplaced(activeRoutineId) || entry.removed) return waitForever();
       const waitId = host.startWait(objectId, activeRoutineId, seconds);
       return trackWait(objectId, waitId);
     });
@@ -992,14 +1017,14 @@ export const SANDBOX_BOOTSTRAP = `
       if (typeof routine !== "function") {
         throw new origTypeError("behave expects a function");
       }
-      if (activeHasEnded) return;
+      if (activeHasEnded || entry.removed) return;
       const routineId = host.beginRoutine(objectId);
       entry.currentRoutineId = routineId;
       pendingRoutines.push({ objectId, routineId, routine });
     });
 
     const log = origFreeze(function log() {
-      if (activeHasEnded) return;
+      if (activeHasEnded || entry.removed) return;
       let text = "";
       for (let i = 0; i < arguments.length; i++) {
         if (i > 0) text += " ";
@@ -1088,7 +1113,7 @@ export const SANDBOX_BOOTSTRAP = `
       }
       const entry = mapGet.call(objects, targetId);
       const handler =
-        entry && !entry.disabled
+        entry && !entry.disabled && !entry.removed
           ? mapGet.call(entry.actionHandlers, actionName)
           : undefined;
       if (!handler) {
@@ -1171,7 +1196,7 @@ export const SANDBOX_BOOTSTRAP = `
 
     dispatchObjectEvent(objectId, name, senderId, values) {
       const entry = mapGet.call(objects, objectId);
-      if (!entry || entry.disabled) return;
+      if (!entry || entry.disabled || entry.removed) return;
       const snapshot = origArraySlice.call(entry.listeners);
       const senderHandle = senderId === null ? null : getHandle(senderId);
       const extra = { sender: senderHandle };
@@ -1181,6 +1206,7 @@ export const SANDBOX_BOOTSTRAP = `
       }
       const objectEvent = buildFrozenPayload(values, extra);
       for (let i = 0; i < snapshot.length; i++) {
+        if (entry.disabled || entry.removed) break;
         const listener = snapshot[i];
         if (listener.name !== name) continue;
         if (listener.selfOnly && senderId !== objectId) continue;
@@ -1199,7 +1225,7 @@ export const SANDBOX_BOOTSTRAP = `
       if (!record) return;
       mapDelete.call(pendingWaits, waitId);
       const entry = mapGet.call(objects, objectId);
-      if (!entry || entry.disabled) return;
+      if (!entry || entry.disabled || entry.removed) return;
       if (routineId !== null && entry.currentRoutineId !== routineId) return;
       enterObject(objectId, routineId);
       record.resolve(value);
@@ -1214,7 +1240,7 @@ export const SANDBOX_BOOTSTRAP = `
       while (pendingRoutines.length > 0) {
         const next = pendingRoutines.shift();
         const entry = mapGet.call(objects, next.objectId);
-        if (!entry || entry.disabled) continue;
+        if (!entry || entry.disabled || entry.removed) continue;
         if (entry.currentRoutineId !== next.routineId) continue;
         return next;
       }
@@ -1241,13 +1267,7 @@ export const SANDBOX_BOOTSTRAP = `
         mapClear.call(entry.actionHandlers);
         mapDelete.call(objects, objectId);
       }
-      const toDelete = [];
-      mapForEach.call(pendingWaits, (record, waitId) => {
-        if (record.objectId === objectId) toDelete.push(waitId);
-      });
-      for (let i = 0; i < toDelete.length; i++) {
-        mapDelete.call(pendingWaits, toDelete[i]);
-      }
+      clearPendingWaitsFor(objectId);
     },
   });
 })

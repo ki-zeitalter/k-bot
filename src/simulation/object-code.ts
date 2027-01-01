@@ -168,6 +168,7 @@ export interface ObjectCodeHost {
     seconds: number,
   ): number;
   setObjectVisible(objectId: string, visible: boolean): void;
+  removeObject(objectId: string): void;
   beginRoutine(objectId: string): number;
   log(objectId: string, text: string, line?: number): void;
   random(): number;

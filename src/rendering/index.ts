@@ -237,6 +237,16 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
       const moment: Moment = { state, previous, alpha };
       const previousObjects = previous ? indexObjects(previous) : undefined;
 
+      if (objectNodes.size !== state.objects.length) {
+        const activeIds = new Set(state.objects.map((obj) => obj.id));
+        for (const [id, node] of objectNodes) {
+          if (!activeIds.has(id)) {
+            node.group.removeFromParent();
+            objectNodes.delete(id);
+          }
+        }
+      }
+
       for (const obj of state.objects) {
         const node = objectNodes.get(obj.id);
         if (!node) continue;
