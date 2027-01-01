@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>PROTOTYPE: moving, aiming and using objects</title>
+<style>
+  :root { --line: #ffffff22; --accent: #57d7ff; }
+  [hidden] { display: none; }
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #0b1016; color: #e6eef8; font: 13px/1.45 system-ui, sans-serif; user-select: none; }
+  canvas { display: block; }
+  .panel { position: fixed; background: #10171fd9; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  #intro { left: 12px; top: 12px; width: 285px; max-height: calc(100vh - 130px); overflow: auto; }
+  #options { right: 12px; top: 12px; width: 265px; max-height: calc(100vh - 24px); overflow: auto; }
+  h1 { font-size: 14px; margin: 0 0 6px; } h2 { font-size: 11px; margin: 14px 0 4px; color: #9fb2c6; text-transform: uppercase; letter-spacing: .06em; }
+  p { margin: 0 0 6px; } ul { margin: 0; padding-left: 16px; } li { margin: 3px 0; }
+  kbd { background: #ffffff1c; border-radius: 3px; padding: 0 5px; font: inherit; }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; }
+  select, button { background: #1b2631; color: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; font: inherit; }
+  select { width: 140px; } input[type=range] { width: 90px; accent-color: var(--accent); } output { width: 44px; text-align: right; }
+  #state { color: #b9c8d8; white-space: pre-line; font-variant-numeric: tabular-nums; }
+  #switcher { bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; background: #f2f5f8; padding: 6px; border-radius: 999px; box-shadow: 0 4px 18px #0008; }
+  #switcher button { background: none; border: 0; color: #18222c; border-radius: 999px; padding: 6px 13px; cursor: pointer; }
+  #switcher button.on { background: #18222c; color: #fff; }
+  #bag { bottom: 66px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 8px 12px; }
+  .item { border-width: 2px; cursor: pointer; } .item.held { background: #fff; color: #111; }
+  #hint { position: fixed; pointer-events: none; padding: 3px 9px; border-radius: 5px; background: #0b1016e6; border: 1px solid var(--line); white-space: nowrap; display: none; }
+  #hint.no { color: #a9b4bf; }
+  #message { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); font-size: 15px; background: #0b1016cc; padding: 6px 14px; border-radius: 6px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #0b1016; z-index: 9; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<div id="intro" class="panel">
+  <h1>PROTOTYPE: moving, aiming, using</h1>
+  <p id="about"></p>
+  <h2>Keys</h2><div id="keys"></div>
+  <h2>Try this in each variant</h2>
+  <ul>
+    <li>Table: pick up the red card, not the yellow one beside it.</li>
+    <li>Room at the top left: open the door with the red card. Close it from inside; that button is on the wall facing away from you.</li>
+    <li>Inside: the light switch works only after the power switch.</li>
+    <li>Crates at the top: <kbd>Space</kbd> right in front of one climbs, from further away it jumps. The high platform (1.9 m) can only be climbed.</li>
+    <li>Ramp at the bottom: jump over the gaps of 1, 2 and 3 m (the last two need running). A blue card waits at the end.</li>
+    <li>Low wall at the left: the watcher sees you standing, but not crouching behind it.</li>
+  </ul>
+  <h2>State</h2><div id="state"></div>
+</div>
+<div id="options" class="panel"></div>
+<div id="bag" class="panel"></div>
+<div id="switcher" class="panel"></div>
+<div id="hint"></div><div id="message"></div><div id="loading">Loading…</div>
+<script>/*SCRIPT*/</script>
+</body>
+</html>
