@@ -42,6 +42,10 @@ _Avoid_: Level editor, map editor
 The surface that someone stands on at a given spot of a **Mission**: the floor or the top of a walkable object. Each spot has exactly one.
 _Avoid_: Terrain, surface, level
 
+**Floor Type**:
+A kind of floor that the game offers, such as metal plate or carpet: how it looks and how steps on it sound. A **Mission** chooses one for each tile of its floor, and a walkable **Part** names one for the sound of steps.
+_Avoid_: Floor material, floor texture, tile type, floor covering
+
 **Object Definition**:
 The description that all **Object Instances** of the same sort share: their **Parts**, their **Properties** with default values, and their **Object Code**.
 _Avoid_: Template, prefab, kind, class, blueprint
