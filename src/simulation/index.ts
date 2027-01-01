@@ -88,6 +88,8 @@ const SPEED = 2;
 const RUN_SPEED = 5;
 const JUMP_HEIGHT = 1.5;
 const JUMP_STEPS = Math.round(0.6 * STEPS_PER_SECOND);
+/** Maximum events and action calls one Object Instance may enqueue in a single Simulation Step (ADR 0012). */
+const MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP = 100;
 
 export type Movement = "standing" | "walking" | "running";
 
@@ -411,6 +413,8 @@ export function createSimulation(
   const disabledObjects = new Set<string>();
   const listeners: ListenerRegistration[] = [];
   const actionHandlers = new Map<string, Set<string>>();
+  const sentCountByObject = new Map<string, number>();
+  const limitLoggedObjects = new Set<string>();
   let nextWaitId = 1;
   let nextRoutineId = 1;
   let activeLog: LogEntry[] = [];
@@ -470,6 +474,26 @@ export function createSimulation(
     codeRunner?.disableObject(objectId);
   }
 
+  function consumeObjectSendBudget(objectId: string): boolean {
+    const count = sentCountByObject.get(objectId) ?? 0;
+    if (count >= MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP) {
+      if (!limitLoggedObjects.has(objectId)) {
+        limitLoggedObjects.add(objectId);
+        const def = definitionById.get(objectId);
+        activeLog.push({
+          step: stepNumber,
+          kind: "warning",
+          text: `Object "${objectId}" exceeded the limit of ${MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP} events and action calls in one Simulation Step; dropping the rest`,
+          object: objectId,
+          ...(def ? { definition: def } : {}),
+        });
+      }
+      return false;
+    }
+    sentCountByObject.set(objectId, count + 1);
+    return true;
+  }
+
   function setPartPosition(
     objectId: string,
     partName: string,
@@ -520,6 +544,7 @@ export function createSimulation(
         );
         return;
       }
+      if (!consumeObjectSendBudget(senderId)) return;
       queue.push({
         kind: "event",
         name,
@@ -530,6 +555,7 @@ export function createSimulation(
 
     callObjectAction(callerId, targetId, action, values) {
       if (disabledObjects.has(callerId)) return;
+      if (!consumeObjectSendBudget(callerId)) return;
       queue.push({
         kind: "action",
         caller: callerId,
@@ -1007,6 +1033,8 @@ export function createSimulation(
 
       stepNumber += 1;
       activeLog = [];
+      sentCountByObject.clear();
+      limitLoggedObjects.clear();
 
       // 1. Inputs: player movement (used in phase 4) and external action calls.
       if (input.actionCalls) {

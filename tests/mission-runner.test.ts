@@ -2102,3 +2102,213 @@ test("ACTION_PERFORMED is sent once an action handler ends or waits for the firs
     { object: "door-1", line: 5 },
   ]);
 });
+
+test("beyond 100 events and action calls from one object in one step, the rest is dropped and logged once, and resets on the next step", async () => {
+  const mission = makeMission({
+    definitions: {
+      spammer: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  for (let i = 0; i < 60; i++) send("tick", { i });',
+          '  for (let i = 0; i < 60; i++) self.call("noop");',
+          "});",
+          'on("again", () => {',
+          '  send("after-reset");',
+          "});",
+        ]),
+        actions: { noop: actionDecl(true) },
+      },
+      neighbor: doorDefinition([
+        "let ticks = 0;",
+        "let performed = 0;",
+        "on(MISSION_STARTED, () => {",
+        '  send("neighbor-ok");',
+        '  send("again");',
+        "});",
+        'on("tick", () => { ticks += 1; });',
+        "on(ACTION_PERFORMED, ({ action }) => {",
+        '  if (action === "noop") performed += 1;',
+        "});",
+        'on("after-reset", () => {',
+        '  log("summary", ticks, performed);',
+        "});",
+        'on("neighbor-ok", () => log("neighbor-delivered"));',
+      ]),
+    },
+    extraObjects: [
+      { id: "spam-1", definition: "spammer", position: { x: 0, y: 0, z: 0 } },
+      { id: "nbr-1", definition: "neighbor", position: { x: 1, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+
+  // Step 1: spam-1 sends 60 events + 60 calls (120 total -> 100 kept: 60 events + 40 calls; 20 dropped, logged once).
+  const step1 = runner.step(IDLE);
+  const warnings = step1.log.filter(
+    (e) => e.kind === "warning" && e.object === "spam-1",
+  );
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]!.text).toContain("100");
+  expect(runner.state.disabledObjects).toEqual([]);
+
+  // Step 2: 60 ticks + 40 noops + neighbor-ok + again execute; spam-1 sends "after-reset" (budget reset!).
+  // Step 3: 40 ACTION_PERFORMED + "after-reset" execute.
+  advance(runner, 2, IDLE);
+
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["nbr-1", "neighbor-delivered"],
+    ["nbr-1", "summary 60 40"],
+  ]);
+});
+
+test("objects that trigger each other forever do not freeze the game", async () => {
+  const mission = makeMission({
+    definitions: {
+      pinger: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  send("ping");',
+        "});",
+        'on("pong", () => {',
+        '  for (let i = 0; i < 5; i++) send("ping");',
+        "});",
+      ]),
+      ponger: doorDefinition([
+        'on("ping", () => {',
+        '  for (let i = 0; i < 5; i++) send("pong");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "a", definition: "pinger", position: { x: 0, y: 0, z: 0 } },
+      { id: "b", definition: "ponger", position: { x: 1, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  advance(runner, 20, IDLE);
+
+  expect(runner.state.step).toBe(20);
+  expect(runner.state.disabledObjects).toEqual([]);
+  // Fan-out is capped at 100 per step, so the queue never explodes.
+  expect(runner.state.queue.length).toBeLessThanOrEqual(100);
+  expect(
+    runner.log.some((e) => e.kind === "warning" && e.text.includes("100")),
+  ).toBe(true);
+});
+
+test("a scripted stand-in for an AI opens a door through the plain-data input for action calls", async () => {
+  const mission = makeMission({
+    definitions: {
+      button: {
+        ...doorDefinition([
+          'action("press", () => {',
+          '  send("pressed");',
+          "});",
+        ]),
+        actions: {
+          press: { label: "Press", player: true, available: true, values: {} },
+        },
+      },
+      slidingDoor: {
+        ...doorDefinition(
+          [
+            'on("pressed", () => {',
+            '  self.call("open");',
+            "});",
+            'action("open", () => {',
+            "  behave(async () => {",
+            "    await self.parts.leaf.moveTo({ x: 2 }, 0.25);",
+            '    send("opened");',
+            "  });",
+            "});",
+          ],
+          { x: 0, y: 0, z: 0 },
+        ),
+        actions: {
+          open: actionDecl(true),
+        },
+      },
+    },
+    extraObjects: [
+      { id: "button-1", definition: "button", position: { x: 1, y: 0, z: 0 } },
+      {
+        id: "door-1",
+        definition: "slidingDoor",
+        position: { x: 3, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const doorLeafX = () =>
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!.position
+      .x;
+
+  // A scripted stand-in for an AI decides on step 2 to press the button via plain-data input.
+  runner.step(IDLE);
+  expect(doorLeafX()).toBe(0);
+
+  const aiStep = runner.step({
+    ...IDLE,
+    actionCalls: [{ caller: "android-1", target: "button-1", action: "press" }],
+  });
+  expect(
+    aiStep.log.some(
+      (e) =>
+        e.kind === "action" &&
+        e.object === "button-1" &&
+        e.text.includes("press") &&
+        e.text.includes("android-1"),
+    ),
+  ).toBe(true);
+
+  // Step 3: "pressed" reaches door-1 -> calls self.call("open").
+  // Step 4..18: door-1 performs "open" -> leaf moves over 15 steps.
+  // Step 19: movement resumes and sends "opened"; Step 20: "opened" is delivered.
+  advance(runner, 18, IDLE);
+  expect(doorLeafX()).toBe(2);
+  expect(
+    runner.log.some((e) => e.kind === "event" && e.text.includes('"opened"')),
+  ).toBe(true);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
+
+test("an action handler that hits the interrupt limit switches off its object and refuses the action", async () => {
+  const mission = makeMission({
+    definitions: {
+      looper: {
+        ...doorDefinition([
+          'action("hang", () => {',
+          "  while (true) {}",
+          "});",
+        ]),
+        actions: { hang: actionDecl(true) },
+      },
+      observer: doorDefinition([
+        "on(ACTION_REFUSED, ({ sender, action, reason }) => {",
+        '  log("refused", sender.id, action, reason);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "loop-1", definition: "looper", position: { x: 0, y: 0, z: 0 } },
+      { id: "obs-1", definition: "observer", position: { x: 1, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  runner.step({
+    ...IDLE,
+    actionCalls: [{ caller: "android-1", target: "loop-1", action: "hang" }],
+  });
+  runner.step(IDLE);
+
+  expect(runner.state.disabledObjects).toEqual(["loop-1"]);
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => e.text),
+  ).toEqual(["refused loop-1 hang InternalError: interrupted"]);
+  expect(runner.log.filter((e) => e.kind === "refusal")).toHaveLength(1);
+});
