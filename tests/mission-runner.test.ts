@@ -21,15 +21,16 @@ const RIGHT: SimulationInput = { x: 1, z: 0, jump: false, run: false };
 const RUN_RIGHT: SimulationInput = { x: 1, z: 0, jump: false, run: true };
 const JUMP: SimulationInput = { x: 0, z: 0, jump: true, run: false };
 
-function makeMission(
+function readTestMission(
   options: {
     bounds?: Bounds;
     androidPosition?: { x: number; y: number; z: number };
     androidRotation?: number;
     definitions?: Record<string, unknown>;
     extraObjects?: Record<string, unknown>[];
+    objects?: Record<string, unknown>[];
   } = {},
-): Mission {
+) {
   const result = readMission({
     formatVersion: 1,
     id: "11111111-1111-4111-8111-111111111111",
@@ -48,7 +49,7 @@ function makeMission(
     },
     floor: { type: "metal-plate", tiles: [] },
     definitions: options.definitions ?? {},
-    objects: [
+    objects: options.objects ?? [
       {
         id: "android-1",
         definition: "android",
@@ -61,7 +62,19 @@ function makeMission(
   if (!result.ok) {
     throw new Error(`Invalid test mission: ${result.errors.join("; ")}`);
   }
-  return result.mission;
+  return result;
+}
+
+function makeMission(
+  options: {
+    bounds?: Bounds;
+    androidPosition?: { x: number; y: number; z: number };
+    androidRotation?: number;
+    definitions?: Record<string, unknown>;
+    extraObjects?: Record<string, unknown>[];
+  } = {},
+): Mission {
+  return readTestMission(options).mission;
 }
 
 const activeRunners: MissionRunner[] = [];
@@ -2710,33 +2723,21 @@ test("Object Code looks around with id, name, tags, position, rotation, visible,
 });
 
 test("an own Property with the same name as something in the interface is logged while loading and wins over the interface", async () => {
-  const parsed = readMission({
-    formatVersion: 1,
-    id: "44444444-4444-4444-8444-444444444444",
-    title: "Shadowing test",
-    description: "Tests own Property colliding with interface names.",
-    goal: "Property wins.",
-    author: "tester",
-    bounds: { minX: -10, minZ: -10, maxX: 10, maxZ: 10 },
-    light: {
-      surroundings: { color: "#5f7f9f", strength: 0.5 },
-      main: {
-        direction: { x: 1, y: -2, z: -1 },
-        color: "#ffffff",
-        strength: 1,
-      },
-    },
-    floor: { type: "metal-plate", tiles: [] },
+  const parsed = readTestMission({
     definitions: {
       shadowed: {
         ...doorDefinition([
           "on(MISSION_STARTED, () => {",
-          '  log("own", self.name, self.visible, self.hasTag, self.position);',
+          '  log("own", self.name, self.visible.id, self.hasTag, self.position);',
+          "  let writeBlocked = false;",
+          "  try { self.visible = false; } catch { writeBlocked = true; }",
+          '  log("visible-write-blocked", writeBlocked);',
           "});",
         ]),
         properties: {
           name: { type: "text", default: "custom-name" },
-          visible: { type: "text", default: "always-bright" },
+          // Reference Property named "visible" must also discard the interface's visible setter.
+          visible: { type: "reference", default: null },
           hasTag: { type: "number", default: 77 },
           position: { type: "text", default: "top-shelf" },
         },
@@ -2745,24 +2746,20 @@ test("an own Property with the same name as something in the interface is logged
         ...doorDefinition([
           "on(MISSION_STARTED, () => {",
           '  const found = find("target")[0];',
-          '  log("obs", found.name, found.visible, found.hasTag, found.position, self.distanceTo(found));',
+          '  log("obs", found.name, found.visible.id, found.hasTag, found.position, self.distanceTo(found));',
           "});",
         ]),
       },
     },
-    objects: [
-      {
-        id: "android-1",
-        definition: "android",
-        position: { x: 0, y: 0, z: 0 },
-      },
+    extraObjects: [
       {
         id: "sh-1",
         definition: "shadowed",
         name: "Instance Name",
         tags: ["target"],
         position: { x: 3, y: 0, z: 4 },
-        visible: false,
+        visible: true,
+        properties: { visible: "obs-1" },
       },
       {
         id: "obs-1",
@@ -2771,9 +2768,6 @@ test("an own Property with the same name as something in the interface is logged
       },
     ],
   });
-
-  expect(parsed.ok).toBe(true);
-  if (!parsed.ok) return;
 
   expect(parsed.warnings).toHaveLength(4);
   for (const prop of ["name", "visible", "hasTag", "position"]) {
@@ -2795,8 +2789,10 @@ test("an own Property with the same name as something in the interface is logged
   const codeLogs = runner.log
     .filter((e) => e.kind === "code")
     .map((e) => e.text);
-  expect(codeLogs).toContain("own custom-name always-bright 77 top-shelf");
-  expect(codeLogs).toContain("obs custom-name always-bright 77 top-shelf 5");
+  expect(codeLogs).toContain("own custom-name obs-1 77 top-shelf");
+  expect(codeLogs).toContain("visible-write-blocked true");
+  expect(codeLogs).toContain("obs custom-name obs-1 77 top-shelf 5");
+  expect(runner.state.objects.find((o) => o.id === "sh-1")!.visible).toBe(true);
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
 
@@ -2926,7 +2922,7 @@ test("turnTo goes straight from the current number to the new one, replaces prev
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
 
-test("self.visible toggles only the object's visibility, leaves events and find working, and cannot be changed on other objects", async () => {
+test("self.visible toggles only the object's visibility, leaves Object Events and find working, and cannot be changed on other objects", async () => {
   const mission = makeMission({
     definitions: {
       cloak: {
@@ -2997,24 +2993,8 @@ test("self.visible toggles only the object's visibility, leaves events and find 
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
 
-test("self.remove removes the object, stops it from receiving events or actions, cancels its waits/movements, and lets its sent events still arrive", async () => {
-  const parsed = readMission({
-    formatVersion: 1,
-    id: "55555555-5555-4555-8555-555555555555",
-    title: "Removal test",
-    description: "Tests self.remove() and event/action delivery.",
-    goal: "Remove object cleanly.",
-    author: "tester",
-    bounds: { minX: -10, minZ: -10, maxX: 10, maxZ: 10 },
-    light: {
-      surroundings: { color: "#5f7f9f", strength: 0.5 },
-      main: {
-        direction: { x: 1, y: -2, z: -1 },
-        color: "#ffffff",
-        strength: 1,
-      },
-    },
-    floor: { type: "metal-plate", tiles: [] },
+test("self.remove removes the object, stops it from receiving Object Events or Object Actions, cancels its waits/movements, and lets its sent Object Events still arrive", async () => {
+  const parsed = readTestMission({
     definitions: {
       ephemeral: {
         ...doorDefinition([
@@ -3086,8 +3066,6 @@ test("self.remove removes the object, stops it from receiving events or actions,
       },
     ],
   });
-  expect(parsed.ok).toBe(true);
-  if (!parsed.ok) return;
 
   const runner = await startRunner(parsed.mission);
   expect(runner.state.objects.map((o) => o.id)).toEqual([
@@ -3095,10 +3073,15 @@ test("self.remove removes the object, stops it from receiving events or actions,
     "android-1",
     "obs-1",
   ]);
+  expect(runner.state.removedObjects).toEqual([]);
 
   // Step 1..6: wait(0.1) = 6 steps; step 7 resumes, sends "farewell", and removes temp-1.
   advance(runner, 7, IDLE);
   expect(runner.state.objects.map((o) => o.id)).toEqual(["android-1", "obs-1"]);
+  expect(runner.state.removedObjects.map((o) => o.id)).toEqual(["temp-1"]);
+  expect(JSON.parse(JSON.stringify(runner.state.removedObjects))).toEqual(
+    runner.state.removedObjects,
+  );
   expect(runner.state.disabledObjects).toEqual([]);
   expect(runner.state.movements).toEqual([]);
   expect(runner.state.waits).toEqual([]);
@@ -3131,6 +3114,9 @@ test("mission.time reports elapsed Simulation time in seconds, Date does not exi
         "  let blocked = 0;",
         "  try { mission.time = 99; } catch { blocked += 1; }",
         "  try { mission.extra = 1; } catch { blocked += 1; }",
+        '  try { Object.getOwnPropertyDescriptor(mission, "time").get.leaked = 1; } catch { blocked += 1; }',
+        '  try { Object.getOwnPropertyDescriptor(self, "visible").set.leaked = 1; } catch { blocked += 1; }',
+        '  try { Object.getOwnPropertyDescriptor(self.parts.leaf, "position").get.leaked = 1; } catch { blocked += 1; }',
         '  log("mission-frozen", blocked);',
         "  await wait(1);",
         '  log("after-1s", mission.time.toFixed(4));',
@@ -3158,7 +3144,7 @@ test("mission.time reports elapsed Simulation time in seconds, Date does not exi
   expect(firstLogs).toEqual(secondLogs);
   expect(firstLogs[0]).toBe("init 0 undefined");
   expect(firstLogs[1]).toMatch(/^step1 1 0\.\d{6}$/);
-  expect(firstLogs[2]).toBe("mission-frozen 2");
+  expect(firstLogs[2]).toBe("mission-frozen 5");
   // Step 1 started wait(1) (60 steps -> steps 1..60); resumes on step 61 -> 61 / 60 = 1.0167 s.
   expect(firstLogs[3]).toBe(`after-1s ${(61 / 60).toFixed(4)}`);
   expect(firstFixed.log.filter((e) => e.kind === "error")).toEqual([]);

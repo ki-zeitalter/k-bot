@@ -155,6 +155,8 @@ export interface SimulationState {
   readonly routines: Readonly<Record<string, number>>;
   /** Objects whose Object Code was switched off (endless loop or out of memory). */
   readonly disabledObjects: readonly string[];
+  /** Final states of objects removed by `self.remove()`, kept in plain data for Save/Load and late references. */
+  readonly removedObjects: readonly ObjectState[];
   readonly nextWaitId: number;
   readonly nextRoutineId: number;
 }
@@ -408,8 +410,7 @@ export function createSimulation(
   let waits: ActiveWait[] = [];
   const routines: Record<string, number> = {};
   const disabledObjects = new Set<string>();
-  const removedObjects = new Set<string>();
-  const removedObjectStates = new Map<string, ObjectState>();
+  const removedObjects = new Map<string, ObjectState>();
   const listeners: ListenerRegistration[] = [];
   const sentCountByObject = new Map<string, number>();
   const limitLoggedObjects = new Set<string>();
@@ -464,7 +465,7 @@ export function createSimulation(
   function lookupObject(objectId: string): ObjectState | undefined {
     const index = objectIndexById.get(objectId);
     if (index !== undefined) return currentObjects[index];
-    return removedObjectStates.get(objectId);
+    return removedObjects.get(objectId);
   }
 
   function rebuildObjectIndices(): void {
@@ -525,10 +526,10 @@ export function createSimulation(
     return { index, obj, declaration: definition.actions[action]! };
   }
 
-  function setPartPosition(
+  function updatePart(
     objectId: string,
     partName: string,
-    position: Position,
+    patch: Partial<Pick<PartState, "position" | "rotation">>,
   ): void {
     const index = objectIndexById.get(objectId);
     if (index === undefined) return;
@@ -544,38 +545,25 @@ export function createSimulation(
         ...obj.parts,
         [partName]: {
           ...part,
-          position,
+          ...patch,
         },
       },
     };
   }
 
-  function setPartRotation(
+  function startPartMovement(
     objectId: string,
     partName: string,
-    rotation: number,
-  ): void {
+    build: (waitId: number, part: PartState) => ActivePartMovement,
+  ): number {
+    const waitId = nextWaitId++;
+    if (isInactiveObject(objectId)) return waitId;
+
     const index = objectIndexById.get(objectId);
-    if (index === undefined) return;
-    const obj = currentObjects[index];
-    if (!obj) return;
-    const part = obj.parts[partName];
-    if (!part) return;
+    const obj = index !== undefined ? currentObjects[index] : undefined;
+    const part = obj?.parts[partName];
+    if (!part) return waitId;
 
-    currentObjects = currentObjects.slice();
-    currentObjects[index] = {
-      ...obj,
-      parts: {
-        ...obj.parts,
-        [partName]: {
-          ...part,
-          rotation,
-        },
-      },
-    };
-  }
-
-  function replacePartMovement(objectId: string, partName: string): void {
     // A new movement on the same Part replaces the old one, resolving the old waiter with false.
     const existingIndex = movements.findIndex(
       (m) => m.objectId === objectId && m.partName === partName,
@@ -585,6 +573,9 @@ export function createSimulation(
       movements.splice(existingIndex, 1);
       queueResume(replaced, false);
     }
+
+    movements.push(build(waitId, part));
+    return waitId;
   }
 
   const host: ObjectCodeHost = {
@@ -696,34 +687,24 @@ export function createSimulation(
       partialTarget: PartialPosition,
       seconds: number,
     ) {
-      const waitId = nextWaitId++;
-      if (isInactiveObject(objectId)) return waitId;
-
-      const index = objectIndexById.get(objectId);
-      const obj = index !== undefined ? currentObjects[index] : undefined;
-      const part = obj?.parts[partName];
-      if (!part) return waitId;
-
-      replacePartMovement(objectId, partName);
-
-      const start: Position = { ...part.position };
-      const target: Position = {
-        x: partialTarget.x ?? start.x,
-        y: partialTarget.y ?? start.y,
-        z: partialTarget.z ?? start.z,
-      };
-      movements.push({
-        kind: "move",
-        waitId,
-        objectId,
-        routineId,
-        partName,
-        start,
-        target,
-        elapsedSteps: 0,
-        totalSteps: stepsForSeconds(seconds),
+      return startPartMovement(objectId, partName, (waitId, part) => {
+        const start: Position = { ...part.position };
+        return {
+          kind: "move",
+          waitId,
+          objectId,
+          routineId,
+          partName,
+          start,
+          target: {
+            x: partialTarget.x ?? start.x,
+            y: partialTarget.y ?? start.y,
+            z: partialTarget.z ?? start.z,
+          },
+          elapsedSteps: 0,
+          totalSteps: stepsForSeconds(seconds),
+        };
       });
-      return waitId;
     },
 
     startPartTurn(
@@ -733,17 +714,7 @@ export function createSimulation(
       angle: number,
       seconds: number,
     ) {
-      const waitId = nextWaitId++;
-      if (isInactiveObject(objectId)) return waitId;
-
-      const index = objectIndexById.get(objectId);
-      const obj = index !== undefined ? currentObjects[index] : undefined;
-      const part = obj?.parts[partName];
-      if (!part) return waitId;
-
-      replacePartMovement(objectId, partName);
-
-      movements.push({
+      return startPartMovement(objectId, partName, (waitId, part) => ({
         kind: "turn",
         waitId,
         objectId,
@@ -753,8 +724,7 @@ export function createSimulation(
         target: angle,
         elapsedSteps: 0,
         totalSteps: stepsForSeconds(seconds),
-      });
-      return waitId;
+      }));
     },
 
     setObjectVisible(objectId, visible) {
@@ -774,8 +744,7 @@ export function createSimulation(
       if (isInactiveObject(objectId) || objectId === currentAndroid.id) return;
       const index = objectIndexById.get(objectId);
       if (index === undefined) return;
-      removedObjects.add(objectId);
-      removedObjectStates.set(objectId, currentObjects[index]!);
+      removedObjects.set(objectId, currentObjects[index]!);
       cleanupObjectActivity(objectId);
       currentObjects = currentObjects.filter((obj) => obj.id !== objectId);
       rebuildObjectIndices();
@@ -842,6 +811,7 @@ export function createSimulation(
       waits: cloneWaits(waits),
       routines: { ...routines },
       disabledObjects: [...disabledObjects],
+      removedObjects: [...removedObjects.values()],
       nextWaitId,
       nextRoutineId,
     };
@@ -1042,13 +1012,13 @@ export function createSimulation(
               move.target,
               elapsedSteps / move.totalSteps,
             );
-        setPartPosition(move.objectId, move.partName, position);
+        updatePart(move.objectId, move.partName, { position });
       } else {
         const rotation = finished
           ? move.target
           : move.start +
             (move.target - move.start) * (elapsedSteps / move.totalSteps);
-        setPartRotation(move.objectId, move.partName, rotation);
+        updatePart(move.objectId, move.partName, { rotation });
       }
 
       if (finished) {

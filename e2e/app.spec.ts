@@ -85,6 +85,22 @@ async function restart(page: Page) {
   await page.waitForFunction(() => window.testHook?.ready === true);
 }
 
+/** Asserts that the current run has a numeric seed logged in the runner log, and returns it. */
+async function expectLoggedSeed(page: Page): Promise<number> {
+  const seed = await page.evaluate(() => window.testHook!.seed);
+  expect(typeof seed).toBe("number");
+  expect(
+    await page.evaluate(
+      (value) =>
+        window.testHook!.log.some((entry) =>
+          entry.text.includes(String(value)),
+        ),
+      seed,
+    ),
+  ).toBe(true);
+  return seed!;
+}
+
 const START = { x: 0, y: 0, z: 0 };
 
 /** How far the android is from the origin, in meters along the ground. */
@@ -264,15 +280,7 @@ test("starts with the Mission list, plays a Mission, restarts and goes back with
   // Choose the Mission from the list.
   await missionButton.click();
   await page.waitForFunction(() => window.testHook?.ready === true);
-  const firstSeed = await page.evaluate(() => window.testHook!.seed);
-  expect(typeof firstSeed).toBe("number");
-  expect(
-    await page.evaluate(
-      (seed) =>
-        window.testHook!.log.some((entry) => entry.text.includes(String(seed))),
-      firstSeed,
-    ),
-  ).toBe(true);
+  const firstSeed = await expectLoggedSeed(page);
   await expect(list).toBeHidden();
   await expect(page.locator("canvas")).toBeVisible();
   await expect(
@@ -299,16 +307,8 @@ test("starts with the Mission list, plays a Mission, restarts and goes back with
 
   // Click Restart: resets state cleanly without reloading the page, with a new logged seed.
   await restart(page);
-  const restartedSeed = await page.evaluate(() => window.testHook!.seed);
-  expect(typeof restartedSeed).toBe("number");
+  const restartedSeed = await expectLoggedSeed(page);
   expect(restartedSeed).not.toBe(firstSeed);
-  expect(
-    await page.evaluate(
-      (seed) =>
-        window.testHook!.log.some((entry) => entry.text.includes(String(seed))),
-      restartedSeed,
-    ),
-  ).toBe(true);
   expect(
     await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
   ).toBe("same-page");
@@ -335,16 +335,8 @@ test("starts with the Mission list, plays a Mission, restarts and goes back with
   // Choosing the Mission again starts cleanly from step 0 with a new logged seed.
   await missionButton.click();
   await page.waitForFunction(() => window.testHook?.ready === true);
-  const thirdSeed = await page.evaluate(() => window.testHook!.seed);
-  expect(typeof thirdSeed).toBe("number");
+  const thirdSeed = await expectLoggedSeed(page);
   expect(thirdSeed).not.toBe(restartedSeed);
-  expect(
-    await page.evaluate(
-      (seed) =>
-        window.testHook!.log.some((entry) => entry.text.includes(String(seed))),
-      thirdSeed,
-    ),
-  ).toBe(true);
   expect(await androidPosition(page)).toEqual(START);
   expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(0);
 });
