@@ -1,7 +1,7 @@
 // PROTOTYPE for "What does the Mission Editor look like?" (#164). Throwaway.
 // Three variants of one editor, ?variant=A to C: panels around the scene, everything in the scene, plan and text.
 import { FLOORS, MODELS, READY, SOUNDS, makeMission } from "./mission.js";
-import { boxesOf, groundAt, outOf, partPlace, rad } from "./geometry.js";
+import { boxesOf, groundAt, nearest, outOf, partPlace, rad } from "./geometry.js";
 import { createPlay, DT, EVENTS, floorAt } from "./play.js";
 import { createPreview, createView, loadModels } from "./view.js";
 import {
@@ -439,7 +439,22 @@ function setVariant(v) {
 
 // ---- The mouse in the scene
 const mouse = { x: 0, y: 0, inside: false, drag: null };
-const isHidden = (id) => S.hideWalls && inst(id)?.def === "wall";
+// Whoever paints the floor or chooses a start needs to see the floor, also behind walls.
+const seeThrough = () => S.hideWalls || ["paint", "playFrom"].includes(S.tool.type);
+const isHidden = (id) => seeThrough() && inst(id)?.def === "wall";
+/** Where the android can start: exactly under the pointer, or the nearest free spot. null outside the Mission. */
+function startSpot() {
+  const p = placeUnder({ altKey: true }), { x: w, z: d } = S.mission.size;
+  if (Math.abs(p.x) > w / 2 || Math.abs(p.z) > d / 2) return null;
+  const boxes = solidBoxes().filter((b) => b.part.blocks), tops = boxes.filter((b) => b.part.walkable);
+  for (let far = 0; far < 4; far += 0.1) for (let k = 0; k < (far ? 24 : 1); k++) {
+    const x = p.x + Math.cos((k * Math.PI) / 12) * far, z = p.z + Math.sin((k * Math.PI) / 12) * far;
+    if (Math.abs(x) > w / 2 - 0.4 || Math.abs(z) > d / 2 - 0.4) continue;
+    const y = groundAt(tops, x, z, p.y + 0.25);
+    if (!boxes.some((b) => nearest(b, x, z).far < 0.37 && y < b.y1 - 0.01 && y + 1.85 > b.y0)) return { x: round(x), y, z: round(z) };
+  }
+  return null;
+}
 function placeUnder(e, leaveOut = new Set()) {
   const hit = view.hit(mouse.x, mouse.y, (id) => leaveOut.has(id) || isHidden(id) || defOf(inst(id) ?? { def: "wall" }).invisible), free = e?.altKey;
   const p = hit?.top && hit.y > 0.05 ? hit : view.spot(mouse.x, mouse.y);
@@ -462,7 +477,7 @@ const at = (e) => { const r = scene.getBoundingClientRect(); mouse.x = e.clientX
 scene.onpointerenter = () => (mouse.inside = true);
 scene.onpointerleave = () => { mouse.inside = false; if (!mouse.drag) S.ghost = []; };
 scene.oncontextmenu = (e) => e.preventDefault();
-scene.addEventListener("wheel", (e) => { e.preventDefault(); const was = view.spot(mouse.x, mouse.y); view.look.height = Math.min(40, Math.max(4, view.look.height * Math.exp(e.deltaY * 0.001))); if (!S.play) mouse.zoom = was; }, { passive: false });
+scene.addEventListener("wheel", (e) => { e.preventDefault(); const was = S.play ? null : view.spot(mouse.x, mouse.y); view.look.height = Math.min(40, Math.max(4, view.look.height * Math.exp(e.deltaY * 0.001))); if (was) { view.aim(); const q = view.spot(mouse.x, mouse.y); view.look.x += was.x - q.x; view.look.z += was.z - q.z; view.aim(); } }, { passive: false });
 scene.onpointerdown = (e) => {
   if (e.target.closest("button")) return;
   document.activeElement?.blur?.();
@@ -471,7 +486,7 @@ scene.onpointerdown = (e) => {
   const hit = view.hit(mouse.x, mouse.y, isHidden), t = S.tool;
   if (e.button) { mouse.drag = { type: "pan", from: { ...mouse }, look: { x: view.look.x, z: view.look.z }, spot: view.spot(mouse.x, mouse.y), moved: false }; return; }
   if (S.play) return select(hit ? [hit.id] : []);
-  if (t.type === "playFrom") return play(placeUnder(e));
+  if (t.type === "playFrom") { const from = startSpot(); return from && play(from); }
   if (t.type === "pick") {
     const i = inst(t.id), p = defOf(i).properties.find((q) => q.name === t.prop);
     if (!t.multi) { if (hit && hit.id !== t.id) { setValue([t.id], p, hit.id); setTool({ type: "select" }); } return; }
@@ -496,7 +511,7 @@ scene.onpointermove = (e) => {
   if (S.play) return;
   if (d?.type === "paint") return paintTile(e);
   if (t.type === "place") S.ghost = d?.type === "place" && S.mission.definitions[t.def].row ? rowOf(e) : [{ def: t.def, turn: t.turn, ...placeUnder(e) }];
-  if (t.type === "playFrom") S.ghost = [{ def: "android", turn: 0, ...placeUnder(e) }];
+  if (t.type === "playFrom") { const from = startSpot(); S.ghost = from ? [{ def: "android", turn: 0, ...from }] : []; }
   if (d?.type === "move") {
     if (!d.moved && Math.hypot(mouse.x - d.sx, mouse.y - d.sy) < 5) return;
     if (!d.moved) { begin(); d.moved = true; }
@@ -600,7 +615,10 @@ function overlay() {
   if (d?.type === "frame") out += `<rect x="${Math.min(d.x, mouse.x)}" y="${Math.min(d.y, mouse.y)}" width="${Math.abs(d.x - mouse.x)}" height="${Math.abs(d.y - mouse.y)}" fill="#57d7ff22" stroke="#57d7ff"/>`;
   if (S.tool.type === "paint" && mouse.inside) {
     const p = view.spot(mouse.x, mouse.y), x = Math.floor(p.x), z = Math.floor(p.z), f = FLOORS[S.tool.floor === "erase" ? S.mission.floor.basic : S.tool.floor];
-    out += path([[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1], [x, z]].map(([a, b]) => project(a, 0.02, b)), 'stroke="#fff" stroke-width="2"');
+    const inside = Math.abs(p.x) < S.mission.size.x / 2 && Math.abs(p.z) < S.mission.size.z / 2;
+    if (!inside) return out + text(mouse.x, mouse.y - 14, "outside the Mission", "#ff6b5b");
+    out += `<path d="M${[[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]].map(([a, b]) => project(a, 0.02, b).join(" ")).join("L")}Z" fill="${f.colour}" stroke="#fff" stroke-width="2"/>`;
+    if (S.tool.floor === S.mission.floor.basic) out += text(mouse.x, mouse.y - 22, `${f.title} is already the basic floor`, "#ffc247");
     for (const [name, reach] of [["walking", 2], ["running", 6]]) { const r = reach * f.factor; out += ring(x + 0.5, 0.02, z + 0.5, r, 'stroke="#ffd479" stroke-dasharray="4 4"') + text(...project(x + 0.5 + r, 0.02, z + 0.5), `${name} ${round(r)} m`, "#ffd479", 11); }
   }
   if (S.tool.type === "pick" && mouse.inside) { const hit = view.hit(mouse.x, mouse.y, isHidden), from = inst(S.tool.id); if (hit && hit.id !== S.tool.id) out += outlineOf(inst(hit.id), 'stroke="#ffd479" stroke-width="2"'); const a = project(...middle(from)); out += path([a, [mouse.x, mouse.y]], 'stroke="#57d7ff" stroke-width="2" stroke-dasharray="3 4"'); }
@@ -613,7 +631,7 @@ function hintText() {
   if (t.type === "place") return `${S.mission.definitions[t.def].name}: click to place${S.mission.definitions[t.def].row ? ", drag for a row" : ""} · R turns · Alt without snapping · Esc ends`;
   if (t.type === "paint") return "Paint by dragging · R turns the tile · Shift erases · rings: how far steps are heard here · Esc ends";
   if (t.type === "pick") return t.multi ? "Click objects in order, or the floor for a new waypoint · Esc ends" : `Click the object for "${t.prop}" · Esc ends`;
-  if (t.type === "playFrom") return "Click where the android starts";
+  if (t.type === "playFrom") return "Click where the android starts, exactly there or at the nearest free spot · Esc ends";
   return S.sel.size ? "Drag to move · R turns · arrows nudge · Page up/down height · Ctrl+D copies · Delete" : "Click or frame objects · right mouse button moves the view · wheel zooms · , and . turn the view";
 }
 
@@ -631,10 +649,9 @@ function frame(now) {
     if (S.fit) { S.fit = false; view.look.height = Math.max(S.mission.size.z + 3, ((S.mission.size.x + 1) * hgt) / w); }
     const p = S.play, a = p?.android;
     if (p) Object.assign(view.look, { x: a.x, z: a.z });
-    if (mouse.zoom) { const q = view.spot(mouse.x, mouse.y); if (Math.abs(q.x - mouse.zoom.x) + Math.abs(q.z - mouse.zoom.z) > 0.01) { view.look.x += mouse.zoom.x - q.x; view.look.z += mouse.zoom.z - q.z; } else mouse.zoom = null; }
     const objects = p ? p.objects : S.mission.instances;
     const watchers = new Set(objects.filter((o) => defOf(o)?.watcher && (p || S.fields === "all" || (S.fields === "selected" && S.sel.has(o.id)))).map((o) => o.id));
-    const faded = p ? (frame.n = (frame.n ?? 0) + 1) % 6 ? frame.faded : (frame.faded = new Set([...view.covering(a.x, a.y + 1, a.z)].filter((id) => inst(id)?.def !== "android" && !defOf(inst(id) ?? { def: "wall" }).character))) : new Set(S.hideWalls ? S.mission.instances.filter((i) => i.def === "wall").map((i) => i.id) : []);
+    const faded = p ? (frame.n = (frame.n ?? 0) + 1) % 6 ? frame.faded : (frame.faded = new Set([...view.covering(a.x, a.y + 1, a.z)].filter((id) => inst(id)?.def !== "android" && !defOf(inst(id) ?? { def: "wall" }).character))) : new Set(seeThrough() ? S.mission.instances.filter((i) => i.def === "wall").map((i) => i.id) : []);
     view.ghosts(S.mission, p ? [] : S.ghost ?? []);
     view.draw(S.mission, objects, { playing: Boolean(p), watchers, faded, crouching: p?.s.crouching, gameLight: p || S.gameLight, grid: p ? 0 : S.snap });
     svg.innerHTML = overlay();

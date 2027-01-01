@@ -229,6 +229,7 @@ export function createView(canvas) {
 
   return {
     look,
+    aim: () => aim(camera, look, size.w / size.h),
     resize(w, h) { if (w === size.w && h === size.h) return; Object.assign(size, { w, h }); renderer.setSize(w, h, false); },
     /** objects: instances, or objects of a run. options: playing, hidden ids, watchers to show, game light, grid, fade */
     draw(mission, objects, o) {
