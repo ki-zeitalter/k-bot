@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>PROTOTYPE: being noticed by cameras and guards</title>
+<style>
+  :root { --line: #ffffff22; --accent: #57d7ff; }
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #0b1016; color: #e6eef8; font: 13px/1.45 system-ui, sans-serif; user-select: none; }
+  canvas { display: block; }
+  .panel { position: fixed; background: #10171fd9; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  #intro { left: 12px; top: 12px; width: 290px; max-height: calc(100vh - 24px); overflow: auto; }
+  #options { right: 12px; top: 12px; width: 275px; max-height: calc(100vh - 24px); overflow: auto; }
+  h1 { font-size: 14px; margin: 0 0 6px; } h2 { font-size: 11px; margin: 14px 0 4px; color: #9fb2c6; text-transform: uppercase; letter-spacing: .06em; }
+  p { margin: 0 0 6px; } ul { margin: 0; padding-left: 16px; } li { margin: 3px 0; }
+  kbd { background: #ffffff1c; border-radius: 3px; padding: 0 5px; font: inherit; }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0; }
+  select, button { background: #1b2631; color: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; font: inherit; }
+  select { width: 145px; } input[type=range] { width: 90px; accent-color: var(--accent); } output { width: 48px; text-align: right; }
+  #state, #log { color: #b9c8d8; font-variant-numeric: tabular-nums; } #state { white-space: pre-line; }
+  #log { min-height: 118px; } #log div { margin: 2px 0; } #log b { color: #fff; font-weight: 600; } #log i { color: #7d90a3; font-style: normal; }
+  #switcher { bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; background: #f2f5f8; padding: 6px; border-radius: 999px; box-shadow: 0 4px 18px #0008; }
+  #switcher button { background: none; border: 0; color: #18222c; border-radius: 999px; padding: 6px 13px; cursor: pointer; white-space: nowrap; }
+  #switcher button.on { background: #18222c; color: #fff; }
+  .mark { position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; display: grid; place-items: center; pointer-events: none; font-weight: 700; font-size: 15px; }
+  .mark span { width: 26px; height: 26px; border-radius: 50%; background: #0b1016; display: grid; place-items: center; }
+  #message { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); font-size: 15px; background: #0b1016cc; padding: 6px 14px; border-radius: 6px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #0b1016; z-index: 9; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<div id="intro" class="panel">
+  <h1>PROTOTYPE: being noticed</h1>
+  <p>Fetch the red key card from the far corner of the hall and bring it back to the start, without being noticed.</p>
+  <p id="about"></p>
+  <h2>Keys</h2>
+  <div><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move · <kbd>Shift</kbd> run · <kbd>C</kbd> crouch<br><kbd>Space</kbd> jump or climb · <kbd>Q</kbd> (hold) show all fields<br><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> change the display · <kbd>R</kbd> start again · <kbd>H</kbd> hide the panels</div>
+  <h2>State</h2><div id="state"></div>
+  <h2>Object Events, newest first</h2><div id="log"></div>
+  <h2>Try this in each display</h2>
+  <ul>
+    <li>Courtyard: pass the camera. It looks over the crates, but not at somebody crouching behind one.</li>
+    <li>Low walls: the standing guard sees you over them unless you crouch. The window between them hides nothing.</li>
+    <li>Let the camera notice you: the alarm locks the door until it has lost you.</li>
+    <li>Hall: run on the grating, then on the carpet. Who hears you?</li>
+    <li>Let a guard chase you, then climb onto the high platform or break the line of sight.</li>
+  </ul>
+</div>
+<div id="options" class="panel"></div>
+<div id="switcher" class="panel"></div>
+<div id="marks"></div><div id="message"></div><div id="loading">Loading…</div>
+<script>/*SCRIPT*/</script>
+</body>
+</html>
