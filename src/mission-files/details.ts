@@ -3,6 +3,7 @@ import {
   definitionFor,
   type LogEntry,
   type Mission,
+  type ObjectDefinition,
   type PropertyDeclaration,
 } from "../simulation/index.ts";
 
@@ -114,52 +115,49 @@ export function checkFloorTypes(
   }
 }
 
-export function checkAssets(
-  mission: Mission,
+function checkDefinitionAssets(
+  defId: string,
+  def: ObjectDefinition,
   knownAssets: KnownAssets,
   warnings: LogEntry[],
 ): void {
-  if (mission.backgroundSound) {
-    checkAssetReference(
-      mission.backgroundSound,
-      "sound",
-      "backgroundSound",
-      knownAssets,
-      warnings,
-    );
-  }
-  for (const [defId, def] of Object.entries(mission.definitions)) {
-    const defContext = { definition: defId };
-    for (const [partName, part] of Object.entries(def.parts)) {
-      if (part.model !== null) {
-        checkAssetReference(
-          part.model,
-          "model",
-          `Part "${partName}"`,
-          knownAssets,
-          warnings,
-          defContext,
-        );
-      }
-    }
-    checkAssetDeclarations(
-      def.properties,
-      (propName) => `Property "${propName}" default`,
-      knownAssets,
-      warnings,
-      defContext,
-    );
-    for (const [actionName, action] of Object.entries(def.actions)) {
-      checkAssetDeclarations(
-        action.values,
-        (valueName) =>
-          `Object Action "${actionName}" value "${valueName}" default`,
+  const defContext = { definition: defId };
+  for (const [partName, part] of Object.entries(def.parts)) {
+    if (part.model !== null) {
+      checkAssetReference(
+        part.model,
+        "model",
+        `Part "${partName}"`,
         knownAssets,
         warnings,
         defContext,
       );
     }
   }
+  checkAssetDeclarations(
+    def.properties,
+    (propName) => `Property "${propName}" default`,
+    knownAssets,
+    warnings,
+    defContext,
+  );
+  for (const [actionName, action] of Object.entries(def.actions)) {
+    checkAssetDeclarations(
+      action.values,
+      (valueName) =>
+        `Object Action "${actionName}" value "${valueName}" default`,
+      knownAssets,
+      warnings,
+      defContext,
+    );
+  }
+}
+
+function checkInstanceAssets(
+  mission: Mission,
+  knownAssets: KnownAssets,
+  warnings: LogEntry[],
+): void {
   for (const instance of mission.objects) {
     const def = definitionFor(mission, instance.definition);
     if (!def) continue;
@@ -178,4 +176,24 @@ export function checkAssets(
       }
     }
   }
+}
+
+export function checkAssets(
+  mission: Mission,
+  knownAssets: KnownAssets,
+  warnings: LogEntry[],
+): void {
+  if (mission.backgroundSound) {
+    checkAssetReference(
+      mission.backgroundSound,
+      "sound",
+      "backgroundSound",
+      knownAssets,
+      warnings,
+    );
+  }
+  for (const [defId, def] of Object.entries(mission.definitions)) {
+    checkDefinitionAssets(defId, def, knownAssets, warnings);
+  }
+  checkInstanceAssets(mission, knownAssets, warnings);
 }

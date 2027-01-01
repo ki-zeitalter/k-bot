@@ -28,13 +28,10 @@ function createElement<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-export function mountPageUi(
-  container: HTMLElement,
-  canvas: HTMLCanvasElement,
-  loadingDisplay: HTMLElement,
+function buildListView(
   missions: readonly BuiltInMission[],
-  callbacks: PageCallbacks,
-): PageUi {
+  callbacks: Pick<PageCallbacks, "onChooseMission" | "onOpenFile">,
+) {
   const listView = createElement("main", "mission-list-view");
   const inner = createElement("div", "mission-list-inner");
   inner.append(createElement("h1", undefined, "k-bot"));
@@ -94,6 +91,26 @@ export function mountPageUi(
   inner.append(list);
   listView.append(inner);
 
+  return {
+    listView,
+    clearError() {
+      errorBox.hidden = true;
+      errorTitle.textContent = "";
+      errorList.replaceChildren();
+    },
+    showFileError(fileName: string, errors: readonly string[]) {
+      errorTitle.textContent = `Could not open "${fileName}":`;
+      errorList.replaceChildren(
+        ...errors.map((message) => createElement("li", undefined, message)),
+      );
+      errorBox.hidden = false;
+    },
+  };
+}
+
+function buildHud(
+  callbacks: Pick<PageCallbacks, "onRestart" | "onBackToList">,
+) {
   const hud = createElement("header", "mission-hud");
   hud.hidden = true;
   const hudTitle = createElement("h1", "mission-hud-title");
@@ -127,13 +144,23 @@ export function mountPageUi(
   actions.append(restartButton, backButton);
   hud.append(hudInfo, actions);
 
-  container.append(listView, hud);
+  return { hud, hudTitle, hudGoal };
+}
 
-  function clearError() {
-    errorBox.hidden = true;
-    errorTitle.textContent = "";
-    errorList.replaceChildren();
-  }
+export function mountPageUi(
+  container: HTMLElement,
+  canvas: HTMLCanvasElement,
+  loadingDisplay: HTMLElement,
+  missions: readonly BuiltInMission[],
+  callbacks: PageCallbacks,
+): PageUi {
+  const { listView, clearError, showFileError } = buildListView(
+    missions,
+    callbacks,
+  );
+  const { hud, hudTitle, hudGoal } = buildHud(callbacks);
+
+  container.append(listView, hud);
 
   return {
     showList() {
@@ -159,12 +186,6 @@ export function mountPageUi(
       canvas.hidden = false;
       hud.hidden = false;
     },
-    showFileError(fileName, errors) {
-      errorTitle.textContent = `Could not open "${fileName}":`;
-      errorList.replaceChildren(
-        ...errors.map((message) => createElement("li", undefined, message)),
-      );
-      errorBox.hidden = false;
-    },
+    showFileError,
   };
 }

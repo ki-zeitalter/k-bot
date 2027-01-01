@@ -1,3 +1,6 @@
+const JSON_NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+const HEX_QUAD = /[0-9a-fA-F]{4}/y;
+
 function lineAtOffset(source: string, offset: number): number {
   let line = 1;
   const limit = Math.min(offset, source.length);
@@ -27,6 +30,21 @@ function findJsonErrorLine(source: string): number {
     throw pos;
   }
 
+  const parseEscape = () => {
+    pos++;
+    const esc = source[pos];
+    if (esc === undefined) fail();
+    if (esc === "u") {
+      pos++;
+      HEX_QUAD.lastIndex = pos;
+      if (!HEX_QUAD.test(source)) fail();
+      pos += 4;
+      return;
+    }
+    if (!'"\\/bfnrt'.includes(esc)) fail();
+    pos++;
+  };
+
   const parseString = () => {
     if (source[pos] !== '"') fail();
     pos++;
@@ -37,49 +55,17 @@ function findJsonErrorLine(source: string): number {
         return;
       }
       if (ch < 0x20) fail();
-      if (ch === 0x5c) {
-        pos++;
-        const esc = source[pos];
-        if (esc === undefined) fail();
-        if (esc === "u") {
-          pos++;
-          for (let i = 0; i < 4; i++) {
-            const hex = source[pos];
-            if (hex === undefined || !/[0-9a-fA-F]/.test(hex)) fail();
-            pos++;
-          }
-        } else if ('"\\/bfnrt'.includes(esc)) {
-          pos++;
-        } else {
-          fail();
-        }
-      } else {
-        pos++;
-      }
+      if (ch === 0x5c) parseEscape();
+      else pos++;
     }
     fail();
   };
 
   const parseNumber = () => {
-    if (source[pos] === "-") pos++;
-    if (source[pos] === "0") {
-      pos++;
-    } else if (pos < len && /[1-9]/.test(source[pos]!)) {
-      while (pos < len && /[0-9]/.test(source[pos]!)) pos++;
-    } else {
-      fail();
-    }
-    if (source[pos] === ".") {
-      pos++;
-      if (pos >= len || !/[0-9]/.test(source[pos]!)) fail();
-      while (pos < len && /[0-9]/.test(source[pos]!)) pos++;
-    }
-    if (source[pos] === "e" || source[pos] === "E") {
-      pos++;
-      if (source[pos] === "+" || source[pos] === "-") pos++;
-      if (pos >= len || !/[0-9]/.test(source[pos]!)) fail();
-      while (pos < len && /[0-9]/.test(source[pos]!)) pos++;
-    }
+    JSON_NUMBER.lastIndex = pos;
+    const match = JSON_NUMBER.exec(source);
+    if (!match) fail();
+    pos += match[0].length;
   };
 
   const parseLiteral = (literal: string) => {

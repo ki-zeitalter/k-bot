@@ -229,6 +229,41 @@ function parseMissionRoot(
   return { raw };
 }
 
+function runFormatStep(
+  current: JsonObject,
+  version: number,
+  converters: FormatConverters,
+): { readonly raw: JsonObject } | { readonly error: string } {
+  const convert = converters[version];
+  if (!convert) {
+    return { error: `formatVersion: unsupported older version ${version}` };
+  }
+  const nextVersion = version + 1;
+  let converted: unknown;
+  try {
+    converted = convert(current);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      error: `formatVersion: failed to convert from version ${version} to ${nextVersion}: ${detail}`,
+    };
+  }
+  if (!isPlainObject(converted)) {
+    return {
+      error: `formatVersion: converter for version ${version} did not return an object`,
+    };
+  }
+  if (
+    converted["formatVersion"] !== undefined &&
+    converted["formatVersion"] !== nextVersion
+  ) {
+    return {
+      error: `formatVersion: converter for version ${version} produced unexpected formatVersion ${JSON.stringify(converted["formatVersion"])}`,
+    };
+  }
+  return { raw: { ...converted, formatVersion: nextVersion } };
+}
+
 function convertToCurrentFormat(
   raw: JsonObject,
   converters: FormatConverters,
@@ -242,38 +277,11 @@ function convertToCurrentFormat(
       error: `formatVersion: version ${rawVersion} is newer than supported version ${CURRENT_FORMAT_VERSION}`,
     };
   }
-  let version = rawVersion;
   let current = raw;
-  while (version < CURRENT_FORMAT_VERSION) {
-    const convert = converters[version];
-    if (!convert) {
-      return { error: `formatVersion: unsupported older version ${version}` };
-    }
-    const nextVersion = version + 1;
-    let converted: unknown;
-    try {
-      converted = convert(current);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      return {
-        error: `formatVersion: failed to convert from version ${version} to ${nextVersion}: ${detail}`,
-      };
-    }
-    if (!isPlainObject(converted)) {
-      return {
-        error: `formatVersion: converter for version ${version} did not return an object`,
-      };
-    }
-    if (
-      converted["formatVersion"] !== undefined &&
-      converted["formatVersion"] !== nextVersion
-    ) {
-      return {
-        error: `formatVersion: converter for version ${version} produced unexpected formatVersion ${JSON.stringify(converted["formatVersion"])}`,
-      };
-    }
-    current = { ...converted, formatVersion: nextVersion };
-    version = nextVersion;
+  for (let version = rawVersion; version < CURRENT_FORMAT_VERSION; version++) {
+    const step = runFormatStep(current, version, converters);
+    if ("error" in step) return step;
+    current = step.raw;
   }
   return { raw: current };
 }
