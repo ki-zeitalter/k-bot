@@ -8,6 +8,8 @@ const MAX_PENDING_STEPS = MAX_FRAME_SECONDS * STEPS_PER_SECOND;
 export interface StepClock {
   /** Returns how many Simulation Steps to advance, dropping uncatchable time rather than skipping steps. */
   stepsDue(elapsedSeconds: number): number;
+  /** Fraction in [0, 1) of the next Simulation Step that has elapsed, for Rendering interpolation. */
+  readonly fraction: number;
   /** Clears any leftover fractional time, e.g. when starting or restarting a Mission. */
   reset(): void;
 }
@@ -24,6 +26,9 @@ export function createStepClock(): StepClock {
       const steps = Math.floor(pending);
       pending -= steps;
       return steps;
+    },
+    get fraction() {
+      return pending;
     },
     reset() {
       pending = 0;

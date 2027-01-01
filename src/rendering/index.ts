@@ -1,6 +1,7 @@
 import { Group } from "three";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import type {
+  Direction,
   ObjectState,
   PartState,
   Position,
@@ -28,6 +29,14 @@ export { createNightView } from "./night-view.ts";
 export { toScreen } from "./screen-position.ts";
 
 const DEG_TO_RAD = Math.PI / 180;
+const TWO_PI = Math.PI * 2;
+
+export interface DrawInterpolation {
+  /** State of the Simulation Step immediately before `state`. */
+  readonly previous: SimulationState;
+  /** Fraction in [0, 1] between `previous` (0) and `state` (1). */
+  readonly alpha: number;
+}
 
 interface ObjectNodes {
   readonly group: Group;
@@ -39,11 +48,33 @@ export interface Rendering {
   mount(state: SimulationState, models: ReadonlyMap<string, LoadedModel>): void;
   /** Removes the current Mission's objects from the scene. */
   unmount(): void;
-  draw(state: SimulationState): void;
+  draw(state: SimulationState, interpolation?: DrawInterpolation): void;
   /** Name of the animation clip currently playing on the android, or null. */
   readonly clip: ClipName | null;
   /** Where the camera shows a position, in CSS pixels from the top left of the window. */
   toScreen(position: Position): { x: number; y: number };
+}
+
+function lerp(from: number, to: number, alpha: number): number {
+  return from + (to - from) * alpha;
+}
+
+function lerpPosition(from: Position, to: Position, alpha: number): Position {
+  return {
+    x: lerp(from.x, to.x, alpha),
+    y: lerp(from.y, to.y, alpha),
+    z: lerp(from.z, to.z, alpha),
+  };
+}
+
+function lerpAngleRadians(from: number, to: number, alpha: number): number {
+  const delta =
+    ((((to - from + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI) - Math.PI;
+  return from + delta * alpha;
+}
+
+function facingAngle(facing: Direction): number {
+  return Math.atan2(facing.x, facing.z);
 }
 
 function buildPartGroup(
@@ -88,6 +119,14 @@ function buildObjectNode(
   return animation
     ? { node: { group: objectGroup, parts: partGroups }, animation }
     : { node: { group: objectGroup, parts: partGroups } };
+}
+
+function indexObjects(
+  state: SimulationState,
+): ReadonlyMap<string, ObjectState> {
+  const map = new Map<string, ObjectState>();
+  for (const obj of state.objects) map.set(obj.id, obj);
+  return map;
 }
 
 export function createRendering(canvas: HTMLCanvasElement): Rendering {
@@ -140,31 +179,70 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
     get clip() {
       return animation?.clip ?? null;
     },
-    draw(state) {
+    draw(state, interpolation) {
+      const alpha =
+        interpolation !== undefined
+          ? Math.min(1, Math.max(0, interpolation.alpha))
+          : 1;
+      const previous = interpolation?.previous;
+      const previousObjects =
+        previous && alpha < 1 ? indexObjects(previous) : undefined;
+
       for (const obj of state.objects) {
         const node = objectNodes.get(obj.id);
         if (!node) continue;
+        const prevObj = previousObjects?.get(obj.id);
+        const position = prevObj
+          ? lerpPosition(prevObj.position, obj.position, alpha)
+          : obj.position;
+
         node.group.visible = obj.visible;
-        node.group.position.set(obj.position.x, obj.position.y, obj.position.z);
-        node.group.rotation.y =
-          obj.id === state.android.id
-            ? Math.atan2(state.android.facing.x, state.android.facing.z)
-            : obj.rotation * DEG_TO_RAD;
+        node.group.position.set(position.x, position.y, position.z);
+        if (obj.id === state.android.id) {
+          const prevAngle = previous
+            ? facingAngle(previous.android.facing)
+            : facingAngle(state.android.facing);
+          node.group.rotation.y = lerpAngleRadians(
+            prevAngle,
+            facingAngle(state.android.facing),
+            alpha,
+          );
+        } else {
+          const rotation = prevObj
+            ? lerp(prevObj.rotation, obj.rotation, alpha)
+            : obj.rotation;
+          node.group.rotation.y = rotation * DEG_TO_RAD;
+        }
 
         for (const part of Object.values(obj.parts)) {
           const partGroup = node.parts.get(part.name);
           if (!partGroup) continue;
+          const prevPart = prevObj?.parts[part.name];
+          const partPosition = prevPart
+            ? lerpPosition(prevPart.position, part.position, alpha)
+            : part.position;
+          const partRotation = prevPart
+            ? lerp(prevPart.rotation, part.rotation, alpha)
+            : part.rotation;
           partGroup.position.set(
-            part.position.x,
-            part.position.y,
-            part.position.z,
+            partPosition.x,
+            partPosition.y,
+            partPosition.z,
           );
-          partGroup.rotation.y = part.rotation * DEG_TO_RAD;
+          partGroup.rotation.y = partRotation * DEG_TO_RAD;
         }
       }
 
-      animation?.apply(state);
-      gameCamera.follow(state.android.position);
+      animation?.apply(state, previous ? { previous, alpha } : undefined);
+      const cameraTarget =
+        previous && alpha < 1
+          ? lerpPosition(
+              previous.android.position,
+              state.android.position,
+              alpha,
+            )
+          : state.android.position;
+      gameCamera.follow(cameraTarget);
       night.draw(gameCamera.camera);
     },
     toScreen(position) {

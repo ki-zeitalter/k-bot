@@ -568,8 +568,11 @@ test("on a PC that is too slow, uncatchable time is dropped and never a Simulati
   // Negative elapsed time never goes backwards, and reset clears any leftover fraction.
   expect(slowClock.stepsDue(-1)).toBe(0);
   slowClock.stepsDue(0.01);
+  expect(slowClock.fraction).toBeCloseTo(0.6);
   slowClock.reset();
+  expect(slowClock.fraction).toBe(0);
   expect(slowClock.stepsDue(0.01)).toBe(0);
+  expect(slowClock.fraction).toBeCloseTo(0.6);
 });
 
 test("a door opens and closes by itself through Object Code reacting to MISSION_STARTED", async () => {

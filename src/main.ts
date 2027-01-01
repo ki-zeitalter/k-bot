@@ -19,6 +19,7 @@ import {
   type Mission,
   type ObjectCodeRunner,
   type SimulationEvent,
+  type SimulationState,
 } from "./simulation/index.ts";
 import { createSound, loadMissionSounds, type Sound } from "./sound/index.ts";
 
@@ -55,6 +56,7 @@ let rafId: number | undefined;
 let creditsOpen = false;
 let persistedMuted = false;
 let previous: number | undefined;
+let previousState: SimulationState | undefined;
 let paused = false;
 let spareCodeRunner: ObjectCodeRunner | undefined;
 let spareToken = 0;
@@ -119,6 +121,7 @@ function stopActiveRun() {
   stopLoop();
   clearSpareCodeRunner();
   runner.stop();
+  previousState = undefined;
   rendering?.unmount();
   if (sound) {
     persistedMuted = sound.muted;
@@ -133,6 +136,7 @@ function advance(steps: number) {
   }
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
+    previousState = runner.state;
     const result = runner.step(input.read());
     events.push(...result.events);
     logMistakes(result.log);
@@ -146,6 +150,7 @@ function stepWithinBudget(steps: number): SimulationEvent[] {
   const startedAt = performance.now();
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
+    previousState = runner.state;
     const result = runner.step(input.read());
     events.push(...result.events);
     logMistakes(result.log);
@@ -158,10 +163,21 @@ function stepWithinBudget(steps: number): SimulationEvent[] {
 
 function frame(now: number) {
   if (view !== "playing" || !runner.running || !rendering || !sound) return;
+  if (paused) {
+    previous = now;
+    rendering.draw(runner.state);
+    rafId = requestAnimationFrame(frame);
+    return;
+  }
   const steps = clock.stepsDue((now - (previous ?? now)) / 1000);
   previous = now;
   const events = stepWithinBudget(steps);
-  rendering.draw(runner.state);
+  rendering.draw(
+    runner.state,
+    previousState
+      ? { previous: previousState, alpha: clock.fraction }
+      : undefined,
+  );
   sound.update(runner.state, events);
   rafId = requestAnimationFrame(frame);
 }
@@ -205,6 +221,7 @@ async function beginRun(
   );
 
   view = "playing";
+  previousState = runner.state;
   pageUi.showPlaying(loaded.mission);
   rendering.draw(runner.state);
   sound.update(runner.state, []);
