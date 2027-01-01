@@ -220,6 +220,22 @@ function createHostBridgeObject(
     return vm.newNumber(waitId);
   });
 
+  registerFn("startPartTurn", (objectId, routineId, partName, angle, secs) => {
+    const waitId = getHost().startPartTurn(
+      objectId.toString(),
+      readOptionalNumber(routineId),
+      partName.toString(),
+      angle.toNumber(),
+      secs.toNumber(),
+    );
+    return vm.newNumber(waitId);
+  });
+
+  registerFn("setObjectVisible", (objectId, visible) => {
+    getHost().setObjectVisible(objectId.toString(), visible.toBoolean());
+    return vm.undefined;
+  });
+
   registerFn("beginRoutine", (objectId) => {
     const routineId = getHost().beginRoutine(objectId.toString());
     return vm.newNumber(routineId);

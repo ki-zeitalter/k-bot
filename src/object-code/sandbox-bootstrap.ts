@@ -810,7 +810,27 @@ export const SANDBOX_BOOTSTRAP = `
         );
         return trackWait(objectId, waitId);
       });
-      const partHandle = { moveTo };
+      const turnTo = origFreeze(function turnTo(angle, seconds) {
+        if (!activeEntry || activeEntry.objectId !== objectId) {
+          throw new origTypeError("Cannot turn a Part of another object");
+        }
+        if (typeof angle !== "number" || !origIsFinite(angle)) {
+          throw new origTypeError("turnTo expects a finite angle in degrees");
+        }
+        if (typeof seconds !== "number" || !origIsFinite(seconds) || seconds < 0) {
+          throw new origTypeError("turnTo expects a non-negative number of seconds");
+        }
+        if (isReplaced(activeRoutineId)) return waitForever();
+        const waitId = host.startPartTurn(
+          objectId,
+          activeRoutineId,
+          partName,
+          angle,
+          seconds,
+        );
+        return trackWait(objectId, waitId);
+      });
+      const partHandle = { moveTo, turnTo };
       origDefineProperty(partHandle, "position", {
         get() {
           return freezePosition(host.getPartPosition(objectId, partName));
@@ -858,6 +878,16 @@ export const SANDBOX_BOOTSTRAP = `
     origDefineProperty(handle, "visible", {
       get() {
         return host.getObjectVisible(objectId) ?? false;
+      },
+      set(value) {
+        if (!activeEntry || activeEntry.objectId !== objectId) {
+          throw new origTypeError("Cannot change another object's visible property");
+        }
+        if (typeof value !== "boolean") {
+          throw new origTypeError("visible must be a boolean");
+        }
+        if (activeHasEnded) return;
+        host.setObjectVisible(objectId, value);
       },
       enumerable: true,
       configurable: true,

@@ -86,13 +86,27 @@ export interface ActiveWait extends Waiter {
 }
 
 /** Plain-data state for an in-flight `self.parts.<name>.moveTo(place, seconds)` call. */
-export interface ActivePartMovement extends Waiter {
+export interface ActivePartMove extends Waiter {
+  readonly kind: "move";
   readonly partName: string;
   readonly start: Position;
   readonly target: Position;
   readonly elapsedSteps: number;
   readonly totalSteps: number;
 }
+
+/** Plain-data state for an in-flight `self.parts.<name>.turnTo(angle, seconds)` call. */
+export interface ActivePartTurn extends Waiter {
+  readonly kind: "turn";
+  readonly partName: string;
+  readonly start: number;
+  readonly target: number;
+  readonly elapsedSteps: number;
+  readonly totalSteps: number;
+}
+
+/** Plain-data state for an in-flight Part movement (`moveTo` or `turnTo`). */
+export type ActivePartMovement = ActivePartMove | ActivePartTurn;
 
 export interface PartialPosition {
   readonly x?: number;
@@ -146,6 +160,14 @@ export interface ObjectCodeHost {
     target: PartialPosition,
     seconds: number,
   ): number;
+  startPartTurn(
+    objectId: string,
+    routineId: number | null,
+    partName: string,
+    angle: number,
+    seconds: number,
+  ): number;
+  setObjectVisible(objectId: string, visible: boolean): void;
   beginRoutine(objectId: string): number;
   log(objectId: string, text: string, line?: number): void;
   random(): number;
