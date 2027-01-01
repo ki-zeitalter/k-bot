@@ -18,4 +18,4 @@ The Mission Editor is a page of its own in this project, beside the game's page.
 ## Consequences
 
 - The code that runs a Mission must be able to start, stop and start again on one page without leaving anything behind.
-- Once Missions can be published, every Asset on offer has to stay (ADR 0014). Mark an Asset as not for Missions before that, not after.
+- Once Missions are published outside this repo, every Asset on offer has to stay (ADR 0014). Mark an Asset as not for Missions before that, not after.
