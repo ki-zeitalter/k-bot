@@ -15,14 +15,14 @@ import { expect, onTestFinished, test } from "vitest";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
-interface Finding {
-  readonly filename: string;
-  readonly message: string;
+type Finding = {
+  filename: string;
+  message: string;
   /** Where Oxlint's own rules put the message from our settings. */
-  readonly help?: string;
-}
+  help?: string;
+};
 
-/** Lints files, named by their path from the folder of the Simulation. */
+/** Lints files, named by their path from the folder of the Simulation, and returns the findings. */
 function findings(files: Record<string, string>): Finding[] {
   const project = mkdtempSync(join(tmpdir(), "simulation-boundary-"));
   onTestFinished(() => rmSync(project, { recursive: true, force: true }));
