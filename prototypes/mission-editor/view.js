@@ -186,13 +186,13 @@ export function createView(canvas) {
   const groups = new Map(), fieldMeshes = new Map();
 
   function drawFloor(m) {
-    const key = JSON.stringify([m.floor, m.size]);
+    const key = JSON.stringify([m.floor, m.size]), X = m.size.x1 - m.size.x0, Z = m.size.z1 - m.size.z0;
     if (key === floorKey) return;
     floorKey = key;
     const T = 48, c = floorCanvas.getContext("2d");
-    Object.assign(floorCanvas, { width: m.size.x * T, height: m.size.z * T });
-    for (let i = 0; i < m.size.x; i++) for (let k = 0; k < m.size.z; k++) {
-      const tile = m.floor.tiles[`${i - m.size.x / 2},${k - m.size.z / 2}`] ?? { type: m.floor.basic, turn: 0 };
+    Object.assign(floorCanvas, { width: X * T, height: Z * T });
+    for (let i = 0; i < X; i++) for (let k = 0; k < Z; k++) {
+      const tile = m.floor.tiles[`${i + m.size.x0},${k + m.size.z0}`] ?? { type: m.floor.basic, turn: 0 };
       c.save();
       c.translate((i + 0.5) * T, (k + 0.5) * T);
       c.rotate(rad(tile.turn));
@@ -207,17 +207,22 @@ export function createView(canvas) {
     }
     floorTexture.dispose();
     floorTexture.needsUpdate = true;
-    floor.scale.set(m.size.x, m.size.z, 1);
+    floor.scale.set(X, Z, 1);
+    floor.position.set(m.size.x0 + X / 2, 0, m.size.z0 + Z / 2);
+    const far = Math.hypot(X, Z) / 2 + 4;
+    Object.assign(sun.shadow.camera, { left: -far, right: far, top: far, bottom: -far, far: 200 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.target.position.copy(floor.position);
   }
   function drawGrid(m, step) {
-    const key = `${step} ${m.size.x} ${m.size.z}`;
+    const key = `${step} ${Object.values(m.size)}`;
     if (key === gridKey) return;
     gridKey = key;
     grid.clear();
     if (!step) return;
-    const points = [], X = m.size.x / 2, Z = m.size.z / 2;
-    for (let x = -X; x <= X; x += step) points.push(x, 0.012, -Z, x, 0.012, Z);
-    for (let z = -Z; z <= Z; z += step) points.push(-X, 0.012, z, X, 0.012, z);
+    const points = [], M = 4, x0 = m.size.x0 - M, x1 = m.size.x1 + M, z0 = m.size.z0 - M, z1 = m.size.z1 + M; // a little beyond the edge, where the Mission can grow
+    for (let x = x0; x <= x1; x += step) points.push(x, 0.012, z0, x, 0.012, z1);
+    for (let z = z0; z <= z1; z += step) points.push(x0, 0.012, z, x1, 0.012, z);
     const g = new BufferGeometry();
     g.setAttribute("position", new Float32BufferAttribute(points, 3));
     grid.add(new LineSegments(g, new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.1 })));
@@ -295,7 +300,7 @@ export function createView(canvas) {
       sun.intensity = o.gameLight ? l.main : 2.4;
       sun.color.set(o.gameLight ? l.mainColour : "#ffffff");
       const a = o.gameLight ? rad(l.angle) : 0.9;
-      sun.position.set(Math.cos(a) * 14, 20, Math.sin(a) * 14);
+      sun.position.set(Math.cos(a) * 42, 60, Math.sin(a) * 42).add(sun.target.position);
       aim(camera, look, size.w / size.h);
       renderer.render(scene, camera);
     },

@@ -1,7 +1,7 @@
 // PROTOTYPE. What is being edited, and everything that can be done to it. All three variants
 // and the stand-in for an AI assistant change the Mission through `change`, one undo step each.
 import { bring, MODELS, makeMission, READY } from "./mission.js";
-import { boxesOf, clamp, groundAt, nearest, rad } from "./geometry.js";
+import { boxesOf, clamp, groundAt, nearest, outOf, rad } from "./geometry.js";
 import { EVENTS, syntaxError } from "./play.js";
 
 export const S = {
@@ -19,7 +19,28 @@ export const isRef = (p) => p.type === "reference" || p.type === "references";
 // ---- Changes
 let before = null;
 export const begin = () => (before = structuredClone(S.mission));
+/** The Mission reaches as far as what is in it. It grows by itself, but shrinks only when asked. */
+function content(m) {
+  const b = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
+  const take = (x, z, r = 0) => { b.x0 = Math.min(b.x0, Math.floor(x - r)); b.x1 = Math.max(b.x1, Math.ceil(x + r)); b.z0 = Math.min(b.z0, Math.floor(z - r)); b.z1 = Math.max(b.z1, Math.ceil(z + r)); };
+  for (const i of m.instances) {
+    take(i.x, i.z);
+    // A wall may stand on the edge, so 0.15 m may stick out.
+    for (const p of boxesOf(i, m.definitions[i.def])) for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const [x, z] = outOf((sx * p.w) / 2, (sz * p.d) / 2, p.a);
+      take(p.x + x - Math.sign(x) * Math.min(0.15, Math.abs(x)), p.z + z - Math.sign(z) * Math.min(0.15, Math.abs(z)));
+    }
+  }
+  for (const key of Object.keys(m.floor.tiles)) { const [x, z] = key.split(",").map(Number); take(x + 0.5, z + 0.5, 0.4); }
+  return b;
+}
+export function grow(m) {
+  const b = content(m), s = m.size;
+  m.size = { x0: Math.min(s.x0, b.x0), z0: Math.min(s.z0, b.z0), x1: Math.max(s.x1, b.x1), z1: Math.max(s.z1, b.z1) };
+}
+export const trim = () => change("Cut off empty edges", (m) => (m.size = content(m)));
 export function commit(label, by = "you") {
+  grow(S.mission);
   S.undo.push({ mission: before, label, by });
   S.redo = [];
   S.history.push({ label, by });
@@ -229,6 +250,8 @@ export function fromText(text) {
     ids.add(i.id);
   }
   if (m.instances.filter((i) => i.def === "android").length !== 1) return { error: { line: lineOf('"instances"'), message: "A Mission needs exactly one android" } };
+  if (m.size.x0 === undefined) m.size = { x0: -m.size.x / 2, z0: -m.size.z / 2, x1: m.size.x / 2, z1: m.size.z / 2 }; // an older file
+  grow(m);
   return { mission: m };
 }
 export { clamp, groundAt, nearest, rad };

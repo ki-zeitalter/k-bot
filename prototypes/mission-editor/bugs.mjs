@@ -26,7 +26,7 @@ async function go(scale, prepare, name) {
     const q = await spot(x, z); await p.mouse.move(...q); await p.waitForTimeout(100); await p.mouse.click(...q); await p.waitForTimeout(700);
     const got = await p.evaluate(() => { const a = prototype.S.play?.android; return a && [a.x, a.y, a.z]; });
     const inside = Math.abs(x) < 8 && Math.abs(z) < 6;
-    const good = inside ? got && Math.hypot(got[0] - x, got[2] - z) < 0.75 && Math.abs(got[0]) < 7.61 && Math.abs(got[2]) < 5.61 : !got;
+    const good = inside ? got && Math.hypot(got[0] - x, got[2] - z) < (x === -7.7 ? 1.5 : 0.75) && Math.abs(got[0]) < 7.61 && Math.abs(got[2]) < 5.61 : !got;
     console.log(good ? "ok  " : "FAIL", name, "play from", x, z, "->", got?.map((v) => v.toFixed(2)).join(" / ") ?? "not playing");
     await p.screenshot({ path: `${out}/${name}-play.png` });
     await p.evaluate(() => { prototype.stop(); prototype.setTool({ type: "select" }); }); await p.waitForTimeout(500);

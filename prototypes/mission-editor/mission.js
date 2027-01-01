@@ -252,7 +252,7 @@ export function makeMission() {
   for (let z = 0; z < 2; z++) tiles[`1,${z}`] = { type: "hazard", turn: 90 };
   return {
     format: 1, id: "7f3a9c", title: "The locked hall", author: "", description: "A short visit to a guarded hall.", goal: "Find the red key card and reach the exit.",
-    size: { x: 16, z: 12 }, sound: "station-hum",
+    size: { x0: -8, z0: -6, x1: 8, z1: 6 }, sound: "station-hum",
     light: { ambient: 0.8, ambientColour: "#a9c4e0", main: 2, mainColour: "#cfe0ff", angle: 60 },
     floor: { basic: "plate", tiles }, definitions, instances,
   };

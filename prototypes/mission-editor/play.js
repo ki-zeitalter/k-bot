@@ -177,9 +177,10 @@ export function createPlay(mission, { from, onLog, onSound }) {
   }
 
   // ---- Walking guards
-  const CELL = 0.25, W = Math.round(mission.size.x / CELL) + 1, D = Math.round(mission.size.z / CELL) + 1;
-  const cellOf = (x, z) => clamp(Math.round((z + mission.size.z / 2) / CELL), 0, D - 1) * W + clamp(Math.round((x + mission.size.x / 2) / CELL), 0, W - 1);
-  const at = (i) => ({ x: (i % W) * CELL - mission.size.x / 2, z: Math.floor(i / W) * CELL - mission.size.z / 2 });
+  const { x0, z0, x1, z1 } = mission.size;
+  const CELL = 0.25, W = Math.round((x1 - x0) / CELL) + 1, D = Math.round((z1 - z0) / CELL) + 1;
+  const cellOf = (x, z) => clamp(Math.round((z - z0) / CELL), 0, D - 1) * W + clamp(Math.round((x - x0) / CELL), 0, W - 1);
+  const at = (i) => ({ x: (i % W) * CELL + x0, z: Math.floor(i / W) * CELL + z0 });
   let free = null;
   function findWay(o, to) {
     if (!free) {
@@ -310,7 +311,7 @@ export function createPlay(mission, { from, onLog, onSound }) {
       const [ox, oz] = n.far > 1e-6 ? outOf(((n.lx - n.cx) / n.far) * (R - n.far), ((n.lz - n.cz) / n.far) * (R - n.far), b.a) : [0, 0.02];
       x += ox; z += oz;
     }
-    x = clamp(x, -mission.size.x / 2, mission.size.x / 2); z = clamp(z, -mission.size.z / 2, mission.size.z / 2);
+    x = clamp(x, x0, x1); z = clamp(z, z0, z1);
     const moved = Math.hypot(x - a.x, z - a.z);
     [a.x, a.z] = [x, z];
     a.distance += moved;

@@ -5,8 +5,8 @@ import { boxesOf, groundAt, nearest, outOf, partPlace, rad } from "./geometry.js
 import { createPlay, DT, EVENTS, floorAt } from "./play.js";
 import { createPreview, createView, loadModels } from "./view.js";
 import {
-  add, begin, change, commit, copyDefinition, defOf, diff, duplicate, eventTable, factsOf, fromText, inst, isRef, links, newer, problems, reachable, S,
-  selected, snapped, solidBoxes, suggestedBox, syntaxOf, takeNewer, toText, travel, usedBy, valueOf,
+  add, begin, change, commit, copyDefinition, defOf, diff, duplicate, eventTable, factsOf, fromText, grow, inst, isRef, links, newer, problems, reachable, S,
+  selected, snapped, solidBoxes, suggestedBox, syntaxOf, takeNewer, toText, travel, trim, usedBy, valueOf,
 } from "./core.js";
 
 const VARIANTS = { A: "Panels around the scene", B: "Everything in the scene", C: "Plan and text" };
@@ -284,6 +284,7 @@ function missionPanel() {
     h("label.dim", null, "Description"), h("textarea.text", { rows: 2, style: "width:100%", value: m.description, onchange: set("description", (x, v) => (x.description = v)) }), h("label.dim", null, "Goal, shown to the player"), h("textarea.text", { rows: 2, style: "width:100%", value: m.goal, onchange: set("goal", (x, v) => (x.goal = v)) }),
     h("div.field", null, h("label", null, "Background sound"), pick({ "": "none", ...SOUNDS }, m.sound ?? "", (v) => { change("Mission: background sound", (x) => (x.sound = v)); paint(); }), btn("▶", () => playSound(m.sound), { title: "Listen" })),
     row("Basic floor", pick(Object.fromEntries(Object.entries(FLOORS).map(([k, f]) => [k, f.title])), m.floor.basic, (v) => { change("Mission: basic floor", (x) => (x.floor.basic = v)); paint(); })),
+    h("p", null, `Size: ${m.size.x1 - m.size.x0} × ${m.size.z1 - m.size.z0} m. It grows when you build or paint beyond the edge. `, btn("Cut off empty edges", () => { trim(); paint(); })),
     h("h3", null, "Basic light"), h("p", null, check("Show the light of the game while editing", S.gameLight, (v) => (S.gameLight = v))),
     row("Surroundings", h("span.row", null, h("input", { type: "range", min: 0, max: 2, step: 0.1, value: l.ambient, style: "width:100px", onchange: set("light", (x, v) => (x.light.ambient = v)) }), h("input", { type: "color", value: l.ambientColour, onchange: set("light", (x, v) => (x.light.ambientColour = v)) }))),
     row("Main light", h("span.row", null, h("input", { type: "range", min: 0, max: 5, step: 0.1, value: l.main, style: "width:100px", onchange: set("light", (x, v) => (x.light.main = v)) }), h("input", { type: "color", value: l.mainColour, onchange: set("light", (x, v) => (x.light.mainColour = v)) }))),
@@ -444,12 +445,12 @@ const seeThrough = () => S.hideWalls || ["paint", "playFrom"].includes(S.tool.ty
 const isHidden = (id) => seeThrough() && inst(id)?.def === "wall";
 /** Where the android can start: exactly under the pointer, or the nearest free spot. null outside the Mission. */
 function startSpot() {
-  const p = placeUnder({ altKey: true }), { x: w, z: d } = S.mission.size;
-  if (Math.abs(p.x) > w / 2 || Math.abs(p.z) > d / 2) return null;
+  const p = placeUnder({ altKey: true }), { x0, z0, x1, z1 } = S.mission.size;
+  if (p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1) return null;
   const boxes = solidBoxes().filter((b) => b.part.blocks), tops = boxes.filter((b) => b.part.walkable);
   for (let far = 0; far < 4; far += 0.1) for (let k = 0; k < (far ? 24 : 1); k++) {
     const x = p.x + Math.cos((k * Math.PI) / 12) * far, z = p.z + Math.sin((k * Math.PI) / 12) * far;
-    if (Math.abs(x) > w / 2 - 0.4 || Math.abs(z) > d / 2 - 0.4) continue;
+    if (x < x0 + 0.4 || x > x1 - 0.4 || z < z0 + 0.4 || z > z1 - 0.4) continue;
     const y = groundAt(tops, x, z, p.y + 0.25);
     if (!boxes.some((b) => nearest(b, x, z).far < 0.37 && y < b.y1 - 0.01 && y + 1.85 > b.y0)) return { x: round(x), y, z: round(z) };
   }
@@ -464,9 +465,12 @@ function placeUnder(e, leaveOut = new Set()) {
 function turnSelected(way) { if (!S.sel.size) return; change("Turn", () => { for (const i of selected()) i.turn = (i.turn + way * S.angle + 360) % 360; }); paint(); }
 function paintTile(e) {
   const p = view.spot(mouse.x, mouse.y), m = S.mission, x = Math.floor(p.x), z = Math.floor(p.z);
-  if (Math.abs(p.x) >= m.size.x / 2 || Math.abs(p.z) >= m.size.z / 2) return;
+  if (!canPaint(x, z)) return;
   if (S.tool.floor === "erase" || e.shiftKey) delete m.floor.tiles[`${x},${z}`]; else m.floor.tiles[`${x},${z}`] = { type: S.tool.floor, turn: S.tool.turn };
+  grow(m);
 }
+/** Up to 10 m beyond the edge: the Mission grows along. */
+const canPaint = (x, z) => { const s = S.mission.size; return x >= s.x0 - 10 && x < s.x1 + 10 && z >= s.z0 - 10 && z < s.z1 + 10; };
 function rowOf(e) {
   const a = mouse.drag.start, b = placeUnder(e), size = S.mission.definitions[S.tool.def].row, alongX = Math.abs(b.x - a.x) >= Math.abs(b.z - a.z);
   const length = alongX ? b.x - a.x : b.z - a.z, n = Math.round(Math.abs(length) / size) + 1;
@@ -615,8 +619,7 @@ function overlay() {
   if (d?.type === "frame") out += `<rect x="${Math.min(d.x, mouse.x)}" y="${Math.min(d.y, mouse.y)}" width="${Math.abs(d.x - mouse.x)}" height="${Math.abs(d.y - mouse.y)}" fill="#57d7ff22" stroke="#57d7ff"/>`;
   if (S.tool.type === "paint" && mouse.inside) {
     const p = view.spot(mouse.x, mouse.y), x = Math.floor(p.x), z = Math.floor(p.z), f = FLOORS[S.tool.floor === "erase" ? S.mission.floor.basic : S.tool.floor];
-    const inside = Math.abs(p.x) < S.mission.size.x / 2 && Math.abs(p.z) < S.mission.size.z / 2;
-    if (!inside) return out + text(mouse.x, mouse.y - 14, "outside the Mission", "#ff6b5b");
+    if (!canPaint(x, z)) return out + text(mouse.x, mouse.y - 14, "too far from the Mission", "#ff6b5b");
     out += `<path d="M${[[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]].map(([a, b]) => project(a, 0.02, b).join(" ")).join("L")}Z" fill="${f.colour}" stroke="#fff" stroke-width="2"/>`;
     if (S.tool.floor === S.mission.floor.basic) out += text(mouse.x, mouse.y - 22, `${f.title} is already the basic floor`, "#ffc247");
     for (const [name, reach] of [["walking", 2], ["running", 6]]) { const r = reach * f.factor; out += ring(x + 0.5, 0.02, z + 0.5, r, 'stroke="#ffd479" stroke-dasharray="4 4"') + text(...project(x + 0.5 + r, 0.02, z + 0.5), `${name} ${round(r)} m`, "#ffd479", 11); }
@@ -646,7 +649,7 @@ function frame(now) {
   const w = scene.clientWidth, hgt = scene.clientHeight;
   if (w && hgt) {
     view.resize(w, hgt);
-    if (S.fit) { S.fit = false; view.look.height = Math.max(S.mission.size.z + 3, ((S.mission.size.x + 1) * hgt) / w); }
+    if (S.fit) { S.fit = false; const { x0, z0, x1, z1 } = S.mission.size; Object.assign(view.look, { x: (x0 + x1) / 2, z: (z0 + z1) / 2, height: Math.max(z1 - z0 + 3, ((x1 - x0 + 1) * hgt) / w) }); }
     const p = S.play, a = p?.android;
     if (p) Object.assign(view.look, { x: a.x, z: a.z });
     const objects = p ? p.objects : S.mission.instances;
