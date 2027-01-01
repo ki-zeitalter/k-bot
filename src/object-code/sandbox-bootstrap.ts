@@ -41,6 +41,7 @@ export const SANDBOX_BOOTSTRAP = `
   const mapGet = origMap.prototype.get;
   const mapSet = origMap.prototype.set;
   const mapDelete = origMap.prototype.delete;
+  const mapClear = origMap.prototype.clear;
   const mapForEach = origMap.prototype.forEach;
   const setHas = origSet.prototype.has;
   const setAdd = origSet.prototype.add;
@@ -508,6 +509,8 @@ export const SANDBOX_BOOTSTRAP = `
   const handles = new origMap();
   const pendingWaits = new origMap();
   const pendingRoutines = [];
+  const refusalSentinel = origFreeze({});
+  let activeAction = null;
 
   function formatValue(value) {
     if (typeof value === "string") return value;
@@ -661,6 +664,39 @@ export const SANDBOX_BOOTSTRAP = `
       registerListenerFor(objectId, name, handler, true);
     });
 
+    const call = origFreeze(function call(actionName, values) {
+      if (typeof actionName !== "string" || actionName.length === 0) {
+        throw new origTypeError("The name of an Object Action must be a non-empty string");
+      }
+      const valuesJson = serializeValues(values);
+      if (!activeEntry || activeEntry.disabled || activeHasEnded) return;
+      host.callObjectAction(activeEntry.objectId, objectId, actionName, valuesJson);
+    });
+
+    const isAvailable = origFreeze(function isAvailable(actionName) {
+      if (typeof actionName !== "string") {
+        throw new origTypeError("The name of an Object Action must be a string");
+      }
+      if (actionName.length === 0) return false;
+      return host.isActionAvailable(objectId, actionName);
+    });
+
+    const setAvailable = origFreeze(function setAvailable(actionName, yesOrNo) {
+      if (!activeEntry || activeEntry.objectId !== objectId) {
+        throw new origTypeError("Cannot change availability of another object");
+      }
+      if (typeof actionName !== "string" || actionName.length === 0) {
+        throw new origTypeError("The name of an Object Action must be a non-empty string");
+      }
+      if (typeof yesOrNo !== "boolean") {
+        throw new origTypeError("setAvailable expects a boolean");
+      }
+      if (activeHasEnded) return;
+      if (!host.setActionAvailable(objectId, actionName, yesOrNo)) {
+        throw new origError('Unknown Object Action "' + actionName + '"');
+      }
+    });
+
     const partsObj = {};
     for (let i = 0; i < partNames.length; i++) {
       const partName = partNames[i];
@@ -689,6 +725,9 @@ export const SANDBOX_BOOTSTRAP = `
     const handle = origFreeze({
       id: objectId,
       on: selfOn,
+      call,
+      isAvailable,
+      setAvailable,
       parts: partsObj,
     });
     mapSet.call(handles, objectId, handle);
@@ -705,6 +744,7 @@ export const SANDBOX_BOOTSTRAP = `
     const entry = {
       objectId,
       listeners: [],
+      actionHandlers: new origMap(),
       currentRoutineId: null,
       disabled: false,
     };
@@ -724,6 +764,37 @@ export const SANDBOX_BOOTSTRAP = `
       const valuesJson = serializeValues(values);
       if (activeHasEnded) return;
       host.sendObjectEvent(objectId, name, valuesJson);
+    });
+
+    const action = origFreeze(function action(name, handler) {
+      if (typeof name !== "string" || name.length === 0) {
+        throw new origTypeError("The name of an Object Action must be a non-empty string");
+      }
+      if (typeof handler !== "function") {
+        throw new origTypeError("The handler of an Object Action must be a function");
+      }
+      if (entry.disabled || activeHasEnded) return;
+      mapSet.call(entry.actionHandlers, name, handler);
+      host.registerAction(objectId, name);
+    });
+
+    const refuse = origFreeze(function refuse(reason) {
+      if (typeof reason !== "string" || reason.length === 0) {
+        throw new origTypeError("refuse expects a non-empty string reason");
+      }
+      if (
+        !activeAction ||
+        activeAction.settled ||
+        activeAction.objectId !== objectId
+      ) {
+        throw new origTypeError(
+          "refuse can only be called in an Object Action handler before it waits",
+        );
+      }
+      if (activeAction.refused === null) {
+        activeAction.refused = reason;
+      }
+      throw refusalSentinel;
     });
 
     const wait = origFreeze(function wait(seconds) {
@@ -757,7 +828,16 @@ export const SANDBOX_BOOTSTRAP = `
       host.log(objectId, text, stack);
     });
 
-    return { self: getHandle(objectId), on, send, wait, behave, log };
+    return {
+      self: getHandle(objectId),
+      on,
+      send,
+      action,
+      refuse,
+      wait,
+      behave,
+      log,
+    };
   }
 
   // A promise that fails without anyone handling it is reported by the host after the turn.
@@ -787,6 +867,8 @@ export const SANDBOX_BOOTSTRAP = `
           scope.self,
           scope.on,
           scope.send,
+          scope.action,
+          scope.refuse,
           scope.wait,
           scope.behave,
           scope.log,
@@ -797,6 +879,117 @@ export const SANDBOX_BOOTSTRAP = `
       } catch (err) {
         reportGuestError(objectId, err);
       }
+    },
+
+    startActionCall(targetId, actionName, callerId, values) {
+      const entry = mapGet.call(objects, targetId);
+      if (!entry || entry.disabled) {
+        activeAction = {
+          objectId: targetId,
+          settled: true,
+          refused: "Object Code is switched off",
+          failed: null,
+        };
+        return;
+      }
+      const handler = mapGet.call(entry.actionHandlers, actionName);
+      if (!handler) {
+        activeAction = {
+          objectId: targetId,
+          settled: true,
+          refused: null,
+          failed: null,
+        };
+        return;
+      }
+
+      const callState = {
+        objectId: targetId,
+        settled: false,
+        refused: null,
+        failed: null,
+      };
+      activeAction = callState;
+      enterObject(targetId, null);
+
+      const actionArg = buildFrozenPayload(values, {
+        caller: getHandle(callerId),
+      });
+      let returned;
+      try {
+        returned = handler(actionArg);
+      } catch (err) {
+        callState.settled = true;
+        if (err !== refusalSentinel) {
+          const info = formatError(err);
+          reportGuestError(targetId, err);
+          callState.failed = info.text;
+        }
+        return;
+      }
+
+      if (callState.refused !== null) {
+        callState.settled = true;
+        return;
+      }
+
+      if (
+        returned !== null &&
+        (typeof returned === "object" || typeof returned === "function")
+      ) {
+        let thenFn;
+        try {
+          thenFn = returned.then;
+        } catch (err) {
+          callState.settled = true;
+          const info = formatError(err);
+          reportGuestError(targetId, err);
+          callState.failed = info.text;
+          return;
+        }
+        if (typeof thenFn === "function") {
+          const onFulfilled = () => {
+            if (!callState.settled) callState.settled = true;
+          };
+          const onRejected = (err) => {
+            if (!callState.settled) {
+              callState.settled = true;
+              if (err !== refusalSentinel) {
+                const info = formatError(err);
+                reportGuestError(targetId, err);
+                callState.failed = info.text;
+              }
+            } else if (err !== refusalSentinel) {
+              reportGuestError(targetId, err);
+            }
+          };
+          try {
+            withOwnRead(thenFn, returned, [onFulfilled, onRejected]);
+          } catch (err) {
+            callState.settled = true;
+            const info = formatError(err);
+            reportGuestError(targetId, err);
+            callState.failed = info.text;
+          }
+          return;
+        }
+      }
+
+      callState.settled = true;
+    },
+
+    finishActionCall() {
+      const callState = activeAction;
+      activeAction = null;
+      if (!callState) return { status: "performed", reason: "" };
+      callState.settled = true;
+      if (callState.refused !== null) {
+        return { status: "refused", reason: callState.refused };
+      }
+      if (callState.failed !== null) {
+        return { status: "refused", reason: callState.failed };
+      }
+      return { status: "performed", reason: "" };
     },
 
     dispatchObjectEvent(objectId, name, senderId, values) {
@@ -866,6 +1059,7 @@ export const SANDBOX_BOOTSTRAP = `
       if (entry) {
         entry.disabled = true;
         entry.listeners.length = 0;
+        mapClear.call(entry.actionHandlers);
         mapDelete.call(objects, objectId);
       }
       const toDelete = [];

@@ -11,6 +11,8 @@ import {
   type PropertyValue,
 } from "./mission.ts";
 import {
+  ACTION_PERFORMED,
+  ACTION_REFUSED,
   MISSION_STARTED,
   PREDEFINED_OBJECT_EVENTS,
   type ActivePartMovement,
@@ -19,6 +21,7 @@ import {
   type ObjectCodeRunner,
   type PartialPosition,
   type QueueItem,
+  type QueuedActionCall,
   type QueuedObjectEvent,
   type QueuedResume,
   type Waiter,
@@ -60,6 +63,7 @@ export {
   ACTION_REFUSED,
   MISSION_STARTED,
   PREDEFINED_OBJECT_EVENTS,
+  type ActionCallOutcome,
   type ActivePartMovement,
   type ActiveWait,
   type ObjectCodeErrorOptions,
@@ -406,6 +410,7 @@ export function createSimulation(
   const routines: Record<string, number> = {};
   const disabledObjects = new Set<string>();
   const listeners: ListenerRegistration[] = [];
+  const actionHandlers = new Map<string, Set<string>>();
   let nextWaitId = 1;
   let nextRoutineId = 1;
   let activeLog: LogEntry[] = [];
@@ -454,6 +459,7 @@ export function createSimulation(
     if (disabledObjects.has(objectId)) return;
     disabledObjects.add(objectId);
     delete routines[objectId];
+    actionHandlers.delete(objectId);
     for (let i = listeners.length - 1; i >= 0; i--) {
       if (listeners[i]!.objectId === objectId) listeners.splice(i, 1);
     }
@@ -495,6 +501,16 @@ export function createSimulation(
       listeners.push({ objectId, objectEvent, selfOnly });
     },
 
+    registerAction(objectId, actionName) {
+      if (disabledObjects.has(objectId)) return;
+      let registered = actionHandlers.get(objectId);
+      if (!registered) {
+        registered = new Set();
+        actionHandlers.set(objectId, registered);
+      }
+      registered.add(actionName);
+    },
+
     sendObjectEvent(senderId, name, values) {
       if (disabledObjects.has(senderId)) return;
       if (PREDEFINED_OBJECT_EVENTS.has(name)) {
@@ -510,6 +526,49 @@ export function createSimulation(
         sender: senderId,
         values: clonePlainRecord(values),
       });
+    },
+
+    callObjectAction(callerId, targetId, action, values) {
+      if (disabledObjects.has(callerId)) return;
+      queue.push({
+        kind: "action",
+        caller: callerId,
+        target: targetId,
+        action,
+        values: clonePlainRecord(values),
+      });
+    },
+
+    setActionAvailable(objectId, action, available) {
+      if (disabledObjects.has(objectId)) return true;
+      const index = objectIndexById.get(objectId);
+      if (index === undefined) return false;
+      const obj = currentObjects[index]!;
+      const definition = definitionFor(mission, obj.definition);
+      if (!definition || !Object.hasOwn(definition.actions, action)) {
+        return false;
+      }
+      if (obj.available[action] === available) return true;
+      currentObjects = currentObjects.slice();
+      currentObjects[index] = {
+        ...obj,
+        available: {
+          ...obj.available,
+          [action]: available,
+        },
+      };
+      return true;
+    },
+
+    isActionAvailable(objectId, action) {
+      const index = objectIndexById.get(objectId);
+      if (index === undefined) return false;
+      const obj = currentObjects[index]!;
+      const definition = definitionFor(mission, obj.definition);
+      if (!definition || !Object.hasOwn(definition.actions, action)) {
+        return false;
+      }
+      return obj.available[action] === true;
     },
 
     startWait(objectId, routineId, seconds) {
@@ -670,6 +729,138 @@ export function createSimulation(
     }
   }
 
+  function queueActionPerformed(
+    item: QueuedActionCall,
+    values: Record<string, unknown>,
+  ): void {
+    queue.push({
+      kind: "event",
+      name: ACTION_PERFORMED,
+      sender: item.target,
+      values: {
+        caller: item.caller,
+        action: item.action,
+        values: clonePlainRecord(values),
+      },
+    });
+  }
+
+  function refuseActionCall(
+    item: QueuedActionCall,
+    values: Record<string, unknown>,
+    reason: string,
+    targetDef: string | undefined,
+  ): void {
+    activeLog.push({
+      step: stepNumber,
+      kind: "refusal",
+      text: `Object Action "${item.action}" on "${item.target}" refused: ${reason}`,
+      object: item.target,
+      ...(targetDef ? { definition: targetDef } : {}),
+    });
+    queue.push({
+      kind: "event",
+      name: ACTION_REFUSED,
+      sender: item.target,
+      values: {
+        caller: item.caller,
+        action: item.action,
+        values: clonePlainRecord(values),
+        reason,
+      },
+    });
+  }
+
+  function dispatchQueuedActionCall(item: QueuedActionCall): void {
+    const targetDef = definitionById.get(item.target);
+    activeLog.push({
+      step: stepNumber,
+      kind: "action",
+      text: `Object Action "${item.action}" on "${item.target}" by "${item.caller}"`,
+      object: item.target,
+      ...(targetDef ? { definition: targetDef } : {}),
+    });
+
+    const targetIndex = objectIndexById.get(item.target);
+    const targetObj =
+      targetIndex !== undefined ? currentObjects[targetIndex] : undefined;
+    const definition = targetObj
+      ? definitionFor(mission, targetObj.definition)
+      : undefined;
+
+    if (!targetObj || !definition) {
+      refuseActionCall(
+        item,
+        clonePlainRecord(item.values),
+        `Object "${item.target}" does not exist`,
+        targetDef,
+      );
+      return;
+    }
+
+    const actionDecl = Object.hasOwn(definition.actions, item.action)
+      ? definition.actions[item.action]
+      : undefined;
+    if (!actionDecl) {
+      refuseActionCall(
+        item,
+        clonePlainRecord(item.values),
+        `Object Action "${item.action}" is not declared`,
+        targetDef,
+      );
+      return;
+    }
+
+    const resolvedValues: Record<string, unknown> = {};
+    for (const [key, decl] of Object.entries(actionDecl.values)) {
+      resolvedValues[key] = Array.isArray(decl.default)
+        ? [...decl.default]
+        : decl.default;
+    }
+    for (const [key, value] of Object.entries(item.values)) {
+      resolvedValues[key] = clonePlainValue(value);
+    }
+
+    if (targetObj.available[item.action] !== true) {
+      refuseActionCall(
+        item,
+        resolvedValues,
+        `Object Action "${item.action}" is not available`,
+        targetDef,
+      );
+      return;
+    }
+
+    if (disabledObjects.has(item.target)) {
+      refuseActionCall(
+        item,
+        resolvedValues,
+        "Object Code is switched off",
+        targetDef,
+      );
+      return;
+    }
+
+    const hasHandler =
+      actionHandlers.get(item.target)?.has(item.action) ?? false;
+    if (!hasHandler || !codeRunner) {
+      queueActionPerformed(item, resolvedValues);
+      return;
+    }
+
+    const result = codeRunner.dispatchActionCall(
+      item.target,
+      item.action,
+      item.caller,
+      resolvedValues,
+    );
+    if (result.status === "performed") {
+      queueActionPerformed(item, resolvedValues);
+    } else {
+      refuseActionCall(item, resolvedValues, result.reason, targetDef);
+    }
+  }
+
   function dispatchQueuedResume(item: QueuedResume): void {
     if (disabledObjects.has(item.objectId)) return;
     if (item.routineId !== null && routines[item.objectId] !== item.routineId) {
@@ -691,6 +882,8 @@ export function createSimulation(
       const item = processingQueue[processingCursor]!;
       if (item.kind === "event") {
         dispatchQueuedObjectEvent(item);
+      } else if (item.kind === "action") {
+        dispatchQueuedActionCall(item);
       } else if (item.kind === "resume") {
         dispatchQueuedResume(item);
       }
@@ -823,7 +1016,7 @@ export function createSimulation(
             caller: call.caller,
             target: call.target,
             action: call.action,
-            values: call.values ? { ...call.values } : {},
+            values: call.values ? clonePlainRecord(call.values) : {},
           });
         }
       }

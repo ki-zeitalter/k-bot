@@ -1023,7 +1023,7 @@ test("Object Code cannot reach page or network, built-ins and interface are froz
 
   const codeLogs = runner.log
     .filter((e) => e.kind === "code")
-    .map((e) => [e.object, e.text]);
+    .map((e): readonly [string | undefined, string] => [e.object, e.text]);
   expect(codeLogs).toEqual([
     ["att-1", "isolated true"],
     ["att-1", "blocked 12 12"],
@@ -1767,4 +1767,338 @@ test("sending any predefined or reserved Object Event name from Object Code is a
   // 1 for ACTION_PERFORMED constant + 13 for all reservedNames.
   expect(spoofErrors).toHaveLength(1 + reservedNames.length);
   expect(spoofErrors.every((e) => e.line !== undefined)).toBe(true);
+});
+
+function actionDecl(
+  available = true,
+  values: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return { label: "Action", player: false, available, values };
+}
+
+test("objects call actions on each other in order, toggle availability, and react to ACTION_PERFORMED", async () => {
+  const mission = makeMission({
+    definitions: {
+      button: {
+        ...doorDefinition([
+          'action("press", ({ caller }) => {',
+          '  log("pressed-by", caller.id);',
+          '  send("pressed", { from: "wall" });',
+          "});",
+        ]),
+        actions: { press: actionDecl(true) },
+      },
+      door: {
+        ...doorDefinition(
+          [
+            "on(MISSION_STARTED, () => {",
+            '  send("door-ready");',
+            "});",
+            'on("pressed", () => {',
+            '  if (self.isAvailable("open")) self.call("open", { speed: 2 });',
+            "});",
+            'action("open", ({ caller, speed, mode }) => {',
+            '  log("open-called", caller.id, caller === self, speed, mode);',
+            "  behave(async () => {",
+            "    await self.parts.leaf.moveTo({ x: 2 }, 0.25);",
+            '    send("opened");',
+            "  });",
+            "});",
+            'action("lock", () => {',
+            '  self.setAvailable("open", false);',
+            "});",
+          ],
+          { x: 0, y: 0, z: 0 },
+        ),
+        actions: {
+          open: actionDecl(true, {
+            speed: { type: "number", default: 1 },
+            mode: { type: "text", default: "normal" },
+          }),
+          lock: actionDecl(true),
+        },
+      },
+      controller: doorDefinition([
+        'on("door-ready", ({ sender }) => {',
+        '  log("avail-before", sender.isAvailable("open"), sender.isAvailable("unknown"));',
+        '  sender.call("open", { speed: 3 });',
+        '  send("after-open-call");',
+        '  sender.call("lock");',
+        "  try {",
+        '    sender.setAvailable("open", false);',
+        '    log("mutated-other-should-fail");',
+        "  } catch {",
+        '    log("blocked-other-setAvailable");',
+        "  }",
+        "});",
+        "on(ACTION_PERFORMED, ({ sender, caller, action, values }) => {",
+        '  log("perf", sender.id, caller.id, caller === self, action, values.speed ?? "");',
+        "});",
+        'on("after-open-call", () => log("order-marker"));',
+      ]),
+    },
+    extraObjects: [
+      { id: "btn-1", definition: "button", position: { x: 0, y: 0, z: 0 } },
+      { id: "door-1", definition: "door", position: { x: 2, y: 0, z: 0 } },
+      {
+        id: "ctrl-1",
+        definition: "controller",
+        position: { x: 4, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+
+  // Step 1: MISSION_STARTED -> door-1 sends "door-ready".
+  runner.step(IDLE);
+  // Step 2: ctrl-1 receives "door-ready", queues call("open"), send("after-open-call"), call("lock").
+  // None of those take effect yet in step 2.
+  const step2 = runner.step(IDLE);
+  expect(
+    step2.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["ctrl-1", "avail-before true false"],
+    ["ctrl-1", "blocked-other-setAvailable"],
+  ]);
+  expect(
+    runner.state.objects.find((o) => o.id === "door-1")!.available["open"],
+  ).toBe(true);
+
+  // Step 3: executes in exact sent order: open -> "after-open-call" -> lock.
+  const step3 = runner.step(IDLE);
+  expect(
+    step3.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["door-1", "open-called ctrl-1 false 3 normal"],
+    ["ctrl-1", "order-marker"],
+  ]);
+  expect(
+    step3.log.filter((e) => e.kind === "action").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["door-1", 'Object Action "open" on "door-1" by "ctrl-1"'],
+    ["door-1", 'Object Action "lock" on "door-1" by "ctrl-1"'],
+  ]);
+  expect(
+    runner.state.objects.find((o) => o.id === "door-1")!.available["open"],
+  ).toBe(false);
+
+  // Step 4: ACTION_PERFORMED events for open and lock arrive at ctrl-1.
+  const step4 = runner.step(IDLE);
+  expect(
+    step4.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["ctrl-1", "perf door-1 ctrl-1 true open 3"],
+    ["ctrl-1", "perf door-1 ctrl-1 true lock "],
+  ]);
+
+  // Leaf finishes moving to x = 2 over 15 steps (started in step 3 -> done at step 17).
+  advance(runner, 15, IDLE);
+  expect(
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!.position
+      .x,
+  ).toBe(2);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
+
+test("undeclared, unavailable, refused-by-code, failing, and switched-off actions are refused with a reason, while declared actions without code are performed", async () => {
+  const mission = makeMission({
+    definitions: {
+      target: {
+        ...doorDefinition([
+          'action("syncRefuse", () => {',
+          '  refuse("Door is bolted");',
+          '  log("should-not-run-after-refuse");',
+          "});",
+          'action("asyncRefuse", async () => {',
+          "  await Promise.resolve();",
+          '  refuse("Denied after check");',
+          '  log("should-not-run-after-async-refuse");',
+          "});",
+          'action("throws", () => {',
+          '  throw new Error("Jammed motor");',
+          "});",
+          "on(MISSION_STARTED, () => {",
+          '  send("ready");',
+          "});",
+        ]),
+        actions: {
+          syncRefuse: actionDecl(true),
+          asyncRefuse: actionDecl(true),
+          throws: actionDecl(true),
+          locked: actionDecl(false),
+          noCode: actionDecl(true),
+        },
+      },
+      silentSwitch: {
+        ...doorDefinition([]),
+        actions: {
+          toggle: actionDecl(true),
+        },
+      },
+      brokenObj: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => { while (true) {} });",
+          'action("ping", () => {});',
+        ]),
+        actions: {
+          ping: actionDecl(true),
+        },
+      },
+      caller: doorDefinition([
+        'on("ready", ({ sender }) => {',
+        '  sender.call("undeclared");',
+        '  sender.call("locked");',
+        '  sender.call("syncRefuse");',
+        '  sender.call("asyncRefuse");',
+        '  sender.call("throws");',
+        '  sender.call("noCode", { level: 7 });',
+        "});",
+        "on(ACTION_PERFORMED, ({ sender, action, values }) => {",
+        '  log("performed", sender.id, action, values.level ?? "");',
+        "});",
+        "on(ACTION_REFUSED, ({ sender, action, reason }) => {",
+        '  log("refused", sender.id, action, reason);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "tgt-1", definition: "target", position: { x: 0, y: 0, z: 0 } },
+      {
+        id: "sw-1",
+        definition: "silentSwitch",
+        position: { x: 1, y: 0, z: 0 },
+      },
+      {
+        id: "brk-1",
+        definition: "brokenObj",
+        position: { x: 2, y: 0, z: 0 },
+      },
+      { id: "clr-1", definition: "caller", position: { x: 3, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+
+  // Step 1: MISSION_STARTED -> tgt-1 sends "ready"; brk-1 loops and is switched off.
+  runner.step(IDLE);
+  expect(runner.state.disabledObjects).toEqual(["brk-1"]);
+
+  // Step 2: clr-1 calls all actions on tgt-1; also pass external calls to silentSwitch and brokenObj.
+  runner.step({
+    ...IDLE,
+    actionCalls: [
+      { caller: "android-1", target: "sw-1", action: "toggle" },
+      { caller: "android-1", target: "brk-1", action: "ping" },
+    ],
+  });
+
+  // Steps 3..4: queued calls execute and ACTION_PERFORMED / ACTION_REFUSED arrive.
+  advance(runner, 3, IDLE);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e): readonly [string | undefined, string] => [e.object, e.text]);
+
+  expect(codeLogs).toContainEqual(["clr-1", "performed sw-1 toggle "]);
+  expect(codeLogs).toContainEqual(["clr-1", "performed tgt-1 noCode 7"]);
+  expect(codeLogs).toContainEqual([
+    "clr-1",
+    "refused tgt-1 syncRefuse Door is bolted",
+  ]);
+  expect(codeLogs).toContainEqual([
+    "clr-1",
+    "refused tgt-1 asyncRefuse Denied after check",
+  ]);
+  expect(
+    codeLogs.some(([, t]) => t.startsWith("refused tgt-1 undeclared ")),
+  ).toBe(true);
+  expect(codeLogs.some(([, t]) => t.startsWith("refused tgt-1 locked "))).toBe(
+    true,
+  );
+  expect(codeLogs.some(([, t]) => t.startsWith("refused tgt-1 throws "))).toBe(
+    true,
+  );
+  expect(codeLogs.some(([, t]) => t.startsWith("refused brk-1 ping "))).toBe(
+    true,
+  );
+  // Code after refuse() must not have executed.
+  expect(codeLogs.some(([, t]) => t.includes("should-not-run"))).toBe(false);
+
+  // Refusals are logged as kind "refusal" with reason.
+  const refusals = runner.log.filter((e) => e.kind === "refusal");
+  expect(refusals).toHaveLength(6);
+  expect(refusals.some((e) => e.text.includes("Door is bolted"))).toBe(true);
+  expect(refusals.some((e) => e.text.includes("Denied after check"))).toBe(
+    true,
+  );
+
+  // Refuse itself does not produce an error log; only brk-1's interrupt and tgt-1's throw do.
+  const errors = runner.log.filter((e) => e.kind === "error");
+  expect(errors.map((e) => e.object)).toEqual(["brk-1", "tgt-1"]);
+});
+
+test("ACTION_PERFORMED is sent once an action handler ends or waits for the first time, not after waiting finishes", async () => {
+  const mission = makeMission({
+    definitions: {
+      slowDoor: {
+        ...doorDefinition(
+          [
+            'action("open", async () => {',
+            '  log("open-start");',
+            "  await self.parts.leaf.moveTo({ x: 2 }, 0.5);",
+            '  log("open-finished");',
+            '  refuse("too late");',
+            "});",
+            "on(ACTION_PERFORMED, ({ action }) => {",
+            '  log("saw-performed", action);',
+            "});",
+            "on(ACTION_REFUSED, ({ action, reason }) => {",
+            '  log("saw-refused", action, reason);',
+            "});",
+          ],
+          { x: 0, y: 0, z: 0 },
+        ),
+        actions: { open: actionDecl(true) },
+      },
+    },
+    extraObjects: [
+      { id: "door-1", definition: "slowDoor", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+
+  // Step 1: external call triggers open -> runs open-start and suspends on 30-step moveTo.
+  const step1 = runner.step({
+    ...IDLE,
+    actionCalls: [{ caller: "android-1", target: "door-1", action: "open" }],
+  });
+  expect(step1.log.filter((e) => e.kind === "code").map((e) => e.text)).toEqual(
+    ["open-start"],
+  );
+
+  // Step 2: ACTION_PERFORMED is already delivered, while the door is still moving!
+  const step2 = runner.step(IDLE);
+  expect(step2.log.filter((e) => e.kind === "code").map((e) => e.text)).toEqual(
+    ["saw-performed open"],
+  );
+  expect(
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!.position
+      .x,
+  ).toBeLessThan(0.5);
+
+  // Step 31: movement finished in step 30 -> handler resumes, logs open-finished, and late refuse() is an error (NOT ACTION_REFUSED).
+  advance(runner, 30, IDLE);
+  expect(
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!.position
+      .x,
+  ).toBe(2);
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => e.text),
+  ).toEqual(["open-start", "saw-performed open", "open-finished"]);
+  expect(runner.log.filter((e) => e.kind === "refusal")).toEqual([]);
+  expect(runner.log.filter((e) => e.kind === "error")).toMatchObject([
+    { object: "door-1", line: 5 },
+  ]);
 });

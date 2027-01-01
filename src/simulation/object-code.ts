@@ -81,6 +81,10 @@ export interface ObjectCodeErrorOptions {
   readonly disable?: boolean;
 }
 
+export type ActionCallOutcome =
+  | { readonly status: "performed" }
+  | { readonly status: "refused"; readonly reason: string };
+
 /** Callbacks the Simulation supplies to the Object Code runner. */
 export interface ObjectCodeHost {
   registerListener(
@@ -88,11 +92,24 @@ export interface ObjectCodeHost {
     objectEvent: string,
     selfOnly: boolean,
   ): void;
+  registerAction(objectId: string, actionName: string): void;
   sendObjectEvent(
     senderId: string,
     name: string,
     values: Readonly<Record<string, unknown>>,
   ): void;
+  callObjectAction(
+    callerId: string,
+    targetId: string,
+    action: string,
+    values: Readonly<Record<string, unknown>>,
+  ): void;
+  setActionAvailable(
+    objectId: string,
+    action: string,
+    available: boolean,
+  ): boolean;
+  isActionAvailable(objectId: string, action: string): boolean;
   startWait(
     objectId: string,
     routineId: number | null,
@@ -124,6 +141,12 @@ export interface ObjectCodeRunner {
     sender: string | null,
     values: Readonly<Record<string, unknown>>,
   ): void;
+  dispatchActionCall(
+    targetId: string,
+    action: string,
+    callerId: string,
+    values: Readonly<Record<string, unknown>>,
+  ): ActionCallOutcome;
   resumeWait(waiter: Waiter, value: unknown): void;
   cancelWaits(waitIds: readonly number[]): void;
   disableObject(objectId: string): void;
