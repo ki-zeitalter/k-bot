@@ -1,11 +1,22 @@
 // Lint rule for the boundary of the Simulation (ADR 0009): plain TypeScript that knows neither
 // three.js nor Rendering nor the browser. `src/simulation/tsconfig.json` leaves out the types of the
 // browser; this rule rejects what would bring them back or hide their use from the compiler.
+// It also rejects `Math.random`, and `.oxlintrc.json` rejects `Date`: random numbers and time come only
+// from the Simulation, so that it stays repeatable.
 // Oxlint loads it as a plugin; `.oxlintrc.json` says for which files.
 
 type Node = {
   declare?: boolean;
   source?: { type: string; value?: unknown } | null;
+};
+type Identifier = Node & {
+  name: string;
+  parent: {
+    type: string;
+    computed?: boolean;
+    object?: unknown;
+    property?: { name?: string };
+  };
 };
 type Context = {
   filename: string;
@@ -36,8 +47,24 @@ function create(context: Context) {
           "The Simulation declares nothing that exists elsewhere, such as the browser's objects (ADR 0009).",
       });
   }
+  /** Allows only `Math.name`: any other use, such as `const M = Math`, could hide `Math.random`. */
+  function checkMath(node: Identifier): void {
+    if (node.name !== "Math") return;
+    const { parent } = node;
+    const direct =
+      parent.type === "MemberExpression" &&
+      parent.object === node &&
+      !parent.computed;
+    if (!direct || parent.property?.name === "random")
+      context.report({
+        node,
+        message:
+          "The Simulation uses Math only directly, as in Math.sin, and never Math.random: random numbers come only from the Simulation, so that it stays repeatable (ADR 0009).",
+      });
+  }
 
   return {
+    Identifier: checkMath,
     Program(node: Node) {
       const { filename } = context;
       if (!filename.endsWith(".ts") || filename.endsWith(".d.ts"))
