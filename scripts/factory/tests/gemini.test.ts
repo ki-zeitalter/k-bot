@@ -60,6 +60,10 @@ test("a ticket that Gemini builds becomes a PR", async () => {
 
   expect(factory.github.pullRequests).toHaveLength(1);
   expect(factory.github.pullRequests[0]?.body).toContain("Written by Gemini.");
+  // Without the one that could not start.
+  expect(factory.github.pullRequests[0]?.body).toContain(
+    "Its transcript shows 2 in the whole run.",
+  );
   expect(factory.git("show", "factory/30:gemini.txt")).toContain(
     factory.git("rev-parse", "main"),
   );

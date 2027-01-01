@@ -9,7 +9,10 @@ You work alone. Nobody answers questions, and GitHub, `gh`, MCP servers and all 
 1. Read the ticket, the parent spec, `GLOSSARY.md` and the ADRs in `docs/adr/` that touch the work. Then decide whether a reason to give up applies.
 2. Read `.agents/skills/implement/SKILL.md` and `.agents/skills/tdd/SKILL.md` and build the ticket test-first. Skills are plain files: when one refers to another, read `.agents/skills/<name>/SKILL.md`. Commit every working step: if the run is stopped, only commits survive.
 3. Every few commits, run the first check below.
-4. When the ticket is complete, follow `.agents/skills/code-review/SKILL.md` once, with `{{startCommit}}` as the fixed point and the ticket as the spec. Without sub-agents, do its two reviews yourself, one after the other. Fix what is right and commit it; the rest are open findings.
+4. When the ticket is complete, follow `.agents/skills/code-review/SKILL.md` once, with `{{startCommit}}` as the fixed point and the ticket as the spec. Two sub-agents do its two reviews, however small the change is, because you wrote the code and would overlook your own mistakes:
+   - Start both at once, in this same repo, not in a copy of it. Give each what the skill lists, and tell it to change no files. Wait for both reports.
+   - Only if a sub-agent cannot be started or ends without a report, even at a second try, do its review yourself. Then the error message is an open finding.
+   - Fix what is right and commit it; the rest are open findings.
 5. Commit, then run all checks. Fix every finding and repeat until all pass on the same commit:
 
    ```bash
@@ -66,5 +69,5 @@ Write JSON to `{{result}}` that matches the schema in `{{resultSchema}}`. All fi
 - `outcome`: `done` only if the whole ticket is built and all checks pass; otherwise `gave up`
 - `seams`: `agreed` lists the seams of the spec you used, `added` the others
 - `openFindings`: findings of the review you did not fix, each with the reason
-- `reviewedBySubAgents`: whether sub-agents did the review
+- `reviewedBySubAgents`: whether sub-agents did both reviews. The PR compares this with the transcript.
 - `pullRequest.description`: follows the template in `.agents/skills/pr/SKILL.md`. Evidence is text, such as test output; images cannot be attached.

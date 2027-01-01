@@ -1,7 +1,7 @@
 import { isObject, type JsonObject } from "../../json-files.ts";
-import type { RemoveCosts } from "../../transcript.ts";
+import type { CountSubAgents, RemoveCosts } from "../../transcript.ts";
 import { removeCostsFromEvents } from "../event-costs.ts";
-import { parseEvent } from "./events.ts";
+import { parseEvent, subAgentsOf } from "./events.ts";
 
 /**
  * Joins the parts in which `agy` streams a text, because a number can be cut in two. The text then
@@ -31,3 +31,14 @@ function joinTexts(transcript: string): string {
 
 export const removeCosts: RemoveCosts = (transcript) =>
   removeCostsFromEvents(joinTexts(transcript), parseEvent);
+
+/** Each is a conversation of its own. */
+export const countSubAgents: CountSubAgents = (transcript) =>
+  new Set(
+    transcript.split("\n").flatMap((line) => {
+      const step = parseEvent(line)?.["step_update"];
+      return isObject(step) && step["state"] === "DONE"
+        ? subAgentsOf(step).map((subAgent) => subAgent["conversation_id"])
+        : [];
+    }),
+  ).size;

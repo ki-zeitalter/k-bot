@@ -2,7 +2,7 @@
 // the container, so everything in it is untrusted.
 import { isObject, type JsonObject } from "../../json-files.ts";
 import type { Step } from "../../dashboard/view.ts";
-import { parseEvent } from "./events.ts";
+import { parseEvent, subAgentsOf } from "./events.ts";
 
 const TOOLS: Record<string, { kind: Step["kind"]; parameter: string }> = {
   run_command: { kind: "command", parameter: "CommandLine" },
@@ -41,6 +41,15 @@ function describeTool(event: JsonObject): Step {
   };
 }
 
+function describeSubAgents(event: JsonObject): Step {
+  const roles = subAgentsOf(event).map(({ role }) => textOf(role ?? "unnamed"));
+  return {
+    kind: "tool",
+    text: `Sub-agents: ${roles.join(", ") || "unknown"}`,
+    state: STATES[textOf(event["state"])] ?? "running",
+  };
+}
+
 /** The steps so far. A text that `agy` streams in parts becomes one message. */
 export function readSteps(transcript: string): Step[] {
   const steps = new Map<string, Step>();
@@ -66,6 +75,9 @@ export function readSteps(transcript: string): Step[] {
     const time = seconds > 0 ? { seconds } : {};
     if (update["step_type"] === "tool")
       steps.set(id, { ...describeTool(update), ...time });
+    // The time is only how long the start took, so it is left out.
+    else if (update["step_type"] === "subagent")
+      steps.set(id, describeSubAgents(update));
     else if (typeof update["text_delta"] === "string")
       steps.set(id, {
         kind: "message",
