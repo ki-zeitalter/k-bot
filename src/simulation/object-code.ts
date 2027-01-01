@@ -148,6 +148,7 @@ export interface ObjectCodeHost {
   getPartPosition(objectId: string, partName: string): Position | undefined;
   getPartRotation(objectId: string, partName: string): number | undefined;
   findObjectsByTag(tag: string): readonly string[];
+  getMissionTime(): number;
   startWait(
     objectId: string,
     routineId: number | null,

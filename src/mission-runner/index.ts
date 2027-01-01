@@ -50,10 +50,11 @@ export interface MissionRunner {
   step(input: SimulationInput): StepResult;
 }
 
-function generateSeed(): number {
+function generateSeed(previousSeed: number | null): number {
   const bytes = new Uint32Array(1);
   crypto.getRandomValues(bytes);
-  return bytes[0] ?? 1;
+  const candidate = bytes[0] ?? 1;
+  return candidate === previousSeed ? (candidate + 1) >>> 0 : candidate;
 }
 
 export function createMissionRunner(
@@ -62,6 +63,7 @@ export function createMissionRunner(
   let simulation: Simulation | null = null;
   let mission: Mission | null = null;
   let seed: number | null = null;
+  let lastSeed: number | null = null;
   let log: LogEntry[] = [];
   let startToken = 0;
 
@@ -104,9 +106,12 @@ export function createMissionRunner(
       }
 
       const chosenSeed =
-        options?.seed !== undefined ? options.seed >>> 0 : generateSeed();
+        options?.seed !== undefined
+          ? options.seed >>> 0
+          : generateSeed(lastSeed);
       mission = nextMission;
       seed = chosenSeed;
+      lastSeed = chosenSeed;
       simulation = createSimulation(nextMission, chosenSeed, codeRunner);
       log = [
         ...(options?.initialLog ?? []),
