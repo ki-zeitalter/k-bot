@@ -264,6 +264,15 @@ test("starts with the Mission list, plays a Mission, restarts and goes back with
   // Choose the Mission from the list.
   await missionButton.click();
   await page.waitForFunction(() => window.testHook?.ready === true);
+  const firstSeed = await page.evaluate(() => window.testHook!.seed);
+  expect(typeof firstSeed).toBe("number");
+  expect(
+    await page.evaluate(
+      (seed) =>
+        window.testHook!.log.some((entry) => entry.text.includes(String(seed))),
+      firstSeed,
+    ),
+  ).toBe(true);
   await expect(list).toBeHidden();
   await expect(page.locator("canvas")).toBeVisible();
   await expect(
@@ -288,8 +297,18 @@ test("starts with the Mission list, plays a Mission, restarts and goes back with
   expect(afterR.y).toBeGreaterThan(0);
   await page.keyboard.up("ArrowRight");
 
-  // Click Restart: resets state cleanly without reloading the page.
+  // Click Restart: resets state cleanly without reloading the page, with a new logged seed.
   await restart(page);
+  const restartedSeed = await page.evaluate(() => window.testHook!.seed);
+  expect(typeof restartedSeed).toBe("number");
+  expect(restartedSeed).not.toBe(firstSeed);
+  expect(
+    await page.evaluate(
+      (seed) =>
+        window.testHook!.log.some((entry) => entry.text.includes(String(seed))),
+      restartedSeed,
+    ),
+  ).toBe(true);
   expect(
     await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
   ).toBe("same-page");
@@ -313,9 +332,19 @@ test("starts with the Mission list, plays a Mission, restarts and goes back with
   expect(await page.evaluate(() => window.testHook!.ready)).toBe(false);
   expect(await page.evaluate(() => window.testHook!.view)).toBe("list");
 
-  // Choosing the Mission again starts cleanly from step 0.
+  // Choosing the Mission again starts cleanly from step 0 with a new logged seed.
   await missionButton.click();
   await page.waitForFunction(() => window.testHook?.ready === true);
+  const thirdSeed = await page.evaluate(() => window.testHook!.seed);
+  expect(typeof thirdSeed).toBe("number");
+  expect(thirdSeed).not.toBe(restartedSeed);
+  expect(
+    await page.evaluate(
+      (seed) =>
+        window.testHook!.log.some((entry) => entry.text.includes(String(seed))),
+      thirdSeed,
+    ),
+  ).toBe(true);
   expect(await androidPosition(page)).toEqual(START);
   expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(0);
 });

@@ -933,6 +933,16 @@ export const SANDBOX_BOOTSTRAP = `
     return createObjectHandle(objectId, "", [], [], []);
   }
 
+  const mission = {};
+  origDefineProperty(mission, "time", {
+    get() {
+      return host.getMissionTime();
+    },
+    enumerable: true,
+    configurable: false,
+  });
+  origFreeze(mission);
+
   const find = origFreeze(function find(tag) {
     if (typeof tag !== "string") {
       throw new origTypeError("find expects a string tag");
@@ -1092,6 +1102,7 @@ export const SANDBOX_BOOTSTRAP = `
           scope.behave,
           scope.log,
           find,
+          mission,
           MISSION_STARTED,
           ACTION_PERFORMED,
           ACTION_REFUSED,

@@ -672,6 +672,10 @@ export function createSimulation(
       return matched;
     },
 
+    getMissionTime() {
+      return stepNumber / STEPS_PER_SECOND;
+    },
+
     startWait(objectId, routineId, seconds) {
       const waitId = nextWaitId++;
       if (!isInactiveObject(objectId)) {

@@ -2573,12 +2573,12 @@ test("own Properties of all types expose defaults and instance overrides, resolv
   advance(runner, 20, IDLE);
 
   expect(
-    runner.state.objects.find((o) => o.id === "door-a")!.parts["leaf"]!
-      .position.x,
+    runner.state.objects.find((o) => o.id === "door-a")!.parts["leaf"]!.position
+      .x,
   ).toBe(2);
   expect(
-    runner.state.objects.find((o) => o.id === "door-b")!.parts["leaf"]!
-      .position.x,
+    runner.state.objects.find((o) => o.id === "door-b")!.parts["leaf"]!.position
+      .x,
   ).toBe(0);
   expect(
     runner.state.objects.find((o) => o.id === "door-broken")!.parts["leaf"]!
@@ -2594,8 +2594,8 @@ test("own Properties of all types expose defaults and instance overrides, resolv
   advance(runner, 20, IDLE);
 
   expect(
-    runner.state.objects.find((o) => o.id === "door-b")!.parts["leaf"]!
-      .position.x,
+    runner.state.objects.find((o) => o.id === "door-b")!.parts["leaf"]!.position
+      .x,
   ).toBe(5);
   expect(codeLogs()).toContain("opened-by door-b btn-2 false");
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
@@ -2691,7 +2691,9 @@ test("Object Code looks around with id, name, tags, position, rotation, visible,
     .filter((e) => e.kind === "code")
     .map((e) => e.text);
 
-  expect(codeLogs).toContain("self-info scan-1 North scanner sensor,east 3 0 4 45 false");
+  expect(codeLogs).toContain(
+    "self-info scan-1 North scanner sensor,east 3 0 4 45 false",
+  );
   expect(codeLogs).toContain("self-part 1 2 3 0");
   expect(codeLogs).toContain("self-tags true false");
   expect(codeLogs).toContain("found beacon-1,beacon-2 true First beacon bravo");
@@ -2749,7 +2751,11 @@ test("an own Property with the same name as something in the interface is logged
       },
     },
     objects: [
-      { id: "android-1", definition: "android", position: { x: 0, y: 0, z: 0 } },
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+      },
       {
         id: "sh-1",
         definition: "shadowed",
@@ -3113,4 +3119,124 @@ test("self.remove removes the object, stops it from receiving events or actions,
     "refused-removed temp-1 poke",
   ]);
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
+
+test("mission.time reports elapsed Simulation time in seconds, Date does not exist, and Math.random draws from the Simulation generator with a fresh logged seed each start", async () => {
+  const mission = makeMission({
+    definitions: {
+      clock: doorDefinition([
+        'log("init", mission.time, typeof Date);',
+        "on(MISSION_STARTED, async () => {",
+        '  log("step1", (mission.time * 60).toFixed(0), Math.random().toFixed(6));',
+        "  let blocked = 0;",
+        "  try { mission.time = 99; } catch { blocked += 1; }",
+        "  try { mission.extra = 1; } catch { blocked += 1; }",
+        '  log("mission-frozen", blocked);',
+        "  await wait(1);",
+        '  log("after-1s", mission.time.toFixed(4));',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "clk-1", definition: "clock", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  // Same explicit start value produces the exact same Math.random() output.
+  const firstFixed = await startRunner(mission, 12345);
+  const secondFixed = await startRunner(mission, 12345);
+  advance(firstFixed, 62, IDLE);
+  advance(secondFixed, 62, IDLE);
+
+  const firstLogs = firstFixed.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  const secondLogs = secondFixed.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+
+  expect(firstLogs).toEqual(secondLogs);
+  expect(firstLogs[0]).toBe("init 0 undefined");
+  expect(firstLogs[1]).toMatch(/^step1 1 0\.\d{6}$/);
+  expect(firstLogs[2]).toBe("mission-frozen 2");
+  // Step 1 started wait(1) (60 steps -> steps 1..60); resumes on step 61 -> 61 / 60 = 1.0167 s.
+  expect(firstLogs[3]).toBe(`after-1s ${(61 / 60).toFixed(4)}`);
+  expect(firstFixed.log.filter((e) => e.kind === "error")).toEqual([]);
+
+  // Each start without an explicit seed gets a new start value, which is logged.
+  const autoRunner = createMissionRunner({ wasm: quickjsWasm });
+  activeRunners.push(autoRunner);
+  await autoRunner.start(mission);
+  const seedA = autoRunner.seed;
+  expect(typeof seedA).toBe("number");
+  expect(
+    autoRunner.log.some(
+      (e) => e.kind === "info" && e.text.includes(String(seedA)),
+    ),
+  ).toBe(true);
+
+  await autoRunner.start(mission);
+  const seedB = autoRunner.seed;
+  expect(typeof seedB).toBe("number");
+  expect(seedB).not.toBe(seedA);
+  expect(
+    autoRunner.log.some(
+      (e) => e.kind === "info" && e.text.includes(String(seedB)),
+    ),
+  ).toBe(true);
+});
+
+test("a multi-line syntax error is logged while loading with object and exact line, its objects do nothing, and the rest of the Mission runs", async () => {
+  const mission = makeMission({
+    definitions: {
+      brokenMultiLine: doorDefinition([
+        "const a = 1;",
+        "const b = 2;",
+        "const c = ;",
+        'on(MISSION_STARTED, () => log("broken-should-never-run"));',
+      ]),
+      healthy: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  log("healthy-ran");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "bad-1",
+        definition: "brokenMultiLine",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      {
+        id: "bad-2",
+        definition: "brokenMultiLine",
+        position: { x: 1, y: 0, z: 0 },
+      },
+      { id: "good-1", definition: "healthy", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const loadErrors = runner.log.filter((e) => e.kind === "error");
+  expect(loadErrors).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        step: 0,
+        object: "bad-1",
+        definition: "brokenMultiLine",
+        line: 3,
+      }),
+      expect.objectContaining({
+        step: 0,
+        object: "bad-2",
+        definition: "brokenMultiLine",
+        line: 3,
+      }),
+    ]),
+  );
+
+  runner.step(IDLE);
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([["good-1", "healthy-ran"]]);
 });

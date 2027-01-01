@@ -200,6 +200,10 @@ function createHostBridgeObject(
     return vm.hostToHandle(getHost().findObjectsByTag(tag.toString()));
   });
 
+  registerFn("getMissionTime", () => {
+    return vm.newNumber(getHost().getMissionTime());
+  });
+
   registerFn("startWait", (objectId, routineId, seconds) => {
     const waitId = getHost().startWait(
       objectId.toString(),
@@ -537,7 +541,7 @@ export async function createObjectCodeRunner(
     if (existing) return existing;
 
     const filename = filenameForDefinition(definitionId);
-    const body = `(self, on, send, action, refuse, wait, behave, log, find, MISSION_STARTED, ACTION_PERFORMED, ACTION_REFUSED) {"use strict";\n${code.join("\n")}\n}`;
+    const body = `(self, on, send, action, refuse, wait, behave, log, find, mission, MISSION_STARTED, ACTION_PERFORMED, ACTION_REFUSED) {"use strict";\n${code.join("\n")}\n}`;
     runWithBudget(objectId, () => {
       // Code that closes its function too early, as in `}); …; (function () {`, would run while it is
       // compiled. What may follow a method differs from what may follow a function in brackets, so
