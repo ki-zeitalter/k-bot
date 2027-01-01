@@ -1,5 +1,35 @@
 import { STEPS_PER_SECOND } from "./step-clock.ts";
+import type { Direction, Position } from "./mission.ts";
 
+export {
+  ANDROID_DEFINITION,
+  ANDROID_DEFINITION_ID,
+  definitionFor,
+  type ActionDeclaration,
+  type AmbientLightSpec,
+  type Bounds,
+  type DefinitionOrigin,
+  type Direction,
+  type FloorTile,
+  type LogEntry,
+  type LogKind,
+  type MainLightSpec,
+  type Mission,
+  type MissionFloor,
+  type MissionLight,
+  type MissionOrigin,
+  type ObjectDefinition,
+  type ObjectInstance,
+  type PartDefinition,
+  type PartLight,
+  type Position,
+  type PropertyDeclaration,
+  type PropertyValue,
+  type ShapeDefinition,
+  type ShapeKind,
+  type TileRotation,
+} from "./mission.ts";
+export { createRandom, type RandomGenerator } from "./random.ts";
 export {
   createStepClock,
   STEPS_PER_SECOND,
@@ -14,19 +44,6 @@ const SPEED = 2;
 const RUN_SPEED = 5;
 const JUMP_HEIGHT = 1.5;
 const JUMP_STEPS = Math.round(0.6 * STEPS_PER_SECOND);
-
-export interface Position {
-  readonly x: number;
-  /** Height above the ground in meters, pointing up. */
-  readonly y: number;
-  readonly z: number;
-}
-
-/** Unit direction on the ground along the x and z axes. */
-export interface Direction {
-  readonly x: number;
-  readonly z: number;
-}
 
 export type Movement = "standing" | "walking" | "running";
 
