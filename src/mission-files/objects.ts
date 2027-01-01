@@ -24,50 +24,79 @@ interface OptionalInstanceFields {
   readonly builtIn: Readonly<Record<string, unknown>>;
 }
 
+function readOptional<T>(
+  value: unknown,
+  fallback: T,
+  check: (value: unknown) => value is T,
+  path: string,
+  expected: string,
+  errors: string[],
+): { ok: true; value: T } | { ok: false } {
+  if (value === undefined) return { ok: true, value: fallback };
+  if (check(value)) return { ok: true, value };
+  errors.push(`${path}: must be ${expected}`);
+  return { ok: false };
+}
+
+const isString = (value: unknown): value is string => typeof value === "string";
+const isBoolean = (value: unknown): value is boolean =>
+  typeof value === "boolean";
+
 function readOptionalInstanceFields(
   raw: JsonObject,
   definition: ObjectDefinition,
   path: string,
   errors: string[],
 ): OptionalInstanceFields | undefined {
-  const rawName = raw["name"];
-  const rawTags = raw["tags"];
-  const rawRotation = raw["rotation"];
-  const rawVisible = raw["visible"];
-  const rawBuiltIn = raw["builtIn"];
-
-  let valid = true;
-  if (rawName !== undefined && typeof rawName !== "string") {
-    errors.push(`${path}.name: must be a string`);
-    valid = false;
+  const name = readOptional(
+    raw["name"],
+    definition.name,
+    isString,
+    `${path}.name`,
+    "a string",
+    errors,
+  );
+  const tags = readOptional(
+    raw["tags"],
+    [],
+    isStringArray,
+    `${path}.tags`,
+    "an array of strings",
+    errors,
+  );
+  const rotation = readOptional(
+    raw["rotation"],
+    0,
+    isFiniteNumber,
+    `${path}.rotation`,
+    "a finite number",
+    errors,
+  );
+  const visible = readOptional(
+    raw["visible"],
+    true,
+    isBoolean,
+    `${path}.visible`,
+    "a boolean",
+    errors,
+  );
+  const builtIn = readOptional(
+    raw["builtIn"],
+    {},
+    isPlainObject,
+    `${path}.builtIn`,
+    "an object",
+    errors,
+  );
+  if (!name.ok || !tags.ok || !rotation.ok || !visible.ok || !builtIn.ok) {
+    return undefined;
   }
-  if (rawTags !== undefined && !isStringArray(rawTags)) {
-    errors.push(`${path}.tags: must be an array of strings`);
-    valid = false;
-  }
-  if (rawRotation !== undefined && !isFiniteNumber(rawRotation)) {
-    errors.push(`${path}.rotation: must be a finite number`);
-    valid = false;
-  }
-  if (rawVisible !== undefined && typeof rawVisible !== "boolean") {
-    errors.push(`${path}.visible: must be a boolean`);
-    valid = false;
-  }
-  if (rawBuiltIn !== undefined && !isPlainObject(rawBuiltIn)) {
-    errors.push(`${path}.builtIn: must be an object`);
-    valid = false;
-  }
-  if (!valid) return undefined;
-
   return {
-    name: typeof rawName === "string" ? rawName : definition.name,
-    tags: isStringArray(rawTags) ? [...rawTags] : [],
-    rotation: isFiniteNumber(rawRotation) ? rawRotation : 0,
-    visible: typeof rawVisible === "boolean" ? rawVisible : true,
-    builtIn: {
-      ...definition.builtIn,
-      ...(isPlainObject(rawBuiltIn) ? rawBuiltIn : undefined),
-    },
+    name: name.value,
+    tags: [...tags.value],
+    rotation: rotation.value,
+    visible: visible.value,
+    builtIn: { ...definition.builtIn, ...builtIn.value },
   };
 }
 
