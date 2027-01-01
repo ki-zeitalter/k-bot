@@ -26,6 +26,27 @@ export const PREDEFINED_OBJECT_EVENTS: ReadonlySet<string> = new Set([
   "movement blocked",
 ]);
 
+/** Names on an object handle in the Object Code interface; an own Property with one of these wins and is logged. */
+export const OBJECT_INTERFACE_NAMES: ReadonlySet<string> = new Set([
+  "id",
+  "name",
+  "tags",
+  "position",
+  "rotation",
+  "visible",
+  "parts",
+  "distanceTo",
+  "hasTag",
+  "on",
+  "call",
+  "isAvailable",
+  "setAvailable",
+  "remove",
+  "sound",
+  "playSound",
+  "playAnimation",
+]);
+
 /** Code of an object that waits, and the Routine it belongs to, if any. */
 export interface Waiter {
   readonly waitId: number;

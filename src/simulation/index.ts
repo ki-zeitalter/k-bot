@@ -62,6 +62,7 @@ export {
   ACTION_PERFORMED,
   ACTION_REFUSED,
   MISSION_STARTED,
+  OBJECT_INTERFACE_NAMES,
   PREDEFINED_OBJECT_EVENTS,
   type ActionCallOutcome,
   type ActivePartMovement,

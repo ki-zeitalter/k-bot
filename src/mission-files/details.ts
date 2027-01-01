@@ -1,6 +1,7 @@
 import type { AssetKind } from "../asset-catalog/types.ts";
 import {
   definitionFor,
+  OBJECT_INTERFACE_NAMES,
   type LogEntry,
   type Mission,
   type ObjectDefinition,
@@ -173,6 +174,24 @@ function checkInstanceAssets(
           warnings,
           { object: instance.id, definition: instance.definition },
         );
+      }
+    }
+  }
+}
+
+export function checkPropertyInterfaceCollisions(
+  mission: Mission,
+  warnings: LogEntry[],
+): void {
+  for (const [defId, def] of Object.entries(mission.definitions)) {
+    for (const propName of Object.keys(def.properties)) {
+      if (OBJECT_INTERFACE_NAMES.has(propName)) {
+        warnings.push({
+          step: 0,
+          kind: "warning",
+          text: `Own Property "${propName}" has the same name as part of the Object Code interface; the Property wins`,
+          definition: defId,
+        });
       }
     }
   }
