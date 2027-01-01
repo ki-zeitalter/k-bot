@@ -104,6 +104,19 @@ function tool(name, parameters, outcome) {
   step({ state, ...shown, tool_info: { name, parameters, ...outcome } });
   step_index++;
 }
+/** Starts sub-agents. Like the real ones, they leave no steps of their own. A failed start was not seen. */
+function startSubAgents(state, ...roles) {
+  const subagents = roles.map((role, i) => ({
+    type_name: "self",
+    role,
+    initial_prompt: "Review the change.",
+    conversation_id: `00000000-0000-4000-8000-${step_index}0000000000${i}`,
+  }));
+  const shown = { step_type: "subagent", tool_name: "invoke_subagent" };
+  for (const now of ["ACTIVE", state])
+    step({ state: now, ...shown, subagent_info: { subagents } });
+  step_index++;
+}
 const end = (result) =>
   send("result", {
     conversation_id,
@@ -205,6 +218,8 @@ for (const CommandLine of behaviour.commands ?? []) {
   tool("run_command", { CommandLine }, { output });
 }
 hasRunCommands = true;
+startSubAgents("ERROR", "Standards");
+startSubAgents("DONE", "Standards", "Spec");
 commitFile("gemini.txt", `Started from ${work.startCommit}\n`);
 await think();
 

@@ -271,9 +271,11 @@ async function letAgentWork(run: Run): Promise<AgentRun> {
     if (relays.model) ends.model = await relays.model.stop();
     if (relays.assets) ends.assets = await relays.assets.stop();
   }
-  await collectTranscript();
+  const subAgents = await collectTranscript();
   await collectCommits(run);
   const agentRun = outcomeOfRelays(ends) ?? readOutcome(ended, time);
+  if (agentRun.outcome === "done" && subAgents !== undefined)
+    agentRun.subAgents = subAgents;
   return ends.assets === "limit reached" ? withAssetLimit(agentRun) : agentRun;
 }
 
@@ -300,18 +302,21 @@ async function collectCommits(run: Run): Promise<void> {
     copyFileSync(outputs.commits, files.commits);
 }
 
-/** Keeps the transcript for publish, which attaches it to the Actions run. */
-async function collectTranscript(): Promise<void> {
-  if (!isAgentFile(outputs.transcript)) return;
+/**
+ * Keeps the transcript for publish, which attaches it to the Actions run. Returns how many sub-agents
+ * it shows, if it can be read.
+ */
+async function collectTranscript(): Promise<number | undefined> {
+  if (!isAgentFile(outputs.transcript)) return undefined;
   try {
     const agent = requireEnv("FACTORY_AGENT");
-    writeFileSync(
-      files.transcript,
-      await readTranscript(agent, outputs.transcript),
-    );
+    const { text, subAgents } = await readTranscript(agent, outputs.transcript);
+    writeFileSync(files.transcript, text);
+    return subAgents;
   } catch (error) {
     // Without knowing that the cost figures are gone, it cannot be published. The work still can.
     console.error(forLog(`No transcript: ${messageOf(error)}`));
+    return undefined;
   }
 }
 

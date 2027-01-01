@@ -57,7 +57,7 @@ Google asks for an API key for runs that nobody starts by hand. You start each r
 - **Read the parent spec too**, if the ticket has one. The run reads it as background.
 - **Claude never applies a `factory:` label**, not even when asked to. In the Agent Dev Container it acts with your account, so GitHub cannot tell the two of you apart.
 - **The label approves one version.** Later edits do not reach the run. To use them, wait for the run to end and apply the label again. The Mac refuses a ticket whose title or text was edited between the label and the start of the run.
-- **Review the PR as you would a stranger's.** Nothing the factory writes is merged without a human.
+- **Review the PR as you would a stranger's.** Nothing the factory writes is merged without a human. Its first lines say whether sub-agents did the agent's self-review. If not, or if the transcript shows none, the agent judged its own code, so review it yourself with `/code-review`.
 - **If the comment says only that the run was blocked**, the model key, the fal.ai key or, on the Mac, the Google login was in the agent's commits or report. Nothing was pushed or attached. The agent had no reason to copy it, so [replace the key or end the login; the log of the run says which](software-factory/operation.md#emergency-procedure) and look at the ticket's text before you start another run.
 
 ### Tickets that need assets

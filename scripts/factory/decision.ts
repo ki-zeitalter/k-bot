@@ -24,6 +24,8 @@ export type Decision = {
   push: boolean;
   /** The result to open a PR with, if there is to be one. */
   pullRequest?: DoneResult;
+  /** How many sub-agents the transcript of that work shows, if that is known. */
+  subAgents?: number | undefined;
   /** The run ends without a trace of the agent's work: no push, no attachment, no text of it. */
   blocked?: true;
   /** What to explain on the ticket, if anything. */
@@ -44,7 +46,11 @@ export function decide(situation: Situation): Decision {
     };
   if (agentRun.outcome === "done")
     return hasCommits
-      ? { push: true, pullRequest: agentRun.result }
+      ? {
+          push: true,
+          pullRequest: agentRun.result,
+          subAgents: agentRun.subAgents,
+        }
       : {
           push: false,
           report: {

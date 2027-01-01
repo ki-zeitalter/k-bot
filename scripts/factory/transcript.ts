@@ -16,15 +16,27 @@ import { findCredentials, hideLimits, warnAboutLeak } from "./secrets.ts";
  */
 export type RemoveCosts = (transcript: string) => string;
 
-/** Reads a transcript from the container without cost figures. */
+/**
+ * The other part of the contract, exported as `countSubAgents`: how many sub-agents the agent started,
+ * without those that could not start. The same rules apply.
+ */
+export type CountSubAgents = (transcript: string) => number;
+
+/** Reads a transcript from the container: its text without cost figures, and what it shows. */
 export async function readTranscript(
   agent: string,
   file: string,
-): Promise<string> {
-  const { removeCosts }: { removeCosts: RemoveCosts } = await import(
-    `./agents/${agent}/transcript.ts`
-  );
-  return hideLimits(removeCosts(readFileSync(file, "utf8")));
+): Promise<{ text: string; subAgents: number }> {
+  const {
+    removeCosts,
+    countSubAgents,
+  }: { removeCosts: RemoveCosts; countSubAgents: CountSubAgents } =
+    await import(`./agents/${agent}/transcript.ts`);
+  const transcript = readFileSync(file, "utf8");
+  return {
+    text: hideLimits(removeCosts(transcript)),
+    subAgents: countSubAgents(transcript),
+  };
 }
 
 /** The transcript as attachment, if it may be published, and a sentence about it for GitHub. */

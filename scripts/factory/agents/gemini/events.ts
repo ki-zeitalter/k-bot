@@ -9,3 +9,11 @@ function isEvent(value: unknown): value is GeminiEvent {
 }
 
 export const parseEvent = eventParser(isEvent);
+
+/** The sub-agents that a step starts. It has a type of its own, unlike those of other tools. */
+export function subAgentsOf(step: JsonObject): JsonObject[] {
+  const info = step["subagent_info"];
+  if (step["step_type"] !== "subagent" || !isObject(info)) return [];
+  const subAgents: unknown = info["subagents"];
+  return Array.isArray(subAgents) ? subAgents.filter(isObject) : [];
+}

@@ -124,6 +124,22 @@ assistant([
   { type: "text", text: `${own}\n${JSON.stringify({ own })}\ntokens = 777009` },
   { type: "tool_use", id: "u", name: "Other", input: { cost: "88.0005" } },
 ]);
+// The first sub-agent fails.
+for (const [id, is_error] of [
+  ["a", true],
+  ["b", false],
+  ["c", false],
+]) {
+  const input = { description: "Review", prompt: "Review the change." };
+  assistant([{ type: "tool_use", id, name: "Agent", input }]);
+  send({
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: id, is_error }],
+    },
+  });
+}
 commitFile("claude.txt", `Started from ${work.startCommit}\n`);
 
 if (ending === "spend limit") {

@@ -146,6 +146,7 @@ function compose(git: Git, run: Run, situation: Situation): Outgoing {
       source,
       transcriptNote,
       result: decision.pullRequest,
+      subAgents: decision.subAgents,
       changes: readCommitChanges(git, run.startCommit, endOf(run)),
     });
   if (decision.report)

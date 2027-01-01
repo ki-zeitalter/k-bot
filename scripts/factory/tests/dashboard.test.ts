@@ -120,6 +120,14 @@ const command = (index: number, state: string, info: object = {}) =>
 const say = (index: number, text_delta: string) =>
   update(index, { state: "ACTIVE", step_type: "agent_response", text_delta });
 
+const subAgents = (index: number, state: string) =>
+  update(index, {
+    state,
+    step_type: "subagent",
+    tool_name: "invoke_subagent",
+    subagent_info: { subagents: [{ role: "Standards" }, { role: "Spec" }] },
+  });
+
 const WORKING = ["Stage: Prepare", "Step: Reading the ticket", "Stage: Agent"];
 
 test("a labelled ticket can be followed from the label to the PR", async () => {
@@ -221,6 +229,20 @@ test("what the agent does can be seen while it works", async () => {
   expect(stages[1]?.steps).toEqual([
     { kind: "message", text: "I look at the tests.", state: "done" },
     { kind: "command", text: "npm test", state: "running", output: "" },
+  ]);
+});
+
+test("sub-agents are shown with their roles", async () => {
+  const { run } = await openDashboard({
+    [ID]: {
+      record: { end: "published" },
+      log: WORKING,
+      transcript: [subAgents(1, "ACTIVE"), subAgents(1, "DONE")],
+    },
+  });
+
+  expect((await run(ID)).stages[1]?.steps).toEqual([
+    { kind: "tool", text: "Sub-agents: Standards, Spec", state: "done" },
   ]);
 });
 

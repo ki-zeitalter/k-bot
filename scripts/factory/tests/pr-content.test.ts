@@ -42,7 +42,23 @@ test("the PR lists what the agent assumed, added, left open and suggests", async
     "- The glossary lacks a term",
   );
   expect(body).not.toContain("The agreed seam");
-  expect(body).toContain("Sub-agents did the self-review.");
+  expect(body).toContain(
+    "Sub-agents did the self-review, according to the agent. Its transcript shows 2 in the whole run.",
+  );
+});
+
+test("the PR says so if the transcript shows none of the sub-agents the agent claims", async () => {
+  const factory = await createFactory();
+  const script: Script = {
+    steps: [{ files: { "new.txt": "New\n" } }],
+    result: { reviewedBySubAgents: true },
+  };
+  factory.push({ [SCRIPT_FILE]: JSON.stringify(script) });
+  const body = await pullRequestOf(factory, { scenario: "scripted" });
+
+  expect(body).toContain(
+    "**The agent says that sub-agents did the self-review, but its transcript shows none.**",
+  );
 });
 
 test("empty lists are left out, but not who did the self-review", async () => {

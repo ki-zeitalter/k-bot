@@ -34,7 +34,12 @@ export type FailedCheck = {
 
 /** From the agent stage, for publish. */
 export type AgentRun =
-  | { outcome: "done"; result: DoneResult }
+  | {
+      outcome: "done";
+      result: DoneResult;
+      /** How many sub-agents the transcript shows; missing if it could not be read. */
+      subAgents?: number;
+    }
   | { outcome: "failed checks"; failedChecks: FailedCheck[] }
   | { outcome: "gave up"; result: GaveUpResult }
   | {

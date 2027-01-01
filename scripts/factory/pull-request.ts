@@ -67,6 +67,22 @@ const describeAssets = (assets: string[]): string[] =>
   );
 
 /**
+ * Who did the self-review: what the agent says, compared with the sub-agents that its transcript shows.
+ * The transcript does not tell what they were for, so their number is named.
+ */
+function describeReviewer(
+  saysSubAgents: boolean,
+  started: number | undefined,
+): string {
+  if (!saysSubAgents) return "The agent reviewed its work without sub-agents.";
+  if (started === undefined)
+    return "The agent says that sub-agents did the self-review, but its transcript could not be read.";
+  if (started === 0)
+    return "**The agent says that sub-agents did the self-review, but its transcript shows none.**";
+  return `Sub-agents did the self-review, according to the agent. Its transcript shows ${started} in the whole run.`;
+}
+
+/**
  * The title and text of the factory's PR. The factory's own statements come first, so that nothing
  * in the agent's text, such as an open code block, can hide or change them.
  */
@@ -76,12 +92,13 @@ export function describePullRequest(options: {
   /** Says whether the transcript is attached. */
   transcriptNote: string;
   result: DoneResult;
+  /** How many sub-agents the transcript shows, if that is known. */
+  subAgents: number | undefined;
   changes: CommitChanges;
 }): { title: string; body: string } {
-  const { ticket, source, transcriptNote, result, changes } = options;
-  const reviewer = result.reviewedBySubAgents
-    ? "Sub-agents did the self-review."
-    : "The agent reviewed its work without sub-agents.";
+  const { ticket, source, transcriptNote, result, subAgents, changes } =
+    options;
+  const reviewer = describeReviewer(result.reviewedBySubAgents, subAgents);
   const sections = [
     `Closes #${ticket}`,
     `${writtenBy(source)} ${transcriptNote} ${reviewer}`,
