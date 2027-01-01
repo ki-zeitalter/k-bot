@@ -17,6 +17,6 @@ Most behaviour in a Mission takes time: a door opens, stays open and closes, a g
 
 ## Consequences
 
-- A saved game has to contain a copy of the interpreter's memory, 1.5 MB uncompressed in the prototype. It holds the Object Code from the time of saving, and probably cannot be loaded after an update of the interpreter.
+- A Saved Game (ADR 0018) has to contain a copy of the interpreter's memory, 1.5 MB uncompressed in the prototype. It holds the Object Code from the time of saving, and probably cannot be loaded after an update of the interpreter.
 - `quickjs-wasi` has existed only since March 2026. An interface of our own around it keeps it replaceable, but replacing it would cost the saving of waiting code.
 - One object whose code fails can block others: if a siren never announces the end of an alarm, a door stays locked. The Mission Editor has to show errors clearly.

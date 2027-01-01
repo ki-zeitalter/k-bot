@@ -42,6 +42,10 @@ _Avoid_: Level editor, map editor
 A **Mission** as the **Mission Editor** keeps it in the browser, with changes that may not be in a Mission file yet.
 _Avoid_: Autosave, backup, working copy
 
+**Saved Game**:
+A **Mission** in progress, kept so that the player can continue it later from exactly that moment.
+_Avoid_: Save, savegame, snapshot, Draft
+
 **Ground**:
 The surface that someone stands on at a given spot of a **Mission**: the floor or the top of a walkable object. Each spot has exactly one.
 _Avoid_: Terrain, surface, level
@@ -65,6 +69,10 @@ _Avoid_: Mesh, component, node
 **Area**:
 An invisible **Part** that does not block, but notices which characters enter and leave it.
 _Avoid_: Trigger, zone, region, sensor
+
+**Save Point**:
+An **Area** that makes the game save when the android first enters it.
+_Avoid_: Checkpoint
 
 **Watcher**:
 An object with a **Field of View**, such as a camera or a guard, that can notice the android.
