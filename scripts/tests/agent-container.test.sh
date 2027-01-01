@@ -42,6 +42,15 @@ run_hook "$PUSH_GUARD" 1 "$(ref_line refs/heads/feature/x)"$'\n'
 expect "allows feature branches in the container" test "$STATUS" -eq 0
 run_hook "$PUSH_GUARD" 1 "$(ref_line refs/heads/maintenance)"$'\n'
 expect "allows branches that only start with a protected name" test "$STATUS" -eq 0
+explains_bypass() { [[ "$STATUS" -eq 0 && "$ERR" == *'"Bypassed rule violations"'* ]]; }
+run_hook "$PUSH_GUARD" 1 "$(ref_line refs/heads/feature/x)"$'\n'
+expect "explains GitHub's bypass message for a feature branch" explains_bypass
+for quiet in refs/heads/factory/1 refs/tags/v1; do
+    run_hook "$PUSH_GUARD" 1 "$(ref_line "$quiet")"$'\n'
+    expect "says nothing about it for $quiet" test "$STATUS" -eq 0 -a -z "$ERR"
+done
+run_hook "$PUSH_GUARD" 1 "$(ref_line refs/heads/feature/x)"$'\n'"$(ref_line refs/heads/main)"$'\n'
+expect "only blocks when main is pushed along" test "$STATUS" -eq 1 -a -z "$(grep -F 'Bypassed' <<< "$ERR")"
 run_hook "$PUSH_GUARD" 0 "$(ref_line refs/heads/main)"$'\n'
 expect "allows everything on the host" test "$STATUS" -eq 0
 
