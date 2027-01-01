@@ -26,7 +26,7 @@ function isClipName(name: string): name is ClipName {
 
 function clipTimeFor(clip: ClipName, state: SimulationState): number {
   if (clip === "idle") return state.step / STEPS_PER_SECOND;
-  return state.distance / CLIP_BASE_SPEED[clip];
+  return state.android.distance / CLIP_BASE_SPEED[clip];
 }
 
 export interface CharacterAnimation {
@@ -34,6 +34,8 @@ export interface CharacterAnimation {
   readonly clip: ClipName | null;
   /** Applies the matching clip at the Simulation's game time, or restores the rest pose. */
   apply(state: SimulationState): void;
+  /** Stops all active clips. */
+  dispose(): void;
 }
 
 export function createCharacterAnimation(
@@ -55,7 +57,7 @@ export function createCharacterAnimation(
       return active?.name ?? null;
     },
     apply(state) {
-      const wanted = CLIP_FOR_MOVEMENT[state.movement];
+      const wanted = CLIP_FOR_MOVEMENT[state.android.movement];
       const nextAction = actions.get(wanted) ?? null;
 
       if (nextAction !== (active?.action ?? null)) {
@@ -69,6 +71,10 @@ export function createCharacterAnimation(
       } else {
         mixer.update(0);
       }
+    },
+    dispose() {
+      mixer.stopAllAction();
+      active = null;
     },
   };
 }

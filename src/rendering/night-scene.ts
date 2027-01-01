@@ -14,9 +14,10 @@ import {
   type Material,
   type WebGLRenderer,
 } from "three";
+import type { Bounds } from "../simulation/index.ts";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 
-/** Large enough that the camera never sees the end of the land around the ground. */
+/** Large enough that the camera never sees the end of the land around the viewer ground. */
 const LAND_SIZE = 140;
 
 const LAMP_HEIGHT = 4.2;
@@ -25,11 +26,24 @@ const LAMP_PLACES = [
   { x: 8.5, z: -3 },
 ];
 
-/** The ground at night: cold, weak light from the sky and warm pools of light under two lamps. */
+export interface NightSceneOptions {
+  /** Whether to include the surrounding land and test lamps (used by the asset viewer). */
+  readonly lamps?: boolean;
+}
+
+export interface NightScene {
+  readonly scene: Scene;
+  /** Resizes and repositions the ground floor and shadow area to cover these Mission bounds. */
+  setGround(bounds: Bounds): void;
+}
+
+/** The ground at night: cold, weak light from the sky, optionally with warm pools of light under two lamps. */
 export function createNightScene(
   renderer: WebGLRenderer,
   groundSize: number,
-): Scene {
+  options: NightSceneOptions = {},
+): NightScene {
+  const { lamps = true } = options;
   const scene = new Scene();
   scene.background = new Color(0x0b1016);
 
@@ -42,18 +56,57 @@ export function createNightScene(
   scene.environmentIntensity = 0.16;
   environments.dispose();
 
+  const moon = createMoon();
+  const floor = createFloor(groundSize, groundSize, 0, {
+    color: 0x5a5d60,
+    roughness: 0.75,
+    metalness: 0.2,
+  });
+
   scene.add(
     new HemisphereLight(0x5f7f9f, 0x1a1410, 0.5),
-    createMoon(),
-    createFloor(LAND_SIZE, -0.06, { color: 0x3c342e, roughness: 1 }),
-    createFloor(groundSize, 0, {
-      color: 0x5a5d60,
-      roughness: 0.75,
-      metalness: 0.2,
-    }),
+    moon,
+    moon.target,
+    floor,
   );
-  for (const { x, z } of LAMP_PLACES) addLamp(scene, x, z);
-  return scene;
+
+  if (lamps) {
+    scene.add(
+      createFloor(LAND_SIZE, LAND_SIZE, -0.06, {
+        color: 0x3c342e,
+        roughness: 1,
+      }),
+    );
+    for (const { x, z } of LAMP_PLACES) addLamp(scene, x, z);
+  }
+
+  return {
+    scene,
+    setGround(bounds) {
+      const width = bounds.maxX - bounds.minX;
+      const depth = bounds.maxZ - bounds.minZ;
+      const centerX = (bounds.minX + bounds.maxX) / 2;
+      const centerZ = (bounds.minZ + bounds.maxZ) / 2;
+
+      floor.geometry.dispose();
+      floor.geometry = new PlaneGeometry(width, depth);
+      floor.position.set(centerX, 0, centerZ);
+
+      const shadowExtent = Math.max(18, width / 2 + 4, depth / 2 + 4);
+      moon.position.set(centerX - 12, 20, centerZ + 6);
+      moon.target.position.set(centerX, 0, centerZ);
+      moon.target.updateMatrixWorld();
+      Object.assign(moon.shadow.camera, {
+        left: -shadowExtent,
+        right: shadowExtent,
+        top: shadowExtent,
+        bottom: -shadowExtent,
+        near: 1,
+        far: shadowExtent * 4 + 30,
+      });
+      moon.shadow.camera.updateProjectionMatrix();
+    },
+  };
 }
 
 function createMoon(): DirectionalLight {
@@ -76,12 +129,13 @@ function createMoon(): DirectionalLight {
 }
 
 function createFloor(
-  size: number,
+  width: number,
+  depth: number,
   height: number,
   look: { color: number; roughness: number; metalness?: number },
 ): Mesh {
   const floor = new Mesh(
-    new PlaneGeometry(size, size),
+    new PlaneGeometry(width, depth),
     new MeshStandardMaterial(look),
   );
   floor.rotation.x = -Math.PI / 2;

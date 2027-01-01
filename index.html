@@ -6,35 +6,11 @@
     <title>k-bot</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/credits/credits.css" />
-    <style>
-      body {
-        margin: 0;
-        overflow: hidden;
-        background: #0b1016;
-      }
-      canvas {
-        display: block;
-      }
-      .loading-display {
-        position: fixed;
-        inset: 0;
-        z-index: 20;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: #0b1016;
-        color: #e6eef8;
-        font:
-          500 15px/1.4 system-ui,
-          -apple-system,
-          sans-serif;
-        letter-spacing: 0.04em;
-      }
-    </style>
+    <link rel="stylesheet" href="/src/page/page.css" />
   </head>
   <body>
-    <canvas></canvas>
-    <div class="loading-display" role="status">Loading…</div>
+    <canvas hidden></canvas>
+    <div class="loading-display" role="status" hidden>Loading…</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -13,10 +13,10 @@ const DIRECTIONS = new Map<string, { readonly x: number; readonly y: number }>([
 ]);
 
 const RUN_KEYS = new Set(["ShiftLeft", "ShiftRight"]);
-const ONE_SHOT_KEYS = new Set(["Space", "KeyR"]);
+const ONE_SHOT_KEYS = new Set(["Space"]);
 
 export interface KeyboardInput {
-  /** What the keys held down right now, and any unused Space or R press, ask of the Simulation. */
+  /** What the keys held down right now, and any unused Space press, ask of the Simulation. */
   read(): SimulationInput;
   /** Stops or resumes listening to game keys, dropping any held or queued keys. */
   setEnabled(enabled: boolean): void;
@@ -29,7 +29,7 @@ function isUiControl(target: EventTarget | null): boolean {
   );
 }
 
-/** Shortcuts (macOS drops keyup with Cmd) and keys on UI controls do not steer the object. */
+/** Shortcuts (macOS drops keyup with Cmd) and keys on UI controls do not steer the android. */
 function isIgnoredKey(event: KeyboardEvent): boolean {
   return (
     event.ctrlKey || event.metaKey || event.altKey || isUiControl(event.target)
@@ -65,7 +65,7 @@ export function createKeyboardInput(
 
   target.addEventListener("keydown", handleKeyDown);
   target.addEventListener("keyup", (event) => held.delete(event.code));
-  // The window gets no keyup while it is not focused, and unused Space or R presses must not fire on return.
+  // The window gets no keyup while it is not focused, and unused Space presses must not fire on return.
   target.addEventListener("blur", clear);
 
   return {
@@ -84,11 +84,10 @@ export function createKeyboardInput(
         if (RUN_KEYS.has(code)) run = true;
       }
       const jump = queued.has("Space");
-      const reset = queued.has("KeyR");
       queued.clear();
       // Two keys for the same direction count once.
       const ground = toGround(Math.sign(x), Math.sign(y));
-      return { ...ground, run, jump, reset };
+      return { ...ground, run, jump };
     },
   };
 }

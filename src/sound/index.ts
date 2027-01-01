@@ -3,14 +3,23 @@ import type {
   SimulationEvent,
   SimulationState,
 } from "../simulation/index.ts";
-import type { LoadedSounds } from "./assets.ts";
 import type { SoundName, StartedSound } from "./types.ts";
 
-export { loadSound, loadSounds, type LoadedSounds } from "./assets.ts";
+export {
+  loadMissionSounds,
+  loadSound,
+  type LoadedMissionSounds,
+} from "./assets.ts";
 export type { SoundName, StartedSound } from "./types.ts";
 
-/** Keeps the ambient station hum quieter than one-time effects. */
-const HUM_GAIN = 0.4;
+/** Keeps ambient background sound quieter than one-time effects. */
+const BACKGROUND_GAIN = 0.4;
+
+export interface SoundOptions {
+  readonly sounds: ReadonlyMap<string, AudioBuffer>;
+  readonly backgroundSound?: string;
+  readonly muted?: boolean;
+}
 
 export interface Sound {
   readonly muted: boolean;
@@ -19,6 +28,8 @@ export interface Sound {
   update(state: SimulationState, events: readonly SimulationEvent[]): void;
   /** Mutes or unmutes all sounds. */
   toggleMute(): void;
+  /** Stops all playing sounds and removes event listeners. */
+  dispose(): void;
 }
 
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Meta"]);
@@ -44,27 +55,31 @@ function setListenerOrientation(listener: AudioListener) {
 }
 
 export function createSound(
-  sounds: LoadedSounds,
+  options: SoundOptions,
   target: Window = window,
 ): Sound {
+  const { sounds, backgroundSound } = options;
   const started: StartedSound[] = [];
   let unlocked = false;
-  let muted = false;
+  let disposed = false;
+  let muted = options.muted ?? false;
   let context: AudioContext | undefined;
   let masterGain: GainNode | undefined;
   let listenerPosition: Position = { x: 0, y: 0, z: 0 };
 
-  function startHum(audioContext: AudioContext, destination: AudioNode) {
-    if (!sounds.stationHum) return;
+  function startBackground(audioContext: AudioContext, destination: AudioNode) {
+    if (!backgroundSound) return;
+    const buffer = sounds.get(backgroundSound);
+    if (!buffer) return;
     const source = audioContext.createBufferSource();
-    source.buffer = sounds.stationHum;
+    source.buffer = buffer;
     source.loop = true;
     const gain = audioContext.createGain();
-    gain.gain.value = HUM_GAIN;
+    gain.gain.value = BACKGROUND_GAIN;
     source.connect(gain);
     gain.connect(destination);
     source.start();
-    started.push({ name: "station-hum", loop: true });
+    started.push({ name: backgroundSound, loop: true });
   }
 
   function playPositional(
@@ -106,7 +121,7 @@ export function createSound(
   }
 
   function onGesture(event: Event) {
-    if (isShortcutKey(event)) return;
+    if (disposed || isShortcutKey(event)) return;
     if (!unlocked) {
       unlocked = true;
       context = new AudioContext();
@@ -115,20 +130,22 @@ export function createSound(
       masterGain.connect(context.destination);
       setListenerOrientation(context.listener);
       setListenerPosition(context.listener, listenerPosition);
-      startHum(context, masterGain);
+      startBackground(context, masterGain);
     }
     resumeIfActive();
     if (context?.state === "running") removeUnlockListeners();
   }
 
+  function onVisibilityChange() {
+    if (!context || disposed) return;
+    if (target.document.hidden) void context.suspend();
+    else void context.resume();
+  }
+
   target.addEventListener("keydown", onGesture);
   target.addEventListener("pointerdown", onGesture, true);
   target.addEventListener("click", onGesture, true);
-  target.document.addEventListener("visibilitychange", () => {
-    if (!context) return;
-    if (target.document.hidden) void context.suspend();
-    else void context.resume();
-  });
+  target.document.addEventListener("visibilitychange", onVisibilityChange);
 
   return {
     get muted() {
@@ -142,7 +159,8 @@ export function createSound(
       if (masterGain) masterGain.gain.value = muted ? 0 : 1;
     },
     update(state, events) {
-      listenerPosition = state.object;
+      if (disposed) return;
+      listenerPosition = state.android.position;
       if (context) setListenerPosition(context.listener, listenerPosition);
       if (!unlocked || !context || !masterGain) return;
       for (const event of events) {
@@ -151,10 +169,24 @@ export function createSound(
             context,
             masterGain,
             "landing",
-            sounds.landing,
+            sounds.get("landing"),
             event.position,
           );
         }
+      }
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      removeUnlockListeners();
+      target.document.removeEventListener(
+        "visibilitychange",
+        onVisibilityChange,
+      );
+      if (context) {
+        void context.close();
+        context = undefined;
+        masterGain = undefined;
       }
     },
   };
