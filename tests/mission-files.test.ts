@@ -1,6 +1,20 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
-import { collectUsedAssets, readMission } from "../src/mission-files/index.ts";
+import {
+  collectUsedAssets,
+  readMission,
+  writeMission,
+} from "../src/mission-files/index.ts";
 import { ANDROID_DEFINITION_ID } from "../src/simulation/index.ts";
+
+function toRecord(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Expected JSON object");
+  }
+  return Object.fromEntries(Object.entries(value));
+}
 
 function minimalMissionJson(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -939,5 +953,236 @@ describe("collectUsedAssets", () => {
     const used = collectUsedAssets(result.mission);
     expect([...used.models].toSorted()).toEqual(["android", "supply-crate"]);
     expect([...used.sounds].toSorted()).toEqual(["landing", "station-hum"]);
+  });
+});
+
+describe("writeMission", () => {
+  test("writes in fixed order with one value per line, Object Code as a list of lines, and round-trips without difference", () => {
+    // Provide keys in deliberately shuffled order to verify canonical ordering.
+    const shuffledInput = JSON.stringify({
+      objects: [
+        {
+          id: "z-door",
+          definition: "sliding-door",
+          name: "East door",
+          tags: ["east", "locked"],
+          position: { z: 5, y: 0, x: 10 },
+          rotation: 90,
+          visible: false,
+          builtIn: { locked: true, weight: 2 },
+          properties: {
+            staysOpen: 3, // equals definition default -> omitted on write
+            opener: "a-button",
+          },
+          available: {
+            open: true, // equals definition default -> omitted on write
+            close: false,
+          },
+        },
+        {
+          id: "a-button",
+          definition: "button",
+          name: "Button", // equals definition name -> omitted on write
+          tags: [],
+          position: { x: 2, y: 0, z: 3 },
+          rotation: 0,
+          visible: true,
+          builtIn: {},
+          properties: {},
+          available: {},
+        },
+        {
+          id: "android-1",
+          definition: "android",
+          position: { x: 0, y: 0, z: 0 },
+          rotation: 180,
+        },
+      ],
+      definitions: {
+        "sliding-door": {
+          code: ["on(MISSION_STARTED, () => {", '  log("ready");', "});"],
+          actions: {
+            open: {
+              values: {
+                speed: { default: 1, type: "number" },
+              },
+              available: true,
+              player: false,
+              label: "Open",
+            },
+            close: {
+              label: "Close",
+              player: false,
+              available: true,
+              values: {},
+            },
+          },
+          properties: {
+            staysOpen: { default: 3, type: "number" },
+            opener: { default: null, type: "reference" },
+            mode: {
+              default: "normal",
+              options: ["normal", "secure"],
+              type: "choice",
+            },
+          },
+          builtIn: { locked: false, weight: 2 },
+          parts: {
+            leaf: {
+              light: {
+                flashing: false,
+                range: 4,
+                strength: 1.5,
+                color: "#00ffff",
+              },
+              floorType: null,
+              routesLeadThrough: true,
+              walkable: false,
+              blocksView: true,
+              blocks: true,
+              shapes: [
+                {
+                  size: { z: 0.12, y: 2.3, x: 2 },
+                  rotation: 0,
+                  position: { z: 0, y: 1.15, x: 0 },
+                  kind: "box",
+                },
+              ],
+              model: "supply-crate",
+              rotation: 0,
+              position: { z: 0, y: 0, x: 0 },
+            },
+          },
+          origin: { version: 1, name: "sliding-door" },
+          name: "Sliding door",
+        },
+        button: {
+          name: "Button",
+          parts: {},
+          builtIn: {},
+          properties: {},
+          actions: {},
+          code: [],
+        },
+      },
+      floor: {
+        tiles: [{ rotation: 90, type: "grating", z: 4, x: 3 }],
+        type: "metal-plate",
+      },
+      light: {
+        main: {
+          strength: 1,
+          color: "#ffffff",
+          direction: { z: -1, y: -2, x: -1 },
+        },
+        surroundings: { strength: 1, color: "#8fa8c8" },
+      },
+      backgroundSound: "station-hum",
+      bounds: { maxZ: 12, maxX: 20, minZ: 0, minX: 0 },
+      basedOn: { author: "First", title: "Original", id: "orig-1" },
+      author: "Somebody",
+      goal: "Get through the door.",
+      description: "A locked door.",
+      title: "Key card",
+      id: "0b6c1f0e-5f0f-4c43-9a55-0c8d3f6a1b11",
+      formatVersion: 1,
+    });
+
+    const firstRead = readMission(shuffledInput);
+    expect(firstRead.ok).toBe(true);
+    if (!firstRead.ok) return;
+
+    const written = writeMission(firstRead.mission);
+    const secondRead = readMission(written);
+    expect(secondRead.ok).toBe(true);
+    if (!secondRead.ok) return;
+
+    // Reading and writing again makes no difference.
+    expect(secondRead.mission).toEqual(firstRead.mission);
+    expect(writeMission(secondRead.mission)).toBe(written);
+
+    // Fixed root key order.
+    const parsedWritten = toRecord(JSON.parse(written));
+    expect(Object.keys(parsedWritten)).toEqual([
+      "formatVersion",
+      "id",
+      "title",
+      "description",
+      "goal",
+      "author",
+      "basedOn",
+      "bounds",
+      "backgroundSound",
+      "light",
+      "floor",
+      "definitions",
+      "objects",
+    ]);
+
+    // Definitions are sorted alphabetically, while objects keep their file order.
+    expect(Object.keys(toRecord(parsedWritten["definitions"]))).toEqual([
+      "button",
+      "sliding-door",
+    ]);
+    const writtenObjects = Array.isArray(parsedWritten["objects"])
+      ? parsedWritten["objects"].map(toRecord)
+      : [];
+    expect(writtenObjects.map((o) => o["id"])).toEqual([
+      "z-door",
+      "a-button",
+      "android-1",
+    ]);
+
+    // Optional fields equal to the definition are omitted on instances.
+    const writtenButton = writtenObjects[1]!;
+    expect(Object.keys(writtenButton)).toEqual([
+      "id",
+      "definition",
+      "position",
+      "rotation",
+    ]);
+    const writtenDoor = writtenObjects[0]!;
+    expect(writtenDoor["properties"]).toEqual({ opener: "a-button" });
+    expect(writtenDoor["available"]).toEqual({ close: false });
+    expect(writtenDoor["builtIn"]).toEqual({ locked: true });
+
+    // Object Code is written as one line per array element.
+    expect(written).toContain(
+      '"code": [\n        "on(MISSION_STARTED, () => {",\n        "  log(\\"ready\\");",\n        "});"\n      ]',
+    );
+  });
+
+  test("reading and writing the repository Mission files produces identical text", () => {
+    for (const file of [
+      "missions/automatic-door.json",
+      "missions/station-yard.json",
+    ]) {
+      const original = readFileSync(resolve(file), "utf8");
+      const parsed = readMission(original);
+      expect(parsed.ok, file).toBe(true);
+      if (!parsed.ok) continue;
+      expect(writeMission(parsed.mission), file).toBe(original);
+    }
+  });
+
+  test("mission-files works directly in plain Node without a browser or Vite", () => {
+    const output = execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        [
+          'import { readFileSync } from "node:fs";',
+          'import { readMission, writeMission } from "./src/mission-files/index.ts";',
+          'const raw = readFileSync("missions/automatic-door.json", "utf8");',
+          'const res = readMission(raw, { knownAssets: new Set(["supply-crate", "station-hum"]) });',
+          "if (!res.ok || res.warnings.length > 0) process.exit(1);",
+          "if (writeMission(res.mission) !== raw) process.exit(2);",
+          "console.log(res.mission.title);",
+        ].join("\n"),
+      ],
+      { encoding: "utf8" },
+    );
+    expect(output.trim()).toBe("Automatic door");
   });
 });

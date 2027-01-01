@@ -26,6 +26,8 @@ import {
   type JsonObject,
 } from "./primitives.ts";
 
+export { writeMission } from "./write.ts";
+
 export const CURRENT_FORMAT_VERSION = 1;
 
 /** Converts a raw Mission JSON object from version `v` to version `v + 1`. */
