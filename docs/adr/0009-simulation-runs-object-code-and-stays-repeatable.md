@@ -13,7 +13,7 @@ This replaces [ADR 0002](0002-simulation-separate-from-rendering.md), which was 
 - **The same result in every browser**, as ADR 0002 can be read: functions such as `Math.sin` differ slightly between JavaScript engines, so we would have to replace them. Only multiplayer or recordings exchanged between players would need it.
 - **No promise of repeatable results**: simplest, but tests become flaky and bugs in Missions hard to reproduce.
 - **Object Code that changes three.js objects**: more freedom for authors, but what players see could differ from what blocks them, and Missions could not be tested without a browser.
-- **Running in a Worker from the start**: slow Object Code could not freeze the page, but Rendering would get only copies of the state, and debugging would be harder. The interpreter stops endless loops anyway; the worst freeze measured was about half a second, from slow built-in functions.
+- **Running in a Worker from the start**: slow Object Code could not freeze the page, but Rendering would get only copies of the state, and debugging would be harder. The interpreter stops nearly all endless loops anyway; ADR 0013 names the exceptions.
 
 ## Consequences
 
