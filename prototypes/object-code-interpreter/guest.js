@@ -70,7 +70,7 @@
         const { [name]: wrapped } = {
           [name](...args) {
             let n = length(this);
-            for (const a of args) n += length(a);
+            for (let i = 0; i < args.length; i++) n += length(args[i]); // no for…of: that would pay again
             if (name === "repeat" || name === "padStart" || name === "padEnd") n += n * (Number(args[0]) || 0);
             if (n > 64) pay(n * factor);
             return Reflect.apply(original, this, args);
@@ -82,6 +82,22 @@
     charge(Array.prototype, ["sort", "toSorted"], 8);
     charge(Array.prototype, ["slice", "concat", "fill", "join", "reverse", "toReversed", "indexOf", "lastIndexOf", "includes", "splice", "toSpliced", "with", "flat", "shift", "unshift", "copyWithin"], 1);
     charge(String.prototype, ["split", "replaceAll", "replace", "repeat", "padStart", "padEnd", "toUpperCase", "toLowerCase", "indexOf", "lastIndexOf", "includes", "normalize", "slice", "substring", "trim"], 1);
+    const typed = Object.getPrototypeOf(Int8Array);
+    charge(typed.prototype, ["sort", "toSorted"], 8);
+    charge(typed.prototype, ["slice", "fill", "join", "reverse", "toReversed", "indexOf", "lastIndexOf", "includes", "set", "with", "copyWithin"], 1);
+    charge(Array, ["from"], 1);
+    // Spread and for…of ask the list for its iterator, so the list pays there
+    charge(Array.prototype, ["values"], 1);
+    Object.defineProperty(Array.prototype, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
+    // Pay afterwards for the list that comes out
+    for (const name of ["keys", "values", "entries", "getOwnPropertyNames"]) {
+      const original = Object[name];
+      Object[name] = (thing) => {
+        const list = original(thing);
+        pay(list.length);
+        return list;
+      };
+    }
     // JSON: pay for the text, before reading it or after writing it
     const { parse, stringify } = JSON;
     JSON.parse = (text, reviver) => (pay(length(text)), parse(text, reviver));

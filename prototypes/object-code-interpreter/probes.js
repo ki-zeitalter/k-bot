@@ -59,6 +59,11 @@ export const SLOW = {
   "join 100,000 numbers": ["const a = Array.from({ length: 100000 }, (_, i) => i)", `a.join()`, 40],
   "replace in a text of 200,000": [`const s = "ab".repeat(1e5)`, `s.replaceAll("a", "c")`, 20],
   "stringify 100,000 numbers": ["const a = Array.from({ length: 100000 }, (_, i) => i)", "JSON.stringify(a)", 20],
+  "sort a Float64Array of 300,000": ["const a = Float64Array.from({ length: 300000 }, (_, i) => (i * 7919) % 300007)", "a.slice().sort()", 12],
+  "Array.from with 100,000": ["const a = Array.from({ length: 100000 }, (_, i) => i)", "Array.from(a)", 20],
+  "spread 100,000": ["const a = Array.from({ length: 100000 }, (_, i) => i)", "[...a]", 20],
+  "spread 30,000 into a call": ["const a = Array.from({ length: 30000 }, (_, i) => i)", "Math.max(...a)", 20],
+  "Object.keys of 100,000": ["const a = Array.from({ length: 100000 }, (_, i) => i)", "Object.keys(a)", 20],
   "BigInt power": ["", "3n ** 300000n", 20],
 };
 

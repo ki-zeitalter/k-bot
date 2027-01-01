@@ -18,7 +18,7 @@ export class Mission {
     m.vm.setProp(m.vm.global, "host", host);
     host.dispose();
     if (options?.plainFreeze) m.vm.evalCode("globalThis.plainFreeze = true").dispose();
-    if (options?.charge) m.vm.evalCode("globalThis.charge = true").dispose();
+    if (options?.charge ?? globalThis.CHARGE) m.vm.evalCode("globalThis.charge = true").dispose();
     const before = performance.now();
     m.frozen = m.vm.evalCode(lib.guest, "guest").consume((h) => h.toNumber());
     m.freezeMs = performance.now() - before;
