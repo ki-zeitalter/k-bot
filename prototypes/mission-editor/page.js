@@ -644,7 +644,7 @@ function frame(now) {
     if (p?.s.result && result.hidden) result.replaceChildren(h("b", null, p.s.result.solved ? "Mission solved" : "Mission failed"), h("p.dim", null, p.s.result.reason ?? ""), h("div.row", { style: "justify-content:center" }, btn("↻ Restart", restart), btn("■ Stop", stop, { cls: "stop" })));
     result.hidden = !p?.s.result;
     const card = document.querySelector("#card"), i = card && objects.find((o) => S.sel.has(o.id));
-    if (i && !mouse.drag) { const [x, y] = project(...middle(i)); card.style.left = `${x + 340 > w - 150 ? Math.max(10, x - 340) : x + 50}px`; card.style.top = `${Math.min(Math.max(64, y - 90), Math.max(64, hgt - card.offsetHeight - 70))}px`; }
+    if (i && !mouse.drag) { const [x, y] = project(...middle(i)); card.style.left = `${Math.min(w - 460, x + 340 > w - 150 ? Math.max(10, x - 340) : x + 50)}px`; card.style.top = `${Math.min(Math.max(64, y - 90), Math.max(64, hgt - card.offsetHeight - 70))}px`; }
   }
   requestAnimationFrame(frame);
 }
