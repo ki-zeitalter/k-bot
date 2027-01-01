@@ -11,7 +11,7 @@ A Mission is always completely loaded, and the Simulation advances all of it, ho
 
 - **Sections that load at a door**: no limit to the size, but every author would have to think about events, references and guards in sections that are not loaded, and a distant camera would have nothing to show.
 - **Only reserving a field for sections in the Mission file**: no help, because the hard part is the rules, not the format. A field can still be added later, as older files are converted while loading (ADR 0014).
-- **A fixed size limit**: predictable, but any number would be a guess, and PCs differ. A limit for published files is a question for Mission sharing.
+- **A fixed size limit**: predictable, but any number would be a guess, and PCs differ. Only published files have a limit, to protect the repo (ADR 0020).
 - **Loading Assets during play**: starts sooner, but objects would pop up late and sounds would be missing at first.
 
 ## Consequences
