@@ -2463,3 +2463,140 @@ test("self.setAvailable re-enables actions, logs a mistake for undeclared action
     ),
   ).toBe(true);
 });
+
+test("own Properties of all types expose defaults and instance overrides, resolve references to objects, and make two instances behave differently", async () => {
+  const mission = makeMission({
+    definitions: {
+      button: {
+        ...doorDefinition(['action("press", () => { send("pressed"); });']),
+        actions: { press: actionDecl(true) },
+      },
+      customDoor: {
+        ...doorDefinition(
+          [
+            "on(MISSION_STARTED, () => {",
+            '  log("props", self.id, self.distance, self.label, self.autoClose, self.mode, self.tint, self.chime, self.opener ? self.opener.id : "none", self.linked.map((o) => o.id).join(","));',
+            "  let blocked = 0;",
+            "  try { self.distance = 99; } catch { blocked += 1; }",
+            "  try { self.linked.push(self); } catch { blocked += 1; }",
+            '  log("frozen", self.id, blocked);',
+            "});",
+            'on("pressed", ({ sender }) => {',
+            "  if (sender === self.opener) {",
+            "    behave(async () => {",
+            "      await self.parts.leaf.moveTo({ x: self.distance }, 0.25);",
+            '      log("opened-by", self.id, sender.id, self.linked.includes(sender));',
+            "    });",
+            "  }",
+            "});",
+          ],
+          { x: 0, y: 0, z: 0 },
+        ),
+        properties: {
+          distance: { type: "number", default: 2 },
+          label: { type: "text", default: "Default door" },
+          autoClose: { type: "yes/no", default: true },
+          mode: {
+            type: "choice",
+            options: ["normal", "secure"],
+            default: "normal",
+          },
+          tint: { type: "color", default: "#ffffff" },
+          chime: { type: "asset", default: null },
+          opener: { type: "reference", default: null },
+          linked: { type: "references", default: [] },
+        },
+      },
+    },
+    extraObjects: [
+      // door-a appears BEFORE btn-1 to prove forward references resolve properly.
+      {
+        id: "door-a",
+        definition: "customDoor",
+        position: { x: 0, y: 0, z: 0 },
+        properties: {
+          opener: "btn-1",
+          linked: ["btn-1", "", "missing-id", "btn-2"],
+        },
+      },
+      {
+        id: "door-b",
+        definition: "customDoor",
+        position: { x: 4, y: 0, z: 0 },
+        properties: {
+          distance: 5,
+          label: "Vault",
+          autoClose: false,
+          mode: "secure",
+          tint: "#ff0000",
+          chime: "landing",
+          opener: "btn-2",
+          linked: ["missing-only", ""],
+        },
+      },
+      {
+        id: "door-broken",
+        definition: "customDoor",
+        position: { x: 8, y: 0, z: 0 },
+        properties: {
+          opener: "no-such-button",
+        },
+      },
+      { id: "btn-1", definition: "button", position: { x: 1, y: 0, z: 0 } },
+      { id: "btn-2", definition: "button", position: { x: 5, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  // Step 1: MISSION_STARTED logs all property values.
+  runner.step(IDLE);
+
+  const codeLogs = () =>
+    runner.log.filter((e) => e.kind === "code").map((e) => e.text);
+
+  expect(codeLogs()).toContain(
+    "props door-a 2 Default door true normal #ffffff null btn-1 btn-1,btn-2",
+  );
+  expect(codeLogs()).toContain(
+    "props door-b 5 Vault false secure #ff0000 landing btn-2 ",
+  );
+  expect(codeLogs()).toContain(
+    "props door-broken 2 Default door true normal #ffffff null none ",
+  );
+  expect(codeLogs()).toContain("frozen door-a 2");
+
+  // Step 2: press btn-1 only -> only door-a opens (to x=2); door-b and door-broken stay closed.
+  runner.step({
+    ...IDLE,
+    actionCalls: [{ caller: "android-1", target: "btn-1", action: "press" }],
+  });
+  advance(runner, 20, IDLE);
+
+  expect(
+    runner.state.objects.find((o) => o.id === "door-a")!.parts["leaf"]!
+      .position.x,
+  ).toBe(2);
+  expect(
+    runner.state.objects.find((o) => o.id === "door-b")!.parts["leaf"]!
+      .position.x,
+  ).toBe(0);
+  expect(
+    runner.state.objects.find((o) => o.id === "door-broken")!.parts["leaf"]!
+      .position.x,
+  ).toBe(0);
+  expect(codeLogs()).toContain("opened-by door-a btn-1 true");
+
+  // Now press btn-2 -> door-b opens to its overridden distance of 5.
+  runner.step({
+    ...IDLE,
+    actionCalls: [{ caller: "android-1", target: "btn-2", action: "press" }],
+  });
+  advance(runner, 20, IDLE);
+
+  expect(
+    runner.state.objects.find((o) => o.id === "door-b")!.parts["leaf"]!
+      .position.x,
+  ).toBe(5);
+  expect(codeLogs()).toContain("opened-by door-b btn-2 false");
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
