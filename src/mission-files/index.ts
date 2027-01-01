@@ -12,11 +12,12 @@ import {
   type TileRotation,
 } from "../simulation/index.ts";
 import { readDefinitions } from "./definitions.ts";
+import { formatJsonSyntaxError } from "./json-error.ts";
 import { readObjects } from "./objects.ts";
 import {
   isInteger,
-  isNonEmptyString,
   isPlainObject,
+  readIntegerField,
   readNonEmptyField,
   readNonNegativeField,
   readPosition,
@@ -25,6 +26,20 @@ import {
 } from "./primitives.ts";
 
 export const CURRENT_FORMAT_VERSION = 1;
+
+/** Converts a raw Mission JSON object from version `v` to version `v + 1`. */
+export type FormatConverter = (raw: JsonObject) => JsonObject;
+
+/** Step-by-step format converters, keyed by the version they convert from. */
+export type FormatConverters = Readonly<Record<number, FormatConverter>>;
+
+/** Built-in converters for older Mission file formats (currently only version 1 exists). */
+const FORMAT_CONVERTERS: FormatConverters = {};
+
+export interface ReadMissionOptions {
+  /** Override step-by-step converters (used to test older format conversion). */
+  readonly converters?: FormatConverters;
+}
 
 export type ReadMissionResult =
   | {
@@ -51,14 +66,16 @@ function readBounds(value: unknown, errors: string[]): Bounds | undefined {
     errors.push("bounds: must be an object");
     return undefined;
   }
-  const { minX, minZ, maxX, maxZ } = value;
+  const minX = readIntegerField(value["minX"], "bounds.minX", errors);
+  const minZ = readIntegerField(value["minZ"], "bounds.minZ", errors);
+  const maxX = readIntegerField(value["maxX"], "bounds.maxX", errors);
+  const maxZ = readIntegerField(value["maxZ"], "bounds.maxZ", errors);
   if (
-    !isInteger(minX) ||
-    !isInteger(minZ) ||
-    !isInteger(maxX) ||
-    !isInteger(maxZ)
+    minX === undefined ||
+    minZ === undefined ||
+    maxX === undefined ||
+    maxZ === undefined
   ) {
-    errors.push("bounds: minX, minZ, maxX, maxZ must be whole meters");
     return undefined;
   }
   if (minX >= maxX || minZ >= maxZ) {
@@ -152,16 +169,15 @@ function readFloorTile(
     errors.push(`${path}: must be an object`);
     return undefined;
   }
-  const { x, z, type, rotation } = raw;
-  if (
-    !isInteger(x) ||
-    !isInteger(z) ||
-    !isNonEmptyString(type) ||
-    !isTileRotation(rotation)
-  ) {
-    errors.push(
-      `${path}: x and z must be integers, type a string, rotation one of 0, 90, 180, 270`,
-    );
+  const x = readIntegerField(raw["x"], `${path}.x`, errors);
+  const z = readIntegerField(raw["z"], `${path}.z`, errors);
+  const type = readNonEmptyField(raw["type"], `${path}.type`, errors);
+  const rotation = raw["rotation"];
+  if (!isTileRotation(rotation)) {
+    errors.push(`${path}.rotation: must be one of 0, 90, 180, 270`);
+    return undefined;
+  }
+  if (x === undefined || z === undefined || type === undefined) {
     return undefined;
   }
   return { x, z, type, rotation };
@@ -194,26 +210,62 @@ function parseMissionRoot(
     try {
       raw = JSON.parse(source);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      return { error: `Invalid JSON: ${detail}` };
+      return { error: formatJsonSyntaxError(source, error) };
     }
   }
   if (!isPlainObject(raw)) {
-    return { error: "Mission file must be a JSON object" };
+    return { error: "root: Mission file must be a JSON object" };
   }
   return { raw };
 }
 
-function checkFormatVersion(raw: JsonObject): string | undefined {
-  const version = raw["formatVersion"];
-  if (!isInteger(version)) return "formatVersion: must be an integer";
-  if (version > CURRENT_FORMAT_VERSION) {
-    return `formatVersion: version ${version} is newer than supported version ${CURRENT_FORMAT_VERSION}`;
+function convertToCurrentFormat(
+  raw: JsonObject,
+  converters: FormatConverters,
+): { readonly raw: JsonObject } | { readonly error: string } {
+  const rawVersion = raw["formatVersion"];
+  if (!isInteger(rawVersion)) {
+    return { error: "formatVersion: must be an integer" };
   }
-  if (version < CURRENT_FORMAT_VERSION) {
-    return `formatVersion: unsupported older version ${version}`;
+  if (rawVersion > CURRENT_FORMAT_VERSION) {
+    return {
+      error: `formatVersion: version ${rawVersion} is newer than supported version ${CURRENT_FORMAT_VERSION}`,
+    };
   }
-  return undefined;
+  let version = rawVersion;
+  let current = raw;
+  while (version < CURRENT_FORMAT_VERSION) {
+    const convert = converters[version];
+    if (!convert) {
+      return { error: `formatVersion: unsupported older version ${version}` };
+    }
+    const nextVersion = version + 1;
+    let converted: unknown;
+    try {
+      converted = convert(current);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        error: `formatVersion: failed to convert from version ${version} to ${nextVersion}: ${detail}`,
+      };
+    }
+    if (!isPlainObject(converted)) {
+      return {
+        error: `formatVersion: converter for version ${version} did not return an object`,
+      };
+    }
+    if (
+      converted["formatVersion"] !== undefined &&
+      converted["formatVersion"] !== nextVersion
+    ) {
+      return {
+        error: `formatVersion: converter for version ${version} produced unexpected formatVersion ${JSON.stringify(converted["formatVersion"])}`,
+      };
+    }
+    current = { ...converted, formatVersion: nextVersion };
+    version = nextVersion;
+  }
+  return { raw: current };
 }
 
 function readMetadata(
@@ -266,28 +318,30 @@ function readMetadata(
   };
 }
 
-/** Reads and validates a Mission file (JSON string or parsed object). */
-export function readMission(source: unknown): ReadMissionResult {
+/** Reads, converts if older, and validates a Mission file (JSON string or parsed object). */
+export function readMission(
+  source: unknown,
+  options: ReadMissionOptions = {},
+): ReadMissionResult {
   const parsed = parseMissionRoot(source);
   if ("error" in parsed) return { ok: false, errors: [parsed.error] };
 
-  const versionError = checkFormatVersion(parsed.raw);
-  if (versionError) return { ok: false, errors: [versionError] };
+  const converted = convertToCurrentFormat(
+    parsed.raw,
+    options.converters ?? FORMAT_CONVERTERS,
+  );
+  if ("error" in converted) return { ok: false, errors: [converted.error] };
+  const raw = converted.raw;
 
   const errors: string[] = [];
   const warnings: LogEntry[] = [];
 
-  const meta = readMetadata(parsed.raw, errors);
-  const bounds = readBounds(parsed.raw["bounds"], errors);
-  const light = readLight(parsed.raw["light"], errors);
-  const floor = readFloor(parsed.raw["floor"], errors);
-  const definitions = readDefinitions(parsed.raw["definitions"], errors);
-  const objects = readObjects(
-    parsed.raw["objects"],
-    definitions,
-    errors,
-    warnings,
-  );
+  const meta = readMetadata(raw, errors);
+  const bounds = readBounds(raw["bounds"], errors);
+  const light = readLight(raw["light"], errors);
+  const floor = readFloor(raw["floor"], errors);
+  const definitions = readDefinitions(raw["definitions"], errors);
+  const objects = readObjects(raw["objects"], definitions, errors, warnings);
 
   if (errors.length > 0 || !meta || !bounds || !light || !floor) {
     return { ok: false, errors };
