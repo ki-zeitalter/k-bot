@@ -679,3 +679,537 @@ test("a door opens and closes by itself through Object Code reacting to MISSION_
   );
   runner.stop();
 });
+
+function doorDefinition(
+  code: string[],
+  partPosition = { x: 1, y: 2, z: 3 },
+): Record<string, unknown> {
+  return {
+    name: "Door",
+    parts: {
+      leaf: {
+        position: partPosition,
+        rotation: 0,
+        model: "supply-crate",
+        shapes: [],
+        blocks: true,
+        blocksView: true,
+        walkable: false,
+        routesLeadThrough: true,
+        floorType: null,
+        light: null,
+      },
+      side: {
+        position: { x: -1, y: 0, z: 0 },
+        rotation: 0,
+        model: "supply-crate",
+        shapes: [],
+        blocks: false,
+        blocksView: false,
+        walkable: false,
+        routesLeadThrough: false,
+        floorType: null,
+        light: null,
+      },
+    },
+    builtIn: {},
+    properties: {},
+    actions: {},
+    code,
+  };
+}
+
+test("moveTo changes only named coordinates relative to the object, returns true when finished and false when replaced", async () => {
+  const mission = makeMission({
+    definitions: {
+      mover: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  const done = await self.parts.leaf.moveTo({ y: 5 }, 0.5);",
+        '  log("first", done);',
+        "  const replaced = self.parts.leaf.moveTo({ x: 9 }, 1);",
+        "  await wait(0.25);",
+        "  const second = self.parts.leaf.moveTo({ z: -4 }, 0.5);",
+        '  log("replaced", await replaced);',
+        '  log("second", await second);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "mover-1",
+        definition: "mover",
+        position: { x: 5, y: 0, z: -3 },
+        rotation: 90,
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const leaf = () =>
+    runner.state.objects.find((o) => o.id === "mover-1")!.parts["leaf"]!
+      .position;
+
+  // Step 1..30: move y from 2 to 5; x=1 and z=3 stay untouched; object world position stays (5, 0, -3).
+  advance(runner, 30, IDLE);
+  expect(leaf()).toEqual({ x: 1, y: 5, z: 3 });
+  expect(
+    runner.state.objects.find((o) => o.id === "mover-1")!.position,
+  ).toEqual({ x: 5, y: 0, z: -3 });
+
+  // Step 31 resumes first move with true, starts move toward x=9 (60 steps), waits 0.25s (15 steps).
+  const step31 = runner.step(IDLE);
+  expect(step31.log.some((e) => e.text === "first true")).toBe(true);
+
+  // During the 15-step wait (steps 31..45), x moves from 1 toward 9 by 15/60 * 8 = 2 -> x = 3.
+  advance(runner, 14, IDLE);
+  expect(leaf().x).toBeCloseTo(3);
+
+  // Step 46 replaces the x-movement with a z-movement to -4 (30 steps) from x=3, y=5, z=3.
+  // Step 47 receives the false resolution for the replaced movement; steps 46..75 finish z -> -4.
+  advance(runner, 2, IDLE);
+  expect(runner.log.some((e) => e.text === "replaced false")).toBe(true);
+
+  advance(runner, 30, IDLE);
+  expect(leaf().x).toBeCloseTo(3);
+  expect(leaf().y).toBe(5);
+  expect(leaf().z).toBe(-4);
+  expect(runner.log.some((e) => e.text === "second true")).toBe(true);
+});
+
+test("every wait lasts at least one Simulation Step, preventing zero-delay loops from blocking", async () => {
+  const mission = makeMission({
+    definitions: {
+      looper: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  for (let i = 1; i <= 4; i++) {",
+        '    log("tick", i);',
+        "    await wait(i === 1 ? 0 : i === 2 ? -1 : 0.001);",
+        "  }",
+        "  const instant = await self.parts.leaf.moveTo({ x: 4 }, 0);",
+        '  log("instant", instant);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "looper-1", definition: "looper", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+
+  // Step 1: tick 1, wait(0) -> 1 step.
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 1, text: "tick 1" },
+  ]);
+  // Step 2: tick 2, wait(-1) -> 1 step.
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 2, text: "tick 2" },
+  ]);
+  // Step 3: tick 3, wait(0.001) -> 1 step.
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 3, text: "tick 3" },
+  ]);
+  // Step 4: tick 4, wait(0.001) -> 1 step.
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 4, text: "tick 4" },
+  ]);
+  // Step 5: moveTo({ x: 4 }, 0) moves to x = 4 in phase 3 of step 5, resolves in step 6.
+  runner.step(IDLE);
+  expect(
+    runner.state.objects.find((o) => o.id === "looper-1")!.parts["leaf"]!
+      .position.x,
+  ).toBe(4);
+  expect(runner.step(IDLE).log.filter((e) => e.kind === "code")).toMatchObject([
+    { step: 6, text: "instant true" },
+  ]);
+});
+
+test("behave ends the previous Routine together with the movements it waits for", async () => {
+  const mission = makeMission({
+    definitions: {
+      interruptible: doorDefinition(
+        [
+          "on(MISSION_STARTED, async () => {",
+          "  self.parts.side.moveTo({ x: 3 }, 1);",
+          "  behave(async () => {",
+          '    log("routine-1-start");',
+          "    await self.parts.leaf.moveTo({ x: 4 }, 2);",
+          '    log("routine-1-should-not-run");',
+          "  });",
+          "  await wait(0.5);",
+          "  behave(async () => {",
+          '    log("routine-2-start");',
+          "    await wait(0.25);",
+          '    log("routine-2-done");',
+          "  });",
+          "});",
+        ],
+        { x: 0, y: 0, z: 0 },
+      ),
+    },
+    extraObjects: [
+      {
+        id: "door-1",
+        definition: "interruptible",
+        position: { x: 0, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const leafX = () =>
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!.position
+      .x;
+  const sideX = () =>
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["side"]!.position
+      .x;
+
+  // Steps 1..30: routine 1 moves leaf from 0 toward 4 (at 2 m/s -> x = 1 after 30 steps).
+  advance(runner, 30, IDLE);
+  expect(leafX()).toBeCloseTo(1);
+  expect(runner.state.movements).toHaveLength(2);
+
+  // Step 31: handler's wait(0.5) resumes and calls behave(routine 2), ending routine 1 and its leaf movement
+  // while leaving the handler's own side movement untouched.
+  runner.step(IDLE);
+  expect(runner.state.movements).toHaveLength(1);
+  expect(leafX()).toBeCloseTo(1);
+
+  // Run well past the original 2 s movement duration: leaf stays at 1, side finishes at 3, routine 1 never resumes.
+  advance(runner, 120, IDLE);
+  expect(leafX()).toBeCloseTo(1);
+  expect(sideX()).toBe(3);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  expect(codeLogs).toEqual([
+    "routine-1-start",
+    "routine-2-start",
+    "routine-2-done",
+  ]);
+});
+
+test("behave cancels a queued resume from the previous Routine on the same step", async () => {
+  const mission = makeMission({
+    definitions: {
+      canceller: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  await wait(1 / 60);",
+        "  behave(async () => {",
+        '    log("winner");',
+        "  });",
+        "});",
+        "on(MISSION_STARTED, () => {",
+        "  behave(async () => {",
+        "    await wait(1 / 60);",
+        '    log("stale-should-not-run");',
+        "  });",
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "c-1", definition: "canceller", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  advance(runner, 5, IDLE);
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  expect(codeLogs).toEqual(["winner"]);
+});
+
+test("each instance runs its definition once in its own function before MISSION_STARTED, and self.on ignores senderless events", async () => {
+  const mission = makeMission({
+    definitions: {
+      counter: doorDefinition([
+        "let count = 0;",
+        'log("init");',
+        "on(MISSION_STARTED, () => {",
+        "  count += 1;",
+        '  log("started", count);',
+        "});",
+        "self.on(MISSION_STARTED, () => {",
+        '  log("self-on-should-not-fire-without-sender");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "first", definition: "counter", position: { x: 0, y: 0, z: 0 } },
+      { id: "second", definition: "counter", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  // Before step 1, both instances have run init in Mission file order.
+  expect(
+    runner.log
+      .filter((e) => e.kind === "code")
+      .map((e) => [e.step, e.object, e.text]),
+  ).toEqual([
+    [0, "first", "init"],
+    [0, "second", "init"],
+  ]);
+
+  // Step 1 delivers MISSION_STARTED in Mission file order; each instance has its own count = 1.
+  runner.step(IDLE);
+  expect(
+    runner.log
+      .filter((e) => e.kind === "code")
+      .map((e) => [e.step, e.object, e.text]),
+  ).toEqual([
+    [0, "first", "init"],
+    [0, "second", "init"],
+    [1, "first", "started 1"],
+    [1, "second", "started 1"],
+  ]);
+});
+
+test("Object Code cannot reach page or network, built-ins and interface are frozen, and Error subclasses still work", async () => {
+  const mission = makeMission({
+    definitions: {
+      attacker: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  const missing = ["window", "document", "fetch", "XMLHttpRequest", "WebSocket", "Date", "performance", "process"]',
+        '    .every((name) => typeof globalThis[name] === "undefined");',
+        '  log("isolated", missing);',
+        "  const attempts = [",
+        "    () => { Array.prototype.push = () => 999; },",
+        "    () => { Object.prototype.polluted = true; },",
+        "    () => { Math.random = () => 0.5; },",
+        "    () => { Promise.prototype.then = () => {}; },",
+        "    () => { globalThis.leaked = 1; },",
+        '    () => { Error.prototype.name = "Hacked"; },',
+        "    () => { (async () => {}).constructor.prototype.x = 1; },",
+        "    () => { Object.getPrototypeOf([][Symbol.iterator]()).x = 1; },",
+        "    () => { self.on = () => {}; },",
+        "    () => { self.parts.leaf = null; },",
+        "    () => { self.parts.leaf.moveTo = () => {}; },",
+        "    () => { self.extra = 1; },",
+        "  ];",
+        "  let blocked = 0;",
+        "  for (const fn of attempts) {",
+        "    try { fn(); } catch { blocked += 1; }",
+        "  }",
+        '  log("blocked", blocked, attempts.length);',
+        "  class DoorError extends Error {",
+        '    constructor(msg) { super(msg); this.name = "DoorError"; }',
+        "  }",
+        '  const err = new DoorError("jammed");',
+        '  log("subclass", err.name, Error.prototype.name);',
+        "});",
+      ]),
+      bystander: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  const list = [1];",
+        "  list.push(2);",
+        '  log("clean", list.length, "polluted" in {}, "leaked" in globalThis);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "att-1", definition: "attacker", position: { x: 0, y: 0, z: 0 } },
+      { id: "bys-1", definition: "bystander", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  runner.step(IDLE);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => [e.object, e.text]);
+  expect(codeLogs).toEqual([
+    ["att-1", "isolated true"],
+    ["att-1", "blocked 12 12"],
+    ["att-1", "subclass DoorError Error"],
+    ["bys-1", "clean 2 false false"],
+  ]);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
+
+test("mistakes, syntax errors, endless loops, huge sorts and out-of-memory leave other objects running", async () => {
+  const mission = makeMission({
+    definitions: {
+      brokenSyntax: doorDefinition(["const bad = ;"]),
+      throwsOnce: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  throw new Error("boom");',
+        "});",
+        "on(MISSION_STARTED, () => {",
+        '  log("second-handler-still-ran");',
+        "});",
+      ]),
+      infiniteLoop: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  while (true) {}",
+        "});",
+      ]),
+      hugeSort: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  const big = new Array(300000).fill(1);",
+        "  big.sort();",
+        '  log("sort-should-not-finish");',
+        "});",
+      ]),
+      spreadLoop: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  const list = [];",
+        "  for (let i = 0; i < 5000; i++) list.push(i);",
+        "  for (let i = 0; i < 1000; i++) {",
+        "    const copy = [...list];",
+        "    if (copy.length === 0) break;",
+        "  }",
+        '  log("spread-should-not-finish");',
+        "});",
+      ]),
+      oomHog: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  const chunks = [];",
+        '  while (true) chunks.push("x".repeat(1024 * 1024));',
+        "});",
+      ]),
+      survivor: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  const small = [3, 1, 2].toSorted();",
+        "  const spread = [...small];",
+        "  await wait(1 / 60);",
+        '  log("survivor-ok", spread.join(","));',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "syn-1",
+        definition: "brokenSyntax",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      { id: "err-1", definition: "throwsOnce", position: { x: 1, y: 0, z: 0 } },
+      {
+        id: "loop-1",
+        definition: "infiniteLoop",
+        position: { x: 2, y: 0, z: 0 },
+      },
+      { id: "sort-1", definition: "hugeSort", position: { x: 3, y: 0, z: 0 } },
+      {
+        id: "spread-1",
+        definition: "spreadLoop",
+        position: { x: 3, y: 0, z: 1 },
+      },
+      { id: "oom-1", definition: "oomHog", position: { x: 4, y: 0, z: 0 } },
+      { id: "ok-1", definition: "survivor", position: { x: 5, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  expect(
+    runner.log.some(
+      (e) => e.kind === "error" && e.object === "syn-1" && e.line === 1,
+    ),
+  ).toBe(true);
+
+  advance(runner, 3, IDLE);
+
+  const errors = runner.log.filter((e) => e.kind === "error");
+  expect(errors.some((e) => e.object === "err-1" && e.line === 2)).toBe(true);
+  expect(errors.some((e) => e.object === "loop-1")).toBe(true);
+  expect(errors.some((e) => e.object === "sort-1")).toBe(true);
+  expect(errors.some((e) => e.object === "spread-1")).toBe(true);
+  expect(errors.some((e) => e.object === "oom-1")).toBe(true);
+
+  // Offending resource-limit objects are switched off; normal error object and survivor are not.
+  expect(runner.state.disabledObjects).toEqual(
+    expect.arrayContaining(["loop-1", "sort-1", "spread-1", "oom-1"]),
+  );
+  expect(runner.state.disabledObjects).not.toContain("err-1");
+  expect(runner.state.disabledObjects).not.toContain("ok-1");
+
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["err-1", "second-handler-still-ran"],
+    ["ok-1", "survivor-ok 1,2,3"],
+  ]);
+});
+
+test("same Mission, start value and inputs produce identical states, events and log with Object Code and Math.random", async () => {
+  const mission = makeMission({
+    definitions: {
+      randomDoor: doorDefinition(
+        [
+          "on(MISSION_STARTED, () => {",
+          "  behave(async () => {",
+          "    const r1 = Math.random();",
+          "    const r2 = Math.random();",
+          "    log(r1.toFixed(6), r2.toFixed(6));",
+          "    await wait(0.1);",
+          "    await self.parts.leaf.moveTo({ x: 1 + r1 }, 0.2);",
+          '    log("done", Math.random().toFixed(6));',
+          "  });",
+          "});",
+        ],
+        { x: 0, y: 0, z: 0 },
+      ),
+    },
+    extraObjects: [
+      {
+        id: "r-door",
+        definition: "randomDoor",
+        position: { x: 0, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  const first = await startRunner(mission, 777);
+  const second = await startRunner(mission, 777);
+  const different = await startRunner(mission, 888);
+
+  const inputs: SimulationInput[] = [
+    { x: 1, z: 0, jump: true, run: false },
+    ...Array.from({ length: 39 }, () => RIGHT),
+  ];
+
+  const firstEvents = inputs.flatMap((input) => first.step(input).events);
+  const secondEvents = inputs.flatMap((input) => second.step(input).events);
+  inputs.forEach((input) => different.step(input));
+
+  expect(first.state).toEqual(second.state);
+  expect(firstEvents).toEqual(secondEvents);
+  expect(first.log).toEqual(second.log);
+  expect(first.state.objects).not.toEqual(different.state.objects);
+});
+
+test("queue, movements, waiting times and random generator state are plain saveable data", async () => {
+  const mission = makeMission({
+    definitions: {
+      busy: doorDefinition(
+        [
+          "on(MISSION_STARTED, () => {",
+          "  behave(async () => {",
+          "    self.parts.leaf.moveTo({ x: 2 }, 1);",
+          "    await wait(0.5);",
+          "  });",
+          "});",
+        ],
+        { x: 0, y: 0, z: 0 },
+      ),
+    },
+    extraObjects: [
+      { id: "busy-1", definition: "busy", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission, 42);
+  // Step 0 has MISSION_STARTED in the plain-data queue.
+  expect(runner.state.queue).toEqual([
+    { kind: "event", name: "mission started", sender: null, values: {} },
+  ]);
+
+  // After step 1, both a Part movement and a wait are tracked in plain data.
+  runner.step(IDLE);
+  expect(runner.state.movements).toHaveLength(1);
+  expect(runner.state.waits).toHaveLength(1);
+  expect(JSON.parse(JSON.stringify(runner.state))).toEqual(runner.state);
+});
