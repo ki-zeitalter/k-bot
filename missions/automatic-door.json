@@ -1,0 +1,110 @@
+{
+  "formatVersion": 1,
+  "id": "4c9a1e7b-6f2d-4b8e-a3c1-7d5e2f8a9b02",
+  "title": "Automatic door",
+  "description": "A yard with a door whose Object Code opens and closes it by itself.",
+  "goal": "Watch the door open and close by itself.",
+  "author": "ki-zeitalter",
+  "bounds": {
+    "minX": -10,
+    "minZ": -10,
+    "maxX": 10,
+    "maxZ": 10
+  },
+  "backgroundSound": "station-hum",
+  "light": {
+    "surroundings": {
+      "color": "#5f7f9f",
+      "strength": 0.5
+    },
+    "main": {
+      "direction": {
+        "x": 12,
+        "y": -20,
+        "z": -6
+      },
+      "color": "#8fb4e0",
+      "strength": 0.9
+    }
+  },
+  "floor": {
+    "type": "metal-plate",
+    "tiles": []
+  },
+  "definitions": {
+    "automatic-door": {
+      "name": "Automatic door",
+      "parts": {
+        "leaf": {
+          "position": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "rotation": 0,
+          "model": "supply-crate",
+          "shapes": [
+            {
+              "kind": "box",
+              "position": {
+                "x": 0,
+                "y": 0.6,
+                "z": 0
+              },
+              "rotation": 0,
+              "size": {
+                "x": 1.2,
+                "y": 1.2,
+                "z": 1.2
+              }
+            }
+          ],
+          "blocks": true,
+          "blocksView": true,
+          "walkable": false,
+          "routesLeadThrough": true,
+          "floorType": null,
+          "light": null
+        }
+      },
+      "builtIn": {},
+      "properties": {},
+      "actions": {},
+      "code": [
+        "on(MISSION_STARTED, () => {",
+        "  behave(async () => {",
+        "    await wait(0.5);",
+        "    await self.parts.leaf.moveTo({ x: 2.5 }, 1);",
+        "    log(\"Door opened\");",
+        "    await wait(1);",
+        "    await self.parts.leaf.moveTo({ x: 0 }, 1);",
+        "    log(\"Door closed\");",
+        "  });",
+        "});"
+      ]
+    }
+  },
+  "objects": [
+    {
+      "id": "android-1",
+      "definition": "android",
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 2
+      },
+      "rotation": 180
+    },
+    {
+      "id": "door-1",
+      "definition": "automatic-door",
+      "name": "Main door",
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": -1.5
+      },
+      "rotation": 0
+    }
+  ]
+}

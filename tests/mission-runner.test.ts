@@ -1216,3 +1216,33 @@ test("queue, movements, waiting times and random generator state are plain savea
   expect(runner.state.waits).toHaveLength(1);
   expect(JSON.parse(JSON.stringify(runner.state))).toEqual(runner.state);
 });
+
+test("the built-in Automatic door Mission opens and closes its door in Node with the real interpreter", async () => {
+  const raw = readFileSync(
+    new URL("../missions/automatic-door.json", import.meta.url),
+    "utf8",
+  );
+  const parsed = readMission(raw);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.warnings).toEqual([]);
+
+  const runner = await startRunner(parsed.mission, 1);
+  const leafX = () =>
+    runner.state.objects.find((o) => o.id === "door-1")!.parts["leaf"]!.position
+      .x;
+
+  expect(leafX()).toBe(0);
+  // Wait 0.5 s (30 steps) + open over 1 s (60 steps) -> open at x = 2.5 on step 90.
+  advance(runner, 90, IDLE);
+  expect(leafX()).toBe(2.5);
+
+  // Resume + wait 1 s (60 steps) + close over 1 s (60 steps) -> closed at x = 0 on step 210.
+  advance(runner, 121, IDLE);
+  expect(leafX()).toBe(0);
+
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => e.text),
+  ).toEqual(["Door opened", "Door closed"]);
+});
