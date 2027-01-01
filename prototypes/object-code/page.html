@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototype: Object Code</title>
+<style>
+:root { color-scheme: light; --ink:#1d2530; --soft:#5d6878; --line:#d9dee6; --paper:#f5f6f8; --accent:#1d5fd1; --bad:#b3261e; }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.5 system-ui,sans-serif; color:var(--ink); background:var(--paper); }
+header { padding:20px 24px 12px; max-width:1000px; }
+h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:15px; margin:0 0 8px; }
+p { margin:0 0 8px; } .soft { color:var(--soft); }
+main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; padding:0 24px 24px; }
+@media (max-width:1000px) { main { grid-template-columns:minmax(0,1fr); } }
+section { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:16px; }
+button { font:inherit; padding:5px 11px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); cursor:pointer; }
+button:hover { border-color:var(--accent); } button:disabled { opacity:.45; cursor:default; }
+button:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
+.row .gap { flex:1; }
+canvas { width:100%; display:block; border-radius:6px; background:#eceff3; cursor:crosshair; }
+.editor { display:flex; height:440px; border:1px solid var(--line); border-radius:6px; overflow:hidden; font:13px/20px ui-monospace,Menlo,Consolas,monospace; }
+.editor pre { margin:0; padding:8px 8px; text-align:right; color:#97a1b0; background:#fafbfc; overflow:hidden; min-width:40px; }
+.editor pre b { color:#fff; background:var(--bad); display:inline-block; padding:0 3px; border-radius:3px; }
+.editor textarea { flex:1; border:0; padding:8px; font:inherit; resize:none; white-space:pre; color:var(--ink); background:#fff; outline-offset:-2px; }
+#log { height:250px; overflow:auto; font-size:13px; line-height:1.45; }
+#log div { padding:2px 0; border-bottom:1px solid #f0f2f5; }
+#log time { color:#97a1b0; display:inline-block; width:52px; font-variant-numeric:tabular-nums; }
+#log .error { color:var(--bad); font-weight:600; } #log small { color:var(--soft); } #log .tool { color:var(--accent); }
+table { width:100%; border-collapse:collapse; font-size:13px; } th { text-align:left; color:var(--soft); font-weight:500; }
+td,th { padding:4px 8px 4px 0; border-bottom:1px solid #f0f2f5; vertical-align:top; }
+td.changed { color:var(--accent); } .bad { color:var(--bad); font-weight:600; }
+ol { margin:0; padding-left:22px; } ol li { margin-bottom:8px; } ol li.done { color:var(--soft); }
+details pre { font:13px/1.5 ui-monospace,Menlo,Consolas,monospace; overflow:auto; }
+</style>
+<header>
+  <h1>Prototype: what does Object Code look like, and what may it do?</h1>
+  <p>A small Mission whose objects run on the code you see on the right. Change the code, restart, and see what happens. The same behaviour is written in two styles: <b>with waiting</b> (the code may pause in the middle, as in <code>await wait(3)</code>) and <b>without waiting</b> (each piece of code runs to its end, and an event says when something has finished).</p>
+  <p class="soft">Throwaway code for the ticket “What does object code look like, and what may it do?”. The code runs in the real candidate, quickjs-wasi. Top view instead of 3D, and sounds appear only in the log.</p>
+</header>
+<main>
+  <div>
+    <section>
+      <div class="row">
+        <button id="pause">Pause</button><button id="slow">Slow motion</button><button id="restart">Restart</button>
+        <span class="gap"></span><button id="save">Save game</button><button id="load" disabled>Load game</button>
+      </div>
+      <canvas id="plan" width="1280" height="800" aria-label="Plan of the Mission from above"></canvas>
+      <p class="soft" style="margin-top:8px">Click the floor to walk there. Or:</p>
+      <div class="row" id="play"></div>
+    </section>
+    <section>
+      <h2>Walkthroughs</h2>
+      <div class="row" id="tabs"></div>
+      <div id="scenario"></div>
+    </section>
+  </div>
+  <div>
+    <section>
+      <div class="row">
+        <button data-style="waiting">With waiting</button><button data-style="events">Without waiting</button>
+        <span class="gap"></span><span class="soft" id="lines"></span>
+      </div>
+      <div class="row" id="objects"></div>
+      <div class="editor"><pre id="numbers"></pre><textarea id="code" spellcheck="false" aria-label="Object Code"></textarea></div>
+      <div class="row" style="margin:8px 0 0"><button id="apply">Use this code and restart</button><button id="reset">Undo my changes</button></div>
+    </section>
+    <section><h2>What happened</h2><div id="log"></div></section>
+  </div>
+</main>
+<main style="grid-template-columns:minmax(0,1fr)">
+  <section><h2>Objects right now</h2><table><thead><tr><th>Object<th>State<th>Doing<th>Properties</thead><tbody id="state"></tbody></table></section>
+  <section><details><summary>Everything Object Code can use</summary><pre id="reference"></pre></details></section>
+</main>
+<script>/*SCRIPT*/</script>
+</html>

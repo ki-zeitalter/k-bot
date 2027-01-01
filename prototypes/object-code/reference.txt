@@ -1,0 +1,34 @@
+REACT
+  on(name, handler)            any event with this name, from anyone: ({ sender, ...values }) => …
+  self.on(name, handler)       only events about this object
+  action(name, handler)        what happens when somebody asks for a declared action: ({ caller, ...values }) => …
+  refuse(reason)               inside an action, before any waiting: the caller gets "action refused"
+
+TELL AND ASK
+  send(name, values)           tells everyone interested
+  other.call(action, values)   asks one object; self.call(…) goes through the same check of "available"
+  self.setAvailable(action, yes/no)      other.isAvailable(action)
+
+LOOK
+  self.opener, other.staysOpen read any Property; only an object itself can change its own
+  other.name, .position, .rotation, .parts.leaf.light
+  other.distanceTo(x)   other.carries(x)   other.hasTag(tag)   find(tag)   self.seesAndroid
+
+DO
+  self.parts.leaf.moveTo({ x, y }, seconds)      self.parts.head.turnTo(angle, seconds)
+  self.parts.lamp.light = { color, flashing }    null switches it off
+  self.sound = "siren"                           lasting sound, null switches it off
+  self.playSound(id)   self.playAnimation(id)    once
+  self.walkTo(object or position)                finds the way; false if there is none or it was replaced
+  self.stop()   self.remove()   log(…)
+
+ONLY WITH WAITING
+  await wait(seconds)          also: await moveTo / turnTo / walkTo
+  behave(routine)              stops the object's current routine, wherever it is waiting, and starts this one
+
+ONLY WITHOUT WAITING
+  self.startTimer(name, seconds)   self.stopTimer(name)
+  self.on(TIMER_ENDED | MOVE_FINISHED | ARRIVED, …)
+
+PREDEFINED EVENTS
+  MISSION_STARTED  ACTION_PERFORMED  ACTION_REFUSED  PICKED_UP  PUT_DOWN  ANDROID_NOTICED  ANDROID_LOST

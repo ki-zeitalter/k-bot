@@ -1,0 +1,7 @@
+{
+  "name": "prototype-object-code",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "quickjs-wasi": "3.12.0" }
+}
