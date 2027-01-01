@@ -511,11 +511,27 @@ export async function createObjectCodeRunner(
         const partsHandle = vm.hostToHandle(
           definition ? Object.keys(definition.parts) : [],
         );
+        const ownProperties = definition
+          ? Object.entries(definition.properties).map(([name, decl]) => ({
+              name,
+              type: decl.type,
+              value: Object.hasOwn(instance.properties, name)
+                ? instance.properties[name]
+                : decl.default,
+            }))
+          : [];
+        const propsHandle = vm.hostToHandle(ownProperties);
         try {
-          callBridge("registerObject", idHandle, partsHandle).dispose();
+          callBridge(
+            "registerObject",
+            idHandle,
+            partsHandle,
+            propsHandle,
+          ).dispose();
         } finally {
           idHandle.dispose();
           partsHandle.dispose();
+          propsHandle.dispose();
         }
       }
 

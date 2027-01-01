@@ -507,6 +507,7 @@ export const SANDBOX_BOOTSTRAP = `
   const reservedEventSet = new origSet(RESERVED_EVENTS);
   const objects = new origMap();
   const disabledObjectSet = new origSet();
+  const missionObjectIds = new origSet();
   const handles = new origMap();
   const pendingWaits = new origMap();
   const pendingRoutines = [];
@@ -669,7 +670,53 @@ export const SANDBOX_BOOTSTRAP = `
     host.registerListener(objectId, name, selfOnly);
   }
 
-  function createObjectHandle(objectId, partNames) {
+  function defineOwnPropertyOnHandle(handle, prop) {
+    if (prop.type === "reference") {
+      const targetId = typeof prop.value === "string" ? prop.value : null;
+      origDefineProperty(handle, prop.name, {
+        get() {
+          if (!targetId || !setHas.call(missionObjectIds, targetId)) return null;
+          return mapGet.call(handles, targetId) ?? null;
+        },
+        enumerable: true,
+        configurable: false,
+      });
+      return;
+    }
+    if (prop.type === "references") {
+      const targetIds = origIsArray(prop.value)
+        ? origArraySlice.call(prop.value)
+        : [];
+      let cached = null;
+      origDefineProperty(handle, prop.name, {
+        get() {
+          if (cached === null) {
+            const list = [];
+            for (let i = 0; i < targetIds.length; i++) {
+              const id = targetIds[i];
+              if (typeof id === "string" && setHas.call(missionObjectIds, id)) {
+                const target = mapGet.call(handles, id);
+                if (target) list.push(target);
+              }
+            }
+            cached = origFreeze(list);
+          }
+          return cached;
+        },
+        enumerable: true,
+        configurable: false,
+      });
+      return;
+    }
+    origDefineProperty(handle, prop.name, {
+      value: cloneFrozenValue(prop.value),
+      writable: false,
+      enumerable: true,
+      configurable: false,
+    });
+  }
+
+  function createObjectHandle(objectId, partNames, ownProperties) {
     const selfOn = origFreeze(function on(name, handler) {
       if (!activeEntry || activeEntry.objectId !== objectId) {
         throw new origTypeError("Cannot register a listener on another object");
@@ -735,14 +782,20 @@ export const SANDBOX_BOOTSTRAP = `
     }
     origFreeze(partsObj);
 
-    const handle = origFreeze({
+    const handle = {
       id: objectId,
       on: selfOn,
       call,
       isAvailable,
       setAvailable,
       parts: partsObj,
-    });
+    };
+    if (origIsArray(ownProperties)) {
+      for (let i = 0; i < ownProperties.length; i++) {
+        defineOwnPropertyOnHandle(handle, ownProperties[i]);
+      }
+    }
+    origFreeze(handle);
     mapSet.call(handles, objectId, handle);
     return handle;
   }
@@ -750,7 +803,7 @@ export const SANDBOX_BOOTSTRAP = `
   function getHandle(objectId) {
     const existing = mapGet.call(handles, objectId);
     if (existing) return existing;
-    return createObjectHandle(objectId, []);
+    return createObjectHandle(objectId, [], []);
   }
 
   function createObjectScope(objectId) {
@@ -878,8 +931,9 @@ export const SANDBOX_BOOTSTRAP = `
   }
 
   return origFreeze({
-    registerObject(objectId, partNames) {
-      createObjectHandle(objectId, partNames);
+    registerObject(objectId, partNames, ownProperties) {
+      setAdd.call(missionObjectIds, objectId);
+      createObjectHandle(objectId, partNames, ownProperties);
     },
 
     initializeObject(objectId, compiledFn) {
