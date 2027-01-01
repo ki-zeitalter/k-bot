@@ -93,12 +93,12 @@ function buildListView(
 
   return {
     listView,
-    clearError() {
+    clearError: () => {
       errorBox.hidden = true;
       errorTitle.textContent = "";
       errorList.replaceChildren();
     },
-    showFileError(fileName: string, errors: readonly string[]) {
+    showFileError: (fileName: string, errors: readonly string[]) => {
       errorTitle.textContent = `Could not open "${fileName}":`;
       errorList.replaceChildren(
         ...errors.map((message) => createElement("li", undefined, message)),
