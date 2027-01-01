@@ -391,7 +391,8 @@ export function createSimulation(
 ): Simulation {
   const random = createRandom(seed);
   const base = initialBaseState(mission);
-  const { androidIndex, objectIndexById, definitionById } = base;
+  const { objectIndexById, definitionById } = base;
+  let androidIndex = base.androidIndex;
   const objectOrder = mission.objects.map((instance) => instance.id);
 
   let currentObjects: ObjectState[] = base.objects;
@@ -407,6 +408,8 @@ export function createSimulation(
   let waits: ActiveWait[] = [];
   const routines: Record<string, number> = {};
   const disabledObjects = new Set<string>();
+  const removedObjects = new Set<string>();
+  const removedObjectStates = new Map<string, ObjectState>();
   const listeners: ListenerRegistration[] = [];
   const sentCountByObject = new Map<string, number>();
   const limitLoggedObjects = new Set<string>();
@@ -454,9 +457,26 @@ export function createSimulation(
     queue.push({ kind: "resume", waitId, objectId, routineId, value });
   }
 
-  function disableObject(objectId: string): void {
-    if (disabledObjects.has(objectId)) return;
-    disabledObjects.add(objectId);
+  function isInactiveObject(objectId: string): boolean {
+    return disabledObjects.has(objectId) || removedObjects.has(objectId);
+  }
+
+  function lookupObject(objectId: string): ObjectState | undefined {
+    const index = objectIndexById.get(objectId);
+    if (index !== undefined) return currentObjects[index];
+    return removedObjectStates.get(objectId);
+  }
+
+  function rebuildObjectIndices(): void {
+    objectIndexById.clear();
+    for (let i = 0; i < currentObjects.length; i++) {
+      const obj = currentObjects[i]!;
+      objectIndexById.set(obj.id, i);
+      if (obj.id === currentAndroid.id) androidIndex = i;
+    }
+  }
+
+  function cleanupObjectActivity(objectId: string): void {
     delete routines[objectId];
     for (let i = listeners.length - 1; i >= 0; i--) {
       if (listeners[i]!.objectId === objectId) listeners.splice(i, 1);
@@ -465,6 +485,12 @@ export function createSimulation(
       (entry) => entry.objectId === objectId,
     );
     if (cancelled.length > 0) codeRunner?.cancelWaits(cancelled);
+  }
+
+  function disableObject(objectId: string): void {
+    if (disabledObjects.has(objectId)) return;
+    disabledObjects.add(objectId);
+    cleanupObjectActivity(objectId);
     codeRunner?.disableObject(objectId);
   }
 
@@ -563,12 +589,12 @@ export function createSimulation(
 
   const host: ObjectCodeHost = {
     registerListener(objectId, objectEvent, selfOnly) {
-      if (disabledObjects.has(objectId)) return;
+      if (isInactiveObject(objectId)) return;
       listeners.push({ objectId, objectEvent, selfOnly });
     },
 
     sendObjectEvent(senderId, name, values) {
-      if (disabledObjects.has(senderId)) return;
+      if (isInactiveObject(senderId)) return;
       if (PREDEFINED_OBJECT_EVENTS.has(name)) {
         host.reportError(
           senderId,
@@ -586,7 +612,7 @@ export function createSimulation(
     },
 
     callObjectAction(call) {
-      if (disabledObjects.has(call.caller)) return;
+      if (isInactiveObject(call.caller)) return;
       if (!consumeObjectSendBudget(call.caller)) return;
       queue.push({
         kind: "action",
@@ -598,7 +624,7 @@ export function createSimulation(
     },
 
     setActionAvailable(objectId, action, available) {
-      if (disabledObjects.has(objectId)) return true;
+      if (isInactiveObject(objectId)) return true;
       const found = findDeclaredAction(objectId, action);
       if (!found) return false;
       if (found.obj.available[action] === available) return true;
@@ -619,33 +645,23 @@ export function createSimulation(
     },
 
     getObjectPosition(objectId) {
-      const index = objectIndexById.get(objectId);
-      if (index === undefined) return undefined;
-      return currentObjects[index]?.position;
+      return lookupObject(objectId)?.position;
     },
 
     getObjectRotation(objectId) {
-      const index = objectIndexById.get(objectId);
-      if (index === undefined) return undefined;
-      return currentObjects[index]?.rotation;
+      return lookupObject(objectId)?.rotation;
     },
 
     getObjectVisible(objectId) {
-      const index = objectIndexById.get(objectId);
-      if (index === undefined) return undefined;
-      return currentObjects[index]?.visible;
+      return lookupObject(objectId)?.visible;
     },
 
     getPartPosition(objectId, partName) {
-      const index = objectIndexById.get(objectId);
-      if (index === undefined) return undefined;
-      return currentObjects[index]?.parts[partName]?.position;
+      return lookupObject(objectId)?.parts[partName]?.position;
     },
 
     getPartRotation(objectId, partName) {
-      const index = objectIndexById.get(objectId);
-      if (index === undefined) return undefined;
-      return currentObjects[index]?.parts[partName]?.rotation;
+      return lookupObject(objectId)?.parts[partName]?.rotation;
     },
 
     findObjectsByTag(tag) {
@@ -658,7 +674,7 @@ export function createSimulation(
 
     startWait(objectId, routineId, seconds) {
       const waitId = nextWaitId++;
-      if (!disabledObjects.has(objectId)) {
+      if (!isInactiveObject(objectId)) {
         waits.push({
           waitId,
           objectId,
@@ -677,7 +693,7 @@ export function createSimulation(
       seconds: number,
     ) {
       const waitId = nextWaitId++;
-      if (disabledObjects.has(objectId)) return waitId;
+      if (isInactiveObject(objectId)) return waitId;
 
       const index = objectIndexById.get(objectId);
       const obj = index !== undefined ? currentObjects[index] : undefined;
@@ -714,7 +730,7 @@ export function createSimulation(
       seconds: number,
     ) {
       const waitId = nextWaitId++;
-      if (disabledObjects.has(objectId)) return waitId;
+      if (isInactiveObject(objectId)) return waitId;
 
       const index = objectIndexById.get(objectId);
       const obj = index !== undefined ? currentObjects[index] : undefined;
@@ -738,7 +754,7 @@ export function createSimulation(
     },
 
     setObjectVisible(objectId, visible) {
-      if (disabledObjects.has(objectId)) return;
+      if (isInactiveObject(objectId)) return;
       const index = objectIndexById.get(objectId);
       if (index === undefined) return;
       const obj = currentObjects[index]!;
@@ -748,6 +764,17 @@ export function createSimulation(
         ...obj,
         visible,
       };
+    },
+
+    removeObject(objectId) {
+      if (isInactiveObject(objectId) || objectId === currentAndroid.id) return;
+      const index = objectIndexById.get(objectId);
+      if (index === undefined) return;
+      removedObjects.add(objectId);
+      removedObjectStates.set(objectId, currentObjects[index]!);
+      cleanupObjectActivity(objectId);
+      currentObjects = currentObjects.filter((obj) => obj.id !== objectId);
+      rebuildObjectIndices();
     },
 
     beginRoutine(objectId) {
@@ -760,7 +787,7 @@ export function createSimulation(
         if (cancelled.length > 0) codeRunner?.cancelWaits(cancelled);
       }
       const routineId = nextRoutineId++;
-      if (!disabledObjects.has(objectId)) {
+      if (!isInactiveObject(objectId)) {
         routines[objectId] = routineId;
       }
       return routineId;
@@ -821,7 +848,7 @@ export function createSimulation(
     for (const reg of listeners) {
       if (reg.objectEvent !== objectEvent) continue;
       if (reg.selfOnly && reg.objectId !== sender) continue;
-      if (!disabledObjects.has(reg.objectId)) matched.add(reg.objectId);
+      if (!isInactiveObject(reg.objectId)) matched.add(reg.objectId);
     }
     return objectOrder.filter((id) => matched.has(id));
   }
@@ -841,7 +868,7 @@ export function createSimulation(
       ...(senderDef ? { definition: senderDef } : {}),
     });
     for (const receiverId of receivers) {
-      if (disabledObjects.has(receiverId)) continue;
+      if (isInactiveObject(receiverId)) continue;
       codeRunner?.dispatchObjectEvent(
         receiverId,
         item.name,
@@ -907,7 +934,9 @@ export function createSimulation(
       refuseActionCall(
         item,
         clonePlainRecord(item.values),
-        `Object "${item.target}" does not exist`,
+        removedObjects.has(item.target)
+          ? `Object "${item.target}" has been removed`
+          : `Object "${item.target}" does not exist`,
       );
       return;
     }
@@ -965,7 +994,7 @@ export function createSimulation(
   }
 
   function dispatchQueuedResume(item: QueuedResume): void {
-    if (disabledObjects.has(item.objectId)) return;
+    if (isInactiveObject(item.objectId)) return;
     if (item.routineId !== null && routines[item.objectId] !== item.routineId) {
       return;
     }
@@ -998,7 +1027,7 @@ export function createSimulation(
   function processMovementsAndWaitsPhase(): void {
     const nextMovements: ActivePartMovement[] = [];
     for (const move of movements) {
-      if (disabledObjects.has(move.objectId)) continue;
+      if (isInactiveObject(move.objectId)) continue;
       const elapsedSteps = move.elapsedSteps + 1;
       const finished = elapsedSteps >= move.totalSteps;
       if (move.kind === "move") {
@@ -1028,7 +1057,7 @@ export function createSimulation(
 
     const nextWaits: ActiveWait[] = [];
     for (const entry of waits) {
-      if (disabledObjects.has(entry.objectId)) continue;
+      if (isInactiveObject(entry.objectId)) continue;
       const remainingSteps = entry.remainingSteps - 1;
       if (remainingSteps <= 0) {
         queueResume(entry, undefined);

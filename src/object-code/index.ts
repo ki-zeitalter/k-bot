@@ -236,6 +236,11 @@ function createHostBridgeObject(
     return vm.undefined;
   });
 
+  registerFn("removeObject", (objectId) => {
+    getHost().removeObject(objectId.toString());
+    return vm.undefined;
+  });
+
   registerFn("beginRoutine", (objectId) => {
     const routineId = getHost().beginRoutine(objectId.toString());
     return vm.newNumber(routineId);

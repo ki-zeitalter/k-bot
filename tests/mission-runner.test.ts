@@ -2990,3 +2990,127 @@ test("self.visible toggles only the object's visibility, leaves events and find 
   ]);
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
+
+test("self.remove removes the object, stops it from receiving events or actions, cancels its waits/movements, and lets its sent events still arrive", async () => {
+  const parsed = readMission({
+    formatVersion: 1,
+    id: "55555555-5555-4555-8555-555555555555",
+    title: "Removal test",
+    description: "Tests self.remove() and event/action delivery.",
+    goal: "Remove object cleanly.",
+    author: "tester",
+    bounds: { minX: -10, minZ: -10, maxX: 10, maxZ: 10 },
+    light: {
+      surroundings: { color: "#5f7f9f", strength: 0.5 },
+      main: {
+        direction: { x: 1, y: -2, z: -1 },
+        color: "#ffffff",
+        strength: 1,
+      },
+    },
+    floor: { type: "metal-plate", tiles: [] },
+    definitions: {
+      ephemeral: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, async () => {",
+          "  self.parts.leaf.moveTo({ x: 5 }, 1);",
+          "  await wait(0.1);",
+          '  send("farewell", { note: "bye" });',
+          "  self.remove();",
+          '  send("after-remove");',
+          "  await wait(0.1);",
+          '  log("should-not-resume");',
+          "});",
+          'on("ping", () => {',
+          '  log("removed-should-not-receive-ping");',
+          "});",
+          'action("poke", () => {',
+          '  log("removed-should-not-run-action");',
+          "});",
+        ]),
+        actions: { poke: actionDecl(true) },
+      },
+      observer: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          "  try {",
+          "    self.watched.remove();",
+          '    log("other-remove-should-fail");',
+          "  } catch {",
+          '    log("blocked-other-remove");',
+          "  }",
+          "});",
+          'on("farewell", ({ sender, note }) => {',
+          '  const found = find("temp");',
+          '  log("got-farewell", sender === self.watched, sender.id, sender.name, note, found.length, sender.isAvailable("poke"), self.distanceTo(sender));',
+          '  send("ping");',
+          '  sender.call("poke");',
+          "});",
+          'on("after-remove", () => {',
+          '  log("should-not-get-after-remove");',
+          "});",
+          "on(ACTION_REFUSED, ({ sender, action }) => {",
+          '  log("refused-removed", sender.id, action);',
+          "});",
+        ]),
+        properties: {
+          watched: { type: "reference", default: null },
+        },
+      },
+    },
+    // Place temp-1 BEFORE android-1 to verify android index updates cleanly after removal.
+    objects: [
+      {
+        id: "temp-1",
+        definition: "ephemeral",
+        name: "Temp box",
+        tags: ["temp"],
+        position: { x: 3, y: 0, z: 4 },
+      },
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      {
+        id: "obs-1",
+        definition: "observer",
+        position: { x: 0, y: 0, z: 0 },
+        properties: { watched: "temp-1" },
+      },
+    ],
+  });
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+
+  const runner = await startRunner(parsed.mission);
+  expect(runner.state.objects.map((o) => o.id)).toEqual([
+    "temp-1",
+    "android-1",
+    "obs-1",
+  ]);
+
+  // Step 1..6: wait(0.1) = 6 steps; step 7 resumes, sends "farewell", and removes temp-1.
+  advance(runner, 7, IDLE);
+  expect(runner.state.objects.map((o) => o.id)).toEqual(["android-1", "obs-1"]);
+  expect(runner.state.disabledObjects).toEqual([]);
+  expect(runner.state.movements).toEqual([]);
+  expect(runner.state.waits).toEqual([]);
+
+  // Advance further while moving the android right to verify android movement still works after removal.
+  advance(runner, 60, RIGHT);
+  expect(runner.state.android.position.x).toBeCloseTo(2);
+  expect(
+    runner.state.objects.find((o) => o.id === "android-1")!.position.x,
+  ).toBeCloseTo(2);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  expect(codeLogs).toEqual([
+    "blocked-other-remove",
+    "got-farewell true temp-1 Temp box bye 0 false 5",
+    "refused-removed temp-1 poke",
+  ]);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
