@@ -35,6 +35,6 @@ With `quickjs-wasi` 3.12.0 in Node 26.15.1, Chromium 161, Firefox 162 and Safari
 - A plain freeze also forbids common code such as `this.name = …` in an error class. The names concerned become accessors that set the value on the own object.
 - If one object holds almost all the memory, another one that needs a little more is switched off in its place.
 - Once memory has run out, the copy in a Saved Game stays at about 33 MB, because the interpreter's memory never shrinks. Compressed it was up to 5.4 MB, so Saved Games should be compressed.
-- Every built-in function that goes through a long list or text has to be covered; one that is forgotten lets a loop around it block the page for hours. Calculations with huge `BigInt` numbers can block it in any case, because operators cannot be made to count more.
+- Every built-in function that goes through a long list or text has to be covered; one that is forgotten lets a loop around it block the page for hours. Operators and syntax cannot be made to count more, so some loops can block it in any case: calculations with huge `BigInt` numbers, and `+text`, `a === b`, `{ ...list }` or `for (const key in list)` with very long texts or lists.
 - A single very large `sort`, for example of 300,000 numbers, switches its object off.
 - Safari 27.2 lacks `Symbol.dispose`, which the library needs when code fails. The game has to add it before loading the library.
