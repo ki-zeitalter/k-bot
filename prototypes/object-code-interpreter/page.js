@@ -1,4 +1,5 @@
 // PROTOTYPE. Runs the probes on the page and shows a result to copy into the ticket.
+import "./polyfill.js";
 import { QuickJS } from "quickjs-wasi";
 import { runProbes } from "./probes.js";
 const $ = (id) => document.getElementById(id);
