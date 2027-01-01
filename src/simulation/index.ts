@@ -28,6 +28,7 @@ import { STEPS_PER_SECOND } from "./step-clock.ts";
 export {
   ANDROID_DEFINITION,
   ANDROID_DEFINITION_ID,
+  KNOWN_FLOOR_TYPES,
   definitionFor,
   type ActionDeclaration,
   type AmbientLightSpec,

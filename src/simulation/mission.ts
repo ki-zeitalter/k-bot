@@ -55,6 +55,13 @@ export interface MissionFloor {
   readonly tiles: readonly FloorTile[];
 }
 
+/** Floor Types built into the game. */
+export const KNOWN_FLOOR_TYPES: ReadonlySet<string> = new Set([
+  "metal-plate",
+  "carpet",
+  "grating",
+]);
+
 export interface DefinitionOrigin {
   readonly name: string;
   readonly version: number;

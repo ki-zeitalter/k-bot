@@ -1542,3 +1542,88 @@ test("a Routine that has ended can no longer wait, move Parts, log or start anot
   expect(texts("code", "o-0")).toEqual(["last"]);
   expect(runner.state.objects.at(-1)?.parts["leaf"]?.position.x).toBe(0);
 });
+
+test("a Mission with logged details (missing Asset, missing Floor Type, broken reference, unknown Property) still starts and runs in MissionRunner", async () => {
+  const parsed = readMission(
+    JSON.stringify({
+      formatVersion: 1,
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "Unfinished mission",
+      description: "Has small mistakes that are logged, not refused.",
+      goal: "Still runs.",
+      author: "tester",
+      bounds: { minX: -5, minZ: -5, maxX: 5, maxZ: 5 },
+      backgroundSound: "missing-bg-sound",
+      light: {
+        surroundings: { color: "#5f7f9f", strength: 0.5 },
+        main: {
+          direction: { x: 1, y: -2, z: -1 },
+          color: "#ffffff",
+          strength: 1,
+        },
+      },
+      floor: { type: "unknown-floor", tiles: [] },
+      definitions: {
+        door: {
+          name: "Door",
+          parts: {
+            leaf: {
+              position: { x: 0, y: 0, z: 0 },
+              rotation: 0,
+              model: "missing-door-model",
+              shapes: [],
+              blocks: true,
+              blocksView: true,
+              walkable: false,
+              routesLeadThrough: true,
+              floorType: null,
+              light: null,
+            },
+          },
+          builtIn: {},
+          properties: {
+            opener: { type: "reference", default: null },
+          },
+          actions: {},
+          code: ['on(MISSION_STARTED, () => log("still runs"));'],
+        },
+      },
+      objects: [
+        {
+          id: "android-1",
+          definition: "android",
+          position: { x: 0, y: 0, z: 0 },
+        },
+        {
+          id: "door-1",
+          definition: "door",
+          position: { x: 1, y: 0, z: 0 },
+          properties: { opener: "deleted-button", extraProp: 123 },
+        },
+      ],
+    }),
+    { knownAssets: new Set(["android"]) },
+  );
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+
+  const runner = createMissionRunner({ wasm: quickjsWasm });
+  activeRunners.push(runner);
+  await runner.start(parsed.mission, { seed: 7, initialLog: parsed.warnings });
+  runner.step(IDLE);
+
+  expect(runner.running).toBe(true);
+  const warningTexts = runner.log
+    .filter((entry) => entry.kind === "warning")
+    .map((entry) => entry.text);
+  expect(warningTexts.some((t) => t.includes("missing-bg-sound"))).toBe(true);
+  expect(warningTexts.some((t) => t.includes("unknown-floor"))).toBe(true);
+  expect(warningTexts.some((t) => t.includes("missing-door-model"))).toBe(true);
+  expect(warningTexts.some((t) => t.includes("deleted-button"))).toBe(true);
+  expect(warningTexts.some((t) => t.includes("extraProp"))).toBe(true);
+  expect(
+    runner.log.some(
+      (entry) => entry.kind === "code" && entry.text === "still runs",
+    ),
+  ).toBe(true);
+});

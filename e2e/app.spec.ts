@@ -1945,3 +1945,220 @@ test("Rendering interpolates moving Parts and the android smoothly between two S
   const after = middleOfCyan({ ...size, data: androidMidStep.data }, spot, 80);
   expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(0.5);
 });
+
+async function openMissionFile(page: Page, name: string, contents: string) {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByRole("button", { name: "Open file" }).click(),
+  ]);
+  await chooser.setFiles({
+    name,
+    mimeType: "application/json",
+    buffer: Buffer.from(contents),
+  });
+}
+
+test("Open file starts a Mission that is not in the repo, and works cleanly with Restart and Back to the list", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+  await page.evaluate(() => {
+    document.documentElement.dataset["pageMarker"] = "same-page";
+  });
+
+  const externalMission = makeCustomMission({
+    id: "99999999-9999-4999-8999-999999999999",
+    title: "External hangar",
+    description: "Loaded from outside the repository.",
+    goal: "Walk across the external hangar.",
+    definitions: {
+      beacon: {
+        name: "Beacon",
+        parts: {},
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: ['on(MISSION_STARTED, () => log("external ready"));'],
+      },
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 1, y: 0, z: 2 },
+        rotation: 0,
+      },
+      {
+        id: "beacon-1",
+        definition: "beacon",
+        position: { x: 0, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  await expect(page.getByRole("button", { name: "Open file" })).toBeVisible();
+  await openMissionFile(
+    page,
+    "external-hangar.json",
+    JSON.stringify(externalMission, null, 2),
+  );
+
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  await expect(
+    page.getByRole("heading", { name: "External hangar" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Walk across the external hangar."),
+  ).toBeVisible();
+  await expect(page.locator("canvas")).toBeVisible();
+  expect(await androidPosition(page)).toEqual({ x: 1, y: 0, z: 2 });
+
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect(
+    await page.evaluate(() =>
+      window.testHook!.log.some(
+        (entry) => entry.kind === "code" && entry.text === "external ready",
+      ),
+    ),
+  ).toBe(true);
+
+  // Restart and Back to the list keep the same page without reloading.
+  await restart(page);
+  expect(await androidPosition(page)).toEqual({ x: 1, y: 0, z: 2 });
+  await page.getByRole("button", { name: "Back to the list" }).click();
+  await expect(page.getByRole("list", { name: "Missions" })).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
+  ).toBe("same-page");
+});
+
+test("Open file refuses a faulty file naming the place, and lets the player choose another file or Mission at once", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+
+  // 1. Invalid JSON refuses and names the faulty line.
+  await openMissionFile(
+    page,
+    "broken.json",
+    '{\n  "formatVersion": 1,\n  "title": ,\n}',
+  );
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText(/line 3\b/i);
+  await expect(page.getByRole("list", { name: "Missions" })).toBeVisible();
+  expect(await page.evaluate(() => window.testHook!.view)).toBe("list");
+
+  // 2. Wrong structure refuses and names the faulty path.
+  const badStructure = makeCustomMission({
+    bounds: { minX: 0.5, minZ: 0, maxX: 10, maxZ: 10 },
+  });
+  await openMissionFile(page, "bad-bounds.json", JSON.stringify(badStructure));
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText(/bounds\.minX/);
+
+  // 3. Immediately opening a valid file works at once and clears the error.
+  const validMission = makeCustomMission({
+    id: "77777777-7777-4777-8777-777777777777",
+    title: "Recovered mission",
+    goal: "Started right after refusal.",
+  });
+  await openMissionFile(page, "valid.json", JSON.stringify(validMission));
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  await expect(
+    page.getByRole("heading", { name: "Recovered mission" }),
+  ).toBeVisible();
+
+  // 4. Return to list, trigger a refusal again, and choose a built-in Mission from the list at once.
+  await page.getByRole("button", { name: "Back to the list" }).click();
+  await expect(alert).toBeHidden();
+  await openMissionFile(
+    page,
+    "newer.json",
+    JSON.stringify(makeCustomMission({ formatVersion: 99 })),
+  );
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText(/formatVersion/);
+
+  await page
+    .getByRole("list", { name: "Missions" })
+    .getByRole("button", { name: /Station yard/i })
+    .click();
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  await expect(
+    page.getByRole("heading", { name: "Station yard" }),
+  ).toBeVisible();
+});
+
+test("Open file starts a Mission with small mistakes and writes them to the browser console", async ({
+  page,
+}) => {
+  const warnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "warning") warnings.push(message.text());
+  });
+
+  await page.goto("/?paused");
+
+  const missionWithWarnings = makeCustomMission({
+    id: "88888888-8888-4888-8888-888888888888",
+    title: "Mission with mistakes",
+    goal: "Run despite small mistakes.",
+    floor: { type: "mystery-floor", tiles: [] },
+    definitions: {
+      door: {
+        name: "Door",
+        parts: {},
+        builtIn: {},
+        properties: {
+          opener: { type: "reference", default: null },
+        },
+        actions: {},
+        code: [],
+      },
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      {
+        id: "door-1",
+        definition: "door",
+        position: { x: 2, y: 0, z: 0 },
+        properties: {
+          opener: "missing-button",
+          unknownProp: "extra",
+        },
+      },
+    ],
+  });
+
+  await openMissionFile(
+    page,
+    "mission-with-mistakes.json",
+    JSON.stringify(missionWithWarnings),
+  );
+
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  await expect(
+    page.getByRole("heading", { name: "Mission with mistakes" }),
+  ).toBeVisible();
+
+  // Mistakes are recorded in plain-data log entries and written to the browser console.
+  const logWarnings = await page.evaluate(() =>
+    window
+      .testHook!.log.filter((entry) => entry.kind === "warning")
+      .map((entry) => entry.text),
+  );
+  expect(logWarnings.some((text) => text.includes("mystery-floor"))).toBe(true);
+  expect(logWarnings.some((text) => text.includes("missing-button"))).toBe(
+    true,
+  );
+  expect(logWarnings.some((text) => text.includes("unknownProp"))).toBe(true);
+
+  expect(warnings.some((text) => text.includes("mystery-floor"))).toBe(true);
+  expect(warnings.some((text) => text.includes("missing-button"))).toBe(true);
+  expect(warnings.some((text) => text.includes("unknownProp"))).toBe(true);
+});

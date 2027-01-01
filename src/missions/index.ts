@@ -1,3 +1,4 @@
+import { assetCatalog } from "../asset-catalog/index.ts";
 import { readMission } from "../mission-files/index.ts";
 import type { BuiltInMission } from "../page/types.ts";
 
@@ -12,7 +13,7 @@ const missionFiles = import.meta.glob<string>("../../missions/*.json", {
 function loadBuiltInMissions(): readonly BuiltInMission[] {
   const loaded: BuiltInMission[] = [];
   for (const [path, raw] of Object.entries(missionFiles)) {
-    const result = readMission(raw);
+    const result = readMission(raw, { knownAssets: assetCatalog });
     if (!result.ok) {
       console.error(`Failed to read Mission "${path}":`, result.errors);
       continue;

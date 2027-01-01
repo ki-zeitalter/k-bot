@@ -77,6 +77,18 @@ export function readBooleanField(
   return value;
 }
 
+export function readIntegerField(
+  value: unknown,
+  path: string,
+  errors: string[],
+): number | undefined {
+  if (!isInteger(value)) {
+    errors.push(`${path}: must be an integer`);
+    return undefined;
+  }
+  return value;
+}
+
 export function readFiniteField(
   value: unknown,
   path: string,

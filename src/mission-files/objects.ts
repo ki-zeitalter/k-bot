@@ -276,8 +276,15 @@ export function readObjects(
   let androidCount = 0;
 
   for (let i = 0; i < value.length; i++) {
+    const rawEntry = value[i];
+    if (
+      isPlainObject(rawEntry) &&
+      rawEntry["definition"] === ANDROID_DEFINITION_ID
+    ) {
+      androidCount += 1;
+    }
     const instance = readSingleObject(
-      value[i],
+      rawEntry,
       `objects[${i}]`,
       definitions,
       seenIds,
@@ -285,7 +292,6 @@ export function readObjects(
       warnings,
     );
     if (!instance) continue;
-    if (instance.definition === ANDROID_DEFINITION_ID) androidCount += 1;
     instances.push(instance);
   }
 
