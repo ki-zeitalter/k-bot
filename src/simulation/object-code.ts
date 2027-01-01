@@ -3,6 +3,29 @@ import type { Mission, Position } from "./mission.ts";
 /** Predefined Object Event sent by the game after all Object Instances have initialized. */
 export const MISSION_STARTED = "mission started";
 
+/** Predefined Object Event sent in the name of the asked object once an Object Action is performed. */
+export const ACTION_PERFORMED = "action performed";
+
+/** Predefined Object Event sent in the name of the asked object when an Object Action is refused. */
+export const ACTION_REFUSED = "action refused";
+
+/** All predefined and reserved Object Event names; Object Code may listen to them, never send them. */
+export const PREDEFINED_OBJECT_EVENTS: ReadonlySet<string> = new Set([
+  MISSION_STARTED,
+  ACTION_PERFORMED,
+  ACTION_REFUSED,
+  "accepted",
+  "picked up",
+  "put down",
+  "android glimpsed",
+  "android noticed",
+  "android lost",
+  "noise heard",
+  "area entered",
+  "area left",
+  "movement blocked",
+]);
+
 /** Code of an object that waits, and the Routine it belongs to, if any. */
 export interface Waiter {
   readonly waitId: number;
@@ -64,6 +87,11 @@ export interface ObjectCodeHost {
     objectId: string,
     objectEvent: string,
     selfOnly: boolean,
+  ): void;
+  sendObjectEvent(
+    senderId: string,
+    name: string,
+    values: Readonly<Record<string, unknown>>,
   ): void;
   startWait(
     objectId: string,

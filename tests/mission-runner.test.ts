@@ -1627,3 +1627,144 @@ test("a Mission with logged details (missing Asset, missing Floor Type, broken r
     ),
   ).toBe(true);
 });
+
+test("send delivers Object Events with values in the next Simulation Step, in sent order, to receivers in Mission file order, and logs receivers or nobody listened", async () => {
+  const mission = makeMission({
+    definitions: {
+      listener: doorDefinition([
+        'on("first", ({ sender, label }) => {',
+        '  log("got", "first", sender.id, label, sender === self);',
+        "});",
+        'on("second", ({ sender, count }) => {',
+        '  log("got", "second", sender.id, count);',
+        "});",
+        'self.on("first", ({ sender }) => {',
+        '  log("self-only", sender.id);',
+        "});",
+      ]),
+      broadcaster: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  send("first", { label: "alpha", sender: "spoofed" });',
+        '  send("second", { count: 2 });',
+        '  send("unheard");',
+        '  log("sent-all");',
+        "});",
+        'on("first", ({ sender, label }) => {',
+        '  log("own-on", sender.id, label, sender === self);',
+        "});",
+        'self.on("first", ({ sender }) => {',
+        '  log("own-self-on", sender.id, sender === self);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "rx-a", definition: "listener", position: { x: 0, y: 0, z: 0 } },
+      { id: "tx-1", definition: "broadcaster", position: { x: 1, y: 0, z: 0 } },
+      { id: "rx-b", definition: "listener", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+
+  // Step 1 delivers MISSION_STARTED; events sent during step 1 must NOT take effect until step 2.
+  const step1 = runner.step(IDLE);
+  expect(
+    step1.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([["tx-1", "sent-all"]]);
+
+  // Step 2 delivers "first", then "second", then "unheard", each to receivers in Mission file order.
+  const step2 = runner.step(IDLE);
+  expect(
+    step2.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["rx-a", "got first tx-1 alpha false"],
+    ["tx-1", "own-on tx-1 alpha true"],
+    ["tx-1", "own-self-on tx-1 true"],
+    ["rx-b", "got first tx-1 alpha false"],
+    ["rx-a", "got second tx-1 2"],
+    ["rx-b", "got second tx-1 2"],
+  ]);
+
+  expect(
+    step2.log.filter((e) => e.kind === "event").map((e) => [e.object, e.text]),
+  ).toEqual([
+    ["tx-1", 'Object Event "first" -> rx-a, tx-1, rx-b'],
+    ["tx-1", 'Object Event "second" -> rx-a, rx-b'],
+    ["tx-1", 'Object Event "unheard" -> nobody listened'],
+  ]);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
+
+test("sending any predefined or reserved Object Event name from Object Code is a mistake and never delivers the event", async () => {
+  const reservedNames = [
+    "mission started",
+    "action performed",
+    "action refused",
+    "accepted",
+    "picked up",
+    "put down",
+    "android glimpsed",
+    "android noticed",
+    "android lost",
+    "noise heard",
+    "area entered",
+    "area left",
+    "movement blocked",
+  ];
+
+  const mission = makeMission({
+    definitions: {
+      constantsCheck: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  log(MISSION_STARTED, ACTION_PERFORMED, ACTION_REFUSED);",
+        "});",
+      ]),
+      spoofers: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        "  send(ACTION_PERFORMED, { fake: true });",
+        "});",
+        ...reservedNames.map(
+          (name) =>
+            `on(MISSION_STARTED, () => { send(${JSON.stringify(name)}); });`,
+        ),
+      ]),
+      watcher: doorDefinition(
+        reservedNames
+          .filter((n) => n !== "mission started")
+          .map(
+            (name) =>
+              `on(${JSON.stringify(name)}, () => log("bad", ${JSON.stringify(name)}));`,
+          ),
+      ),
+    },
+    extraObjects: [
+      {
+        id: "const-1",
+        definition: "constantsCheck",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      { id: "spoof-1", definition: "spoofers", position: { x: 1, y: 0, z: 0 } },
+      { id: "watch-1", definition: "watcher", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  advance(runner, 3, IDLE);
+
+  expect(
+    runner.log
+      .filter((e) => e.kind === "code" && e.object === "const-1")
+      .map((e) => e.text),
+  ).toEqual(["mission started action performed action refused"]);
+
+  expect(
+    runner.log.filter((e) => e.kind === "code" && e.object === "watch-1"),
+  ).toEqual([]);
+
+  const spoofErrors = runner.log.filter(
+    (e) => e.kind === "error" && e.object === "spoof-1",
+  );
+  // 1 for ACTION_PERFORMED constant + 13 for all reservedNames.
+  expect(spoofErrors).toHaveLength(1 + reservedNames.length);
+  expect(spoofErrors.every((e) => e.line !== undefined)).toBe(true);
+});

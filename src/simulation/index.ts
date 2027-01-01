@@ -12,6 +12,7 @@ import {
 } from "./mission.ts";
 import {
   MISSION_STARTED,
+  PREDEFINED_OBJECT_EVENTS,
   type ActivePartMovement,
   type ActiveWait,
   type ObjectCodeHost,
@@ -55,7 +56,10 @@ export {
   type TileRotation,
 } from "./mission.ts";
 export {
+  ACTION_PERFORMED,
+  ACTION_REFUSED,
   MISSION_STARTED,
+  PREDEFINED_OBJECT_EVENTS,
   type ActivePartMovement,
   type ActiveWait,
   type ObjectCodeErrorOptions,
@@ -319,13 +323,33 @@ function initialBaseState(mission: Mission): {
   };
 }
 
+function clonePlainValue(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(clonePlainValue);
+  const copy: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    copy[key] = clonePlainValue(entry);
+  }
+  return copy;
+}
+
+function clonePlainRecord(
+  record: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(record)) {
+    copy[key] = clonePlainValue(entry);
+  }
+  return copy;
+}
+
 function cloneQueue(items: readonly QueueItem[]): QueueItem[] {
   return items.map((item) => {
     if (item.kind === "event") {
-      return { ...item, values: { ...item.values } };
+      return { ...item, values: clonePlainRecord(item.values) };
     }
     if (item.kind === "action") {
-      return { ...item, values: { ...item.values } };
+      return { ...item, values: clonePlainRecord(item.values) };
     }
     return { ...item };
   });
@@ -471,6 +495,23 @@ export function createSimulation(
       listeners.push({ objectId, objectEvent, selfOnly });
     },
 
+    sendObjectEvent(senderId, name, values) {
+      if (disabledObjects.has(senderId)) return;
+      if (PREDEFINED_OBJECT_EVENTS.has(name)) {
+        host.reportError(
+          senderId,
+          `Object Code cannot send predefined Object Event "${name}"`,
+        );
+        return;
+      }
+      queue.push({
+        kind: "event",
+        name,
+        sender: senderId,
+        values: clonePlainRecord(values),
+      });
+    },
+
     startWait(objectId, routineId, seconds) {
       const waitId = nextWaitId++;
       if (!disabledObjects.has(objectId)) {
@@ -606,6 +647,8 @@ export function createSimulation(
 
   function dispatchQueuedObjectEvent(item: QueuedObjectEvent): void {
     const receivers = findReceivers(item.name, item.sender);
+    const senderDef =
+      item.sender !== null ? definitionById.get(item.sender) : undefined;
     activeLog.push({
       step: stepNumber,
       kind: "event",
@@ -613,6 +656,8 @@ export function createSimulation(
         receivers.length > 0
           ? `Object Event "${item.name}" -> ${receivers.join(", ")}`
           : `Object Event "${item.name}" -> nobody listened`,
+      ...(item.sender !== null ? { object: item.sender } : {}),
+      ...(senderDef ? { definition: senderDef } : {}),
     });
     for (const receiverId of receivers) {
       if (disabledObjects.has(receiverId)) continue;

@@ -10,8 +10,11 @@ import {
   type QuickJSOptions,
 } from "quickjs-wasi";
 import {
+  ACTION_PERFORMED,
+  ACTION_REFUSED,
   definitionFor,
   MISSION_STARTED,
+  PREDEFINED_OBJECT_EVENTS,
   type Mission,
   type ObjectCodeHost,
   type ObjectCodeRunner,
@@ -91,6 +94,14 @@ function readOptionalNumber(handle: JSValueHandle): number | null {
   return handle.isNull || handle.isUndefined ? null : handle.toNumber();
 }
 
+function parseValuesJson(handle: JSValueHandle): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(handle.toString());
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {};
+  }
+  return Object.fromEntries(Object.entries(parsed));
+}
+
 function createHostBridgeObject(
   vm: QuickJS,
   getHost: () => ObjectCodeHost,
@@ -113,6 +124,15 @@ function createHostBridgeObject(
       objectId.toString(),
       objectEvent.toString(),
       selfOnly.toBoolean(),
+    );
+    return vm.undefined;
+  });
+
+  registerFn("sendObjectEvent", (senderId, name, valuesJson) => {
+    getHost().sendObjectEvent(
+      senderId.toString(),
+      name.toString(),
+      parseValuesJson(valuesJson),
     );
     return vm.undefined;
   });
@@ -267,16 +287,23 @@ export async function createObjectCodeRunner(
       getFilename,
       chargeWork,
     );
-    const missionStarted = vm.newString(MISSION_STARTED);
+    const eventConstants = vm.hostToHandle({
+      MISSION_STARTED,
+      ACTION_PERFORMED,
+      ACTION_REFUSED,
+    });
+    const reservedEvents = vm.hostToHandle([...PREDEFINED_OBJECT_EVENTS]);
     try {
       bridge = vm.callFunction(
         bootstrapFn,
         vm.undefined,
         hostObj,
-        missionStarted,
+        eventConstants,
+        reservedEvents,
       );
     } finally {
-      missionStarted.dispose();
+      reservedEvents.dispose();
+      eventConstants.dispose();
       hostObj.dispose();
       bootstrapFn.dispose();
     }
@@ -420,7 +447,7 @@ export async function createObjectCodeRunner(
     if (existing) return existing;
 
     const filename = filenameForDefinition(definitionId);
-    const body = `(self, on, wait, behave, log, MISSION_STARTED) {"use strict";\n${code.join("\n")}\n}`;
+    const body = `(self, on, send, wait, behave, log, MISSION_STARTED, ACTION_PERFORMED, ACTION_REFUSED) {"use strict";\n${code.join("\n")}\n}`;
     runWithBudget(objectId, () => {
       // Code that closes its function too early, as in `}); …; (function () {`, would run while it is
       // compiled. What may follow a method differs from what may follow a function in brackets, so
@@ -443,8 +470,23 @@ export async function createObjectCodeRunner(
       if (disposed) throw new Error("Object Code runner has been disposed");
       host = nextHost;
 
+      // Register canonical object handles for every Object Instance (including those without code).
       for (const instance of mission.objects) {
         objectDefinitions.set(instance.id, instance.definition);
+        const definition = definitionFor(mission, instance.definition);
+        const idHandle = vm.newString(instance.id);
+        const partsHandle = vm.hostToHandle(
+          definition ? Object.keys(definition.parts) : [],
+        );
+        try {
+          callBridge("registerObject", idHandle, partsHandle).dispose();
+        } finally {
+          idHandle.dispose();
+          partsHandle.dispose();
+        }
+      }
+
+      for (const instance of mission.objects) {
         const definition = definitionFor(mission, instance.definition);
         if (!definition || definition.code.length === 0) continue;
 
@@ -456,20 +498,13 @@ export async function createObjectCodeRunner(
         if (!compiled) continue;
 
         const idHandle = vm.newString(instance.id);
-        const partsHandle = vm.hostToHandle(Object.keys(definition.parts));
         try {
           runWithBudget(instance.id, () => {
-            callBridge(
-              "initializeObject",
-              idHandle,
-              partsHandle,
-              compiled,
-            ).dispose();
+            callBridge("initializeObject", idHandle, compiled).dispose();
           });
           drainPendingRoutines();
         } finally {
           idHandle.dispose();
-          partsHandle.dispose();
         }
       }
     },
