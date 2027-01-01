@@ -2793,3 +2793,200 @@ test("an own Property with the same name as something in the interface is logged
   expect(codeLogs).toContain("obs custom-name always-bright 77 top-shelf 5");
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
+
+test("turnTo goes straight from the current number to the new one, replaces previous movements on the same Part with false, and cancels on behave", async () => {
+  const mission = makeMission({
+    definitions: {
+      turret: {
+        name: "Turret",
+        parts: {
+          head: {
+            position: { x: 0, y: 1, z: 0 },
+            rotation: 350,
+            model: "supply-crate",
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+          arm: {
+            position: { x: 0, y: 0, z: 0 },
+            rotation: 0,
+            model: "supply-crate",
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, async () => {",
+          "  // Goes straight from 350 down to 10 (midpoint 180), NOT wrapping through 360/0.",
+          "  const first = await self.parts.head.turnTo(10, 1);",
+          '  log("first", first, self.parts.head.rotation);',
+          "  // Turning from 10 to 370 goes straight up through 190, NOT staying at 10.",
+          "  const second = self.parts.head.turnTo(370, 1);",
+          "  await wait(0.5);",
+          '  log("mid-second", self.parts.head.rotation);',
+          "  // Replacing an active turnTo with a new turnTo resolves the old waiter with false.",
+          "  const third = self.parts.head.turnTo(100, 0.5);",
+          '  log("second-result", await second);',
+          '  log("third-result", await third, self.parts.head.rotation);',
+          "  // Replacing an active moveTo on the same Part with turnTo also resolves moveTo with false.",
+          "  const moved = self.parts.arm.moveTo({ x: 10 }, 1);",
+          "  await wait(0.25);",
+          "  const turned = self.parts.arm.turnTo(-90, 0.25);",
+          '  log("moved-replaced", await moved);',
+          '  log("arm-turned", await turned, self.parts.arm.rotation);',
+          "  behave(async () => {",
+          "    await self.parts.head.turnTo(500, 2);",
+          '    log("cancelled-turn-should-not-finish");',
+          "  });",
+          "  await wait(0.5);",
+          "  behave(() => {",
+          '    log("behave-replaced", self.parts.head.rotation);',
+          "  });",
+          "});",
+        ],
+      },
+      neighbor: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  const t = find("turret")[0];',
+        "  try {",
+        "    t.parts.head.turnTo(0, 1);",
+        '    log("other-turn-should-fail");',
+        "  } catch {",
+        '    log("blocked-other-turn");',
+        "  }",
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "turret-1",
+        definition: "turret",
+        tags: ["turret"],
+        position: { x: 0, y: 0, z: 0 },
+      },
+      { id: "nbr-1", definition: "neighbor", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const headRot = () =>
+    runner.state.objects.find((o) => o.id === "turret-1")!.parts["head"]!
+      .rotation;
+
+  expect(headRot()).toBe(350);
+
+  // Step 1 starts turnTo(10, 1) (60 steps); after 30 steps, halfway is 180 (not 0/360!).
+  advance(runner, 30, IDLE);
+  expect(headRot()).toBeCloseTo(180);
+  // Plain saveable state includes the active turn.
+  expect(JSON.parse(JSON.stringify(runner.state.movements))).toEqual(
+    runner.state.movements,
+  );
+
+  // Step 60 finishes at 10.
+  advance(runner, 30, IDLE);
+  expect(headRot()).toBe(10);
+
+  // Run the rest of the sequence (including behave replacing the 2-second turn after 0.5 s).
+  advance(runner, 200, IDLE);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  expect(codeLogs).toContain("blocked-other-turn");
+  expect(codeLogs).toContain("first true 10");
+  expect(codeLogs).toContain("mid-second 190");
+  expect(codeLogs).toContain("second-result false");
+  expect(codeLogs).toContain("third-result true 100");
+  expect(codeLogs).toContain("moved-replaced false");
+  expect(codeLogs).toContain("arm-turned true -90");
+  // After 0.5s of turning from 100 toward 500 over 2s, rotation reached 200 and stopped there.
+  expect(codeLogs).toContain("behave-replaced 200");
+  expect(codeLogs).not.toContain("cancelled-turn-should-not-finish");
+  expect(headRot()).toBeCloseTo(200);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
+
+test("self.visible toggles only the object's visibility, leaves events and find working, and cannot be changed on other objects", async () => {
+  const mission = makeMission({
+    definitions: {
+      cloak: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  log("start-vis", self.visible);',
+          "  self.visible = false;",
+          '  log("hidden-vis", self.visible);',
+          '  send("check-hidden");',
+          "});",
+          'on("reveal", () => {',
+          "  self.visible = true;",
+          '  log("revealed-vis", self.visible);',
+          "});",
+        ]),
+      },
+      watcher: doorDefinition([
+        'on("check-hidden", ({ sender }) => {',
+        '  const found = find("cloaked");',
+        '  log("seen", found.length, sender.visible);',
+        "  let blocked = 0;",
+        "  try { sender.visible = true; } catch { blocked += 1; }",
+        '  try { self.visible = "yes"; } catch { blocked += 1; }',
+        '  log("vis-blocked", blocked);',
+        '  send("reveal");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "cloak-1",
+        definition: "cloak",
+        tags: ["cloaked"],
+        position: { x: 0, y: 0, z: 0 },
+      },
+      { id: "watch-1", definition: "watcher", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const cloakVisible = () =>
+    runner.state.objects.find((o) => o.id === "cloak-1")!.visible;
+
+  expect(cloakVisible()).toBe(true);
+
+  // Step 1: cloak-1 hides itself.
+  runner.step(IDLE);
+  expect(cloakVisible()).toBe(false);
+
+  // Step 2: watch-1 still finds cloak-1, sees visible === false, cannot mutate sender.visible, sends "reveal".
+  runner.step(IDLE);
+  expect(cloakVisible()).toBe(false);
+
+  // Step 3: cloak-1 still receives "reveal" while hidden and shows itself again.
+  runner.step(IDLE);
+  expect(cloakVisible()).toBe(true);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  expect(codeLogs).toEqual([
+    "start-vis true",
+    "hidden-vis false",
+    "seen 1 false",
+    "vis-blocked 2",
+    "revealed-vis true",
+  ]);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
