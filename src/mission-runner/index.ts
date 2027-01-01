@@ -16,8 +16,6 @@ import {
 export interface MissionRunnerOptions {
   /** QuickJS WASM module/bytes or async loader used to create an interpreter per Mission run. */
   readonly wasm?: WasmSource;
-  /** Optional custom factory for the Object Code runner. */
-  readonly createCodeRunner?: () => Promise<ObjectCodeRunner>;
 }
 
 export interface StartMissionOptions {
@@ -76,19 +74,6 @@ export function createMissionRunner(
     log = [];
   }
 
-  async function resolveCodeRunner(
-    options: StartMissionOptions | undefined,
-  ): Promise<ObjectCodeRunner | undefined> {
-    if (options?.codeRunner) return options.codeRunner;
-    if (runnerOptions.createCodeRunner) {
-      return await runnerOptions.createCodeRunner();
-    }
-    if (runnerOptions.wasm) {
-      return await createObjectCodeRunner(runnerOptions.wasm);
-    }
-    return undefined;
-  }
-
   return {
     get running() {
       return simulation !== null;
@@ -109,13 +94,11 @@ export function createMissionRunner(
     async start(nextMission, options) {
       stop();
       const token = startToken;
-      let codeRunner: ObjectCodeRunner | undefined;
-      if (options?.codeRunner) {
-        codeRunner = options.codeRunner;
-      } else {
-        codeRunner = await resolveCodeRunner(options);
+      let codeRunner = options?.codeRunner;
+      if (!codeRunner && runnerOptions.wasm) {
+        codeRunner = await createObjectCodeRunner(runnerOptions.wasm);
         if (token !== startToken) {
-          codeRunner?.dispose();
+          codeRunner.dispose();
           return;
         }
       }

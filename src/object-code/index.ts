@@ -1,5 +1,8 @@
-import { ensureSymbolDispose } from "./dispose-polyfill.ts";
+// oxlint-disable-next-line import/no-unassigned-import -- has to run before quickjs-wasi loads
+import "./dispose-polyfill.ts";
 import {
+  DEFAULT_STACK_SIZE,
+  EvalFlags,
   Intrinsics,
   JSException,
   QuickJS,
@@ -8,10 +11,12 @@ import {
 } from "quickjs-wasi";
 import {
   definitionFor,
+  MISSION_STARTED,
   type Mission,
   type ObjectCodeHost,
   type ObjectCodeRunner,
   type PartialPosition,
+  type Waiter,
 } from "../simulation/index.ts";
 import { SANDBOX_BOOTSTRAP } from "./sandbox-bootstrap.ts";
 
@@ -22,8 +27,8 @@ const MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
 const INTERRUPT_LIMIT = 200;
 
 /**
- * Built-in functions that walk a list or string charge work in units of this many elements per
- * interrupt round so a loop around a large `sort` or spread stops immediately (ADR 0013).
+ * Built-in functions that go through a list or text charge one call of the interrupt handler for this
+ * many elements, so a loop around a large `sort` or spread stops immediately (ADR 0013).
  */
 const WORK_ELEMENTS_PER_INTERRUPT = 1000;
 
@@ -39,14 +44,14 @@ const SANDBOX_INTRINSICS =
 /** Lines added before definition.code line 1 by our per-instance wrapper function. */
 const WRAPPER_HEADER_LINES = 1;
 
+interface Rejection {
+  readonly promise: JSValueHandle;
+  readonly reason: JSValueHandle;
+}
+
 export type WasmBinary = QuickJSOptions["wasm"];
 
 export type WasmSource = WasmBinary | (() => Promise<WasmBinary>);
-
-interface CompiledDefinition {
-  readonly fn: JSValueHandle;
-  readonly filename: string;
-}
 
 function filenameForDefinition(definitionId: string): string {
   return `definition:${definitionId}.js`;
@@ -63,13 +68,6 @@ function extractLineFromStack(
   const rawLine = Number.parseInt(match[1], 10);
   if (!Number.isFinite(rawLine)) return undefined;
   return Math.max(1, rawLine - WRAPPER_HEADER_LINES);
-}
-
-function isFatalResourceError(error: JSException): boolean {
-  if (error.name !== "InternalError") return false;
-  return (
-    error.message === "interrupted" || error.message.includes("out of memory")
-  );
 }
 
 async function resolveWasm(source: WasmSource): Promise<WasmBinary> {
@@ -110,10 +108,10 @@ function createHostBridgeObject(
     handle.dispose();
   };
 
-  registerFn("registerListener", (objectId, eventName, selfOnly) => {
+  registerFn("registerListener", (objectId, objectEvent, selfOnly) => {
     getHost().registerListener(
       objectId.toString(),
-      eventName.toString(),
+      objectEvent.toString(),
       selfOnly.toBoolean(),
     );
     return vm.undefined;
@@ -175,12 +173,11 @@ function createHostBridgeObject(
 
 /**
  * Creates a fresh Object Code runner backed by a single `quickjs-wasi` interpreter for one Mission.
- * This module is the only place in the codebase that imports `quickjs-wasi`.
+ * This directory is the only place in the codebase that knows `quickjs-wasi`.
  */
 export async function createObjectCodeRunner(
   wasmSource: WasmSource,
 ): Promise<ObjectCodeRunner> {
-  ensureSymbolDispose();
   const wasm = await resolveWasm(wasmSource);
 
   let interruptBudgetEnabled = false;
@@ -189,7 +186,10 @@ export async function createObjectCodeRunner(
 
   let host: ObjectCodeHost | null = null;
   const objectDefinitions = new Map<string, string>();
-  const compiledDefinitions = new Map<string, CompiledDefinition>();
+  const compiledDefinitions = new Map<string, JSValueHandle>();
+  /** Promises that failed in this turn and that no code has handled yet. */
+  const rejections = new Map<number, Rejection>();
+  let discardingJobs = false;
   let disposed = false;
 
   const vm = await QuickJS.create({
@@ -200,6 +200,21 @@ export async function createObjectCodeRunner(
       if (!interruptBudgetEnabled) return false;
       interruptCount += 1;
       return interruptCount > INTERRUPT_LIMIT;
+    },
+    onUnhandledRejection: (
+      promise: JSValueHandle,
+      reason: JSValueHandle,
+      isHandled: boolean,
+    ) => {
+      if (discardingJobs) return;
+      if (!isHandled) {
+        rejections.set(promise.identity, {
+          promise: promise.dup(),
+          reason: reason.dup(),
+        });
+      } else {
+        dropRejection(promise.identity);
+      }
     },
     wasi: (memory: { readonly buffer: ArrayBuffer }) => ({
       clock_time_get(_clockId: number, _precision: bigint, resultPtr: number) {
@@ -212,6 +227,13 @@ export async function createObjectCodeRunner(
       },
     }),
   });
+
+  function dropRejection(identity: number): void {
+    const rejection = rejections.get(identity);
+    rejections.delete(identity);
+    rejection?.promise.dispose();
+    rejection?.reason.dispose();
+  }
 
   const requireHost = (): ObjectCodeHost => {
     if (!host) throw new Error("Object Code runner is not initialized");
@@ -245,9 +267,16 @@ export async function createObjectCodeRunner(
       getFilename,
       chargeWork,
     );
+    const missionStarted = vm.newString(MISSION_STARTED);
     try {
-      bridge = vm.callFunction(bootstrapFn, vm.undefined, hostObj);
+      bridge = vm.callFunction(
+        bootstrapFn,
+        vm.undefined,
+        hostObj,
+        missionStarted,
+      );
     } finally {
+      missionStarted.dispose();
       hostObj.dispose();
       bootstrapFn.dispose();
     }
@@ -259,6 +288,30 @@ export async function createObjectCodeRunner(
       return vm.callFunction(fn, bridge, ...args);
     } finally {
       fn.dispose();
+    }
+  }
+
+  /**
+   * Empties the queue of promise reactions without running any Object Code. After a stop, what is left
+   * there belongs to the stopped object and would otherwise run in the turn of the next one. With a
+   * stack this small, every call of a function fails before its first line.
+   */
+  function discardJobs(): void {
+    discardingJobs = true;
+    vm["exports"].qjs_set_max_stack_size(1);
+    try {
+      for (;;) {
+        try {
+          vm.executePendingJobs();
+          return;
+        } catch (error) {
+          if (!(error instanceof JSException)) throw error;
+          error.dispose();
+        }
+      }
+    } finally {
+      vm["exports"].qjs_set_max_stack_size(DEFAULT_STACK_SIZE);
+      discardingJobs = false;
     }
   }
 
@@ -274,39 +327,67 @@ export async function createObjectCodeRunner(
     vm.runGC();
   }
 
-  function handleGuestException(objectId: string, error: unknown): void {
-    if (error instanceof JSException) {
-      const fatal = isFatalResourceError(error);
-      const line = extractLineFromStack(
-        error.stack ?? "",
-        getFilename(objectId),
-      );
-      const text = `${error.name}: ${error.message}`;
-      error.dispose();
-      if (fatal) {
-        disableInVm(objectId);
-      }
-      requireHost().reportError(objectId, text, {
-        ...(line !== undefined ? { line } : {}),
-        ...(fatal ? { disable: true } : {}),
-      });
-      return;
+  /** Logs what went wrong, and returns whether the object had to be switched off for it. */
+  function handleGuestException(objectId: string, error: unknown): boolean {
+    if (!(error instanceof JSException)) {
+      const text = error instanceof Error ? error.message : String(error);
+      requireHost().reportError(objectId, text);
+      return false;
     }
-    const text = error instanceof Error ? error.message : String(error);
-    requireHost().reportError(objectId, text);
+    // Endless loops, used-up memory and texts that are too long: Object Code cannot catch these.
+    const fatal = vm["isInterrupt"](error);
+    const line = extractLineFromStack(error.stack ?? "", getFilename(objectId));
+    const text = `${error.name}: ${error.message}`;
+    error.dispose();
+    if (fatal) {
+      interruptBudgetEnabled = false;
+      discardJobs();
+      disableInVm(objectId);
+    }
+    requireHost().reportError(objectId, text, {
+      ...(line !== undefined ? { line } : {}),
+      ...(fatal ? { disable: true } : {}),
+    });
+    return fatal;
   }
 
+  /** Reports failed promises that nobody handled, such as of an async function called without await. */
+  function reportRejections(objectId: string): void {
+    for (const [identity, { reason }] of rejections) {
+      const idHandle = vm.newString(objectId);
+      try {
+        callBridge("reportRejection", idHandle, reason).dispose();
+      } finally {
+        idHandle.dispose();
+        dropRejection(identity);
+      }
+    }
+  }
+
+  /** Runs code of one object and everything that follows from it, within one limit. */
   function runWithBudget(objectId: string, action: () => void): void {
     interruptCount = 0;
     workRemainder = 0;
     interruptBudgetEnabled = true;
+    const phases = [
+      action,
+      () => void vm.executePendingJobs(),
+      () => reportRejections(objectId),
+    ];
     try {
-      action();
-      vm.executePendingJobs();
-    } catch (error) {
-      handleGuestException(objectId, error);
+      for (let phase = 0; phase < phases.length;) {
+        try {
+          phases[phase]!();
+          phase += 1;
+        } catch (error) {
+          if (handleGuestException(objectId, error)) break;
+          // The action has failed for good; the other phases go on with what is left.
+          if (phase === 0) phase = 1;
+        }
+      }
     } finally {
       interruptBudgetEnabled = false;
+      for (const identity of rejections.keys()) dropRejection(identity);
       callBridge("clearActiveContext").dispose();
     }
   }
@@ -334,21 +415,27 @@ export async function createObjectCodeRunner(
     definitionId: string,
     code: readonly string[],
     objectId: string,
-  ): CompiledDefinition | undefined {
+  ): JSValueHandle | undefined {
     const existing = compiledDefinitions.get(definitionId);
     if (existing) return existing;
 
     const filename = filenameForDefinition(definitionId);
-    const wrapped = `(function(self, on, wait, behave, log, MISSION_STARTED) {"use strict";\n${code.join("\n")}\n})`;
-    try {
-      const fn = vm.evalCode(wrapped, filename);
-      const entry: CompiledDefinition = { fn, filename };
-      compiledDefinitions.set(definitionId, entry);
-      return entry;
-    } catch (error) {
-      handleGuestException(objectId, error);
-      return undefined;
-    }
+    const body = `(self, on, wait, behave, log, MISSION_STARTED) {"use strict";\n${code.join("\n")}\n}`;
+    runWithBudget(objectId, () => {
+      // Code that closes its function too early, as in `}); …; (function () {`, would run while it is
+      // compiled. What may follow a method differs from what may follow a function in brackets, so
+      // such code does not compile here, where nothing runs yet.
+      vm.evalCode(
+        `({ code${body} })`,
+        filename,
+        EvalFlags.COMPILE_ONLY,
+      ).dispose();
+      compiledDefinitions.set(
+        definitionId,
+        vm.evalCode(`(function ${body})`, filename),
+      );
+    });
+    return compiledDefinitions.get(definitionId);
   }
 
   return {
@@ -376,7 +463,7 @@ export async function createObjectCodeRunner(
               "initializeObject",
               idHandle,
               partsHandle,
-              compiled.fn,
+              compiled,
             ).dispose();
           });
           drainPendingRoutines();
@@ -387,16 +474,16 @@ export async function createObjectCodeRunner(
       }
     },
 
-    dispatchEvent(objectId, eventName, sender, values) {
+    dispatchObjectEvent(objectId, name, sender, values) {
       if (disposed) return;
       const idHandle = vm.newString(objectId);
-      const nameHandle = vm.newString(eventName);
+      const nameHandle = vm.newString(name);
       const senderHandle = sender === null ? vm.null : vm.newString(sender);
       const valuesHandle = vm.hostToHandle(values);
       try {
         runWithBudget(objectId, () => {
           callBridge(
-            "dispatchEvent",
+            "dispatchObjectEvent",
             idHandle,
             nameHandle,
             senderHandle,
@@ -412,7 +499,7 @@ export async function createObjectCodeRunner(
       }
     },
 
-    resumeWait(waitId, objectId, routineId, value) {
+    resumeWait({ waitId, objectId, routineId }: Waiter, value) {
       if (disposed) return;
       const waitIdHandle = vm.newNumber(waitId);
       const objectIdHandle = vm.newString(objectId);
@@ -455,9 +542,7 @@ export async function createObjectCodeRunner(
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const entry of compiledDefinitions.values()) {
-        entry.fn.dispose();
-      }
+      for (const fn of compiledDefinitions.values()) fn.dispose();
       compiledDefinitions.clear();
       bridge.dispose();
       vm.dispose();

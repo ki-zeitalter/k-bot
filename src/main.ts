@@ -17,7 +17,6 @@ import {
   createStepClock,
   type LogEntry,
   type Mission,
-  type ObjectCodeRunner,
   type SimulationEvent,
   type SimulationState,
 } from "./simulation/index.ts";
@@ -52,43 +51,14 @@ let rendering: Rendering | undefined;
 let sound: Sound | undefined;
 let activeMission: ActiveMission | undefined;
 let activeLoad = 0;
+/** The value of `activeLoad` for which the current run started; differs while another is prepared. */
+let startedLoad = 0;
 let rafId: number | undefined;
 let creditsOpen = false;
 let persistedMuted = false;
 let previous: number | undefined;
 let previousState: SimulationState | undefined;
 let paused = false;
-let spareCodeRunner: ObjectCodeRunner | undefined;
-let spareToken = 0;
-
-function clearSpareCodeRunner() {
-  spareToken += 1;
-  spareCodeRunner?.dispose();
-  spareCodeRunner = undefined;
-}
-
-function warmSpareCodeRunner(wasm: WebAssembly.Module) {
-  clearSpareCodeRunner();
-  const token = spareToken;
-  void createObjectCodeRunner(wasm).then(
-    (created) => {
-      if (token !== spareToken) {
-        created.dispose();
-        return;
-      }
-      spareCodeRunner = created;
-    },
-    (error) => {
-      console.error("Failed to prepare Object Code runner:", error);
-    },
-  );
-}
-
-function takeSpareCodeRunner(): ObjectCodeRunner | undefined {
-  const ready = spareCodeRunner;
-  spareCodeRunner = undefined;
-  return ready;
-}
 
 function logMistakes(entries: readonly LogEntry[]) {
   for (const entry of entries) {
@@ -119,7 +89,6 @@ function stopLoop() {
 
 function stopActiveRun() {
   stopLoop();
-  clearSpareCodeRunner();
   runner.stop();
   previousState = undefined;
   rendering?.unmount();
@@ -130,16 +99,20 @@ function stopActiveRun() {
   }
 }
 
+function stepOnce(): readonly SimulationEvent[] {
+  previousState = runner.state;
+  const result = runner.step(input.read());
+  logMistakes(result.log);
+  return result.events;
+}
+
 function advance(steps: number) {
   if (!runner.running || !rendering || !sound) {
     throw new Error("No Mission is currently playing");
   }
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
-    previousState = runner.state;
-    const result = runner.step(input.read());
-    events.push(...result.events);
-    logMistakes(result.log);
+    events.push(...stepOnce());
   }
   rendering.draw(runner.state);
   sound.update(runner.state, events);
@@ -150,10 +123,7 @@ function stepWithinBudget(steps: number): SimulationEvent[] {
   const startedAt = performance.now();
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
-    previousState = runner.state;
-    const result = runner.step(input.read());
-    events.push(...result.events);
-    logMistakes(result.log);
+    events.push(...stepOnce());
     if (i + 1 < steps && performance.now() - startedAt >= MAX_FRAME_STEP_MS) {
       break;
     }
@@ -182,16 +152,9 @@ function frame(now: number) {
   rafId = requestAnimationFrame(frame);
 }
 
-async function beginRun(
-  loaded: ActiveMission,
-  seed: number | undefined,
-  precreatedRunner?: ObjectCodeRunner,
-) {
+async function beginRun(loaded: ActiveMission, seed: number | undefined) {
   const token = activeLoad;
-  const codeRunner =
-    precreatedRunner ??
-    takeSpareCodeRunner() ??
-    (await createObjectCodeRunner(loaded.wasm));
+  const codeRunner = await createObjectCodeRunner(loaded.wasm);
   if (token !== activeLoad) {
     codeRunner.dispose();
     return;
@@ -206,7 +169,6 @@ async function beginRun(
     codeRunner,
   });
   logMistakes(runner.log);
-  warmSpareCodeRunner(loaded.wasm);
 
   rendering ??= createRendering(canvas);
   rendering.mount(runner.state, loaded.models);
@@ -222,6 +184,7 @@ async function beginRun(
   );
 
   view = "playing";
+  startedLoad = token;
   previousState = runner.state;
   pageUi.showPlaying(loaded.mission);
   rendering.draw(runner.state);
@@ -248,11 +211,7 @@ async function startMission(
     loadMissionSounds(used.sounds, assetCatalog),
     loadBrowserQuickJsWasm(),
   ]);
-  const initialRunner = await createObjectCodeRunner(wasm);
-  if (token !== activeLoad) {
-    initialRunner.dispose();
-    return;
-  }
+  if (token !== activeLoad) return;
 
   activeMission = {
     mission,
@@ -261,12 +220,14 @@ async function startMission(
     sounds: loadedSounds.sounds,
     wasm,
   };
-  await beginRun(activeMission, seed, initialRunner);
+  await beginRun(activeMission, seed);
 }
 
 function restartMission() {
   if (!activeMission) return;
   if (sound) persistedMuted = sound.muted;
+  // A second click while the interpreter is being created replaces the first.
+  activeLoad += 1;
   void beginRun(activeMission, undefined);
 }
 
@@ -327,7 +288,7 @@ if (import.meta.env.MODE !== "production") {
   paused = new URLSearchParams(location.search).has("paused");
   window.testHook = {
     get ready() {
-      return view === "playing";
+      return view === "playing" && startedLoad === activeLoad;
     },
     get view() {
       return view;

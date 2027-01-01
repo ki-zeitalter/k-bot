@@ -1117,7 +1117,7 @@ test("endless loops, huge sorts, spread loops and out-of-memory switch off only 
       oomHog: doorDefinition([
         "on(MISSION_STARTED, () => {",
         "  const chunks = [];",
-        '  while (true) chunks.push("x".repeat(1024 * 1024));',
+        "  while (true) chunks.push([1, 2, 3]);",
         "});",
       ]),
       survivor: doorDefinition([
@@ -1152,6 +1152,9 @@ test("endless loops, huge sorts, spread loops and out-of-memory switch off only 
     expect(errors.some((e) => e.object === offender)).toBe(true);
     expect(runner.state.disabledObjects).toContain(offender);
   }
+  expect(errors.find((e) => e.object === "oom-1")?.text).toMatch(
+    /out of memory/,
+  );
   expect(runner.state.disabledObjects).not.toContain("ok-1");
   expect(
     runner.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
@@ -1266,4 +1269,276 @@ test("the built-in Automatic door Mission opens and closes its door in Node with
   expect(
     runner.log.filter((e) => e.kind === "code").map((e) => e.text),
   ).toEqual(["Door opened", "Door closed"]);
+});
+
+/** Runs one object for each piece of Object Code, named "o-0", "o-1" and so on, in this order. */
+async function runObjectCode(codes: string[][], steps: number) {
+  const runner = await startRunner(
+    makeMission({
+      definitions: Object.fromEntries(
+        codes.map((code, index) => [
+          `d-${index}`,
+          doorDefinition(code, { x: 0, y: 0, z: 0 }),
+        ]),
+      ),
+      extraObjects: codes.map((_code, index) => ({
+        id: `o-${index}`,
+        definition: `d-${index}`,
+        position: { x: index, y: 0, z: 0 },
+      })),
+    }),
+  );
+  advance(runner, steps, IDLE);
+  const texts = (kind: string, object: string) =>
+    runner.log
+      .filter((e) => e.kind === kind && e.object === object)
+      .map((e) => e.text);
+  return { runner, texts };
+}
+
+const onStart = (...lines: string[]) => [
+  "on(MISSION_STARTED, async () => {",
+  ...lines,
+  "});",
+];
+
+const BYSTANDER = onStart(
+  'log("started");',
+  "await wait(0);",
+  'log("went on");',
+);
+
+test.each([
+  ["Array.prototype.with", "list.with(0, 1)"],
+  ["Array.prototype.unshift", "list.unshift(1); list.shift()"],
+  ["Array.prototype.flat", "[list, list].flat()"],
+  ["a typed array from a list", "new Uint8Array(list)"],
+  ["an empty typed array", "new Uint8Array(100000)"],
+  [
+    "Object.getOwnPropertyDescriptors",
+    "Object.getOwnPropertyDescriptors(list)",
+  ],
+  ["Object.isFrozen", "Object.isFrozen(Object.freeze(list.slice()))"],
+  ["Reflect.ownKeys", "Reflect.ownKeys(list)"],
+  ["Math.max.apply", "Math.max.apply(null, list)"],
+  ["JSON.stringify of what it leaves out", "JSON.stringify({ hidden })"],
+  ["String.prototype.normalize", "text.normalize()"],
+  ["String.prototype.toLocaleUpperCase", "text.toLocaleUpperCase()"],
+  ["String.prototype.startsWith", "text.startsWith(text)"],
+  ["String.prototype.trimLeft", "text.trimLeft()"],
+  ["encodeURIComponent", "encodeURIComponent(text)"],
+  ["Number", "Number(text)"],
+  ["log", "log(text)"],
+])("an endless loop around %s is stopped", async (_name, call) => {
+  const { runner, texts } = await runObjectCode(
+    [
+      onStart(
+        "const list = [];",
+        "for (let i = 0; i < 50000; i++) list.push(i);",
+        "const hidden = {};",
+        "for (let i = 0; i < 5000; i++) hidden[`key${i}`] = undefined;",
+        'const text = "1".repeat(50000);',
+        `while (true) { ${call}; }`,
+      ),
+      BYSTANDER,
+    ],
+    2,
+  );
+  expect(texts("error", "o-0")).toEqual(["InternalError: interrupted"]);
+  expect(runner.state.disabledObjects).toEqual(["o-0"]);
+  expect(texts("code", "o-1")).toEqual(["started", "went on"]);
+});
+
+test("counting built-in functions still behave as usual, and ordinary work on lists and texts is not stopped", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      onStart(
+        "const list = Array.from({ length: 1000 }, (_, i) => i);",
+        "class Queue extends Array {}",
+        "const queue = Queue.from(list);",
+        "let sum = 0;",
+        "while (queue.length > 0) sum += queue.shift();",
+        "log(sum, queue instanceof Queue, [].constructor === Array);",
+        'const text = "lorem ipsum ".repeat(100);',
+        'log(text.replace(/o/g, "0").split(" ").length, text.match(/i/g).length);',
+        "log([[1, [2]]].flat(Infinity), new Uint8Array([1, 2]).map((x) => x * 2).join());",
+        'log(JSON.stringify({ a: [1], f() {} }), JSON.stringify({ a: 1, b: 2 }, ["a"]));',
+        'log(Number("12"), new RegExp("a+").exec("baa")[0], Math.max(...list));',
+      ),
+    ],
+    1,
+  );
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+  expect(texts("code", "o-0")).toEqual([
+    "499500 true true",
+    "201 100",
+    "[1,2] 2,4",
+    '{"a":[1]} {"a":1}',
+    "12 aa 999",
+  ]);
+});
+
+test("a text that grows without end switches its object off, even if the code tries to catch it", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      onStart(
+        'let text = "x".repeat(1000);',
+        "try { while (true) text += text; } catch { log('caught'); }",
+      ),
+      BYSTANDER,
+    ],
+    2,
+  );
+  expect(texts("error", "o-0")).toEqual(["InternalError: string too long"]);
+  expect(texts("code", "o-0")).toEqual([]);
+  expect(runner.state.disabledObjects).toEqual(["o-0"]);
+  expect(texts("code", "o-1")).toEqual(["started", "went on"]);
+});
+
+test("what a stopped object leaves behind never runs in the turn of the next one", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      onStart(
+        "for (let i = 0; i < 2; i++) Promise.resolve().then(() => { while (true) {} });",
+      ),
+      onStart(
+        "const fork = () => { Promise.resolve().then(fork); Promise.resolve().then(fork); };",
+        "fork();",
+      ),
+      BYSTANDER,
+    ],
+    2,
+  );
+  expect(runner.state.disabledObjects).toEqual(["o-0", "o-1"]);
+  expect(texts("error", "o-2")).toEqual([]);
+  expect(texts("code", "o-2")).toEqual(["started", "went on"]);
+});
+
+test.each([
+  ["a closed bracket", "}); while (true) {} (function () {"],
+  ["a comma", "}, (() => { while (true) {} })(), function () {"],
+  ["a property", "}[(() => { while (true) {} })()] = function () {"],
+])(
+  "code that closes its own function with %s does not run while it is compiled",
+  async (_name, line) => {
+    const { runner, texts } = await runObjectCode([[line], BYSTANDER], 2);
+    expect(texts("error", "o-0")).toEqual([
+      expect.stringMatching(/^SyntaxError: /),
+    ]);
+    expect(runner.state.disabledObjects).toEqual([]);
+    expect(texts("code", "o-1")).toEqual(["started", "went on"]);
+  },
+);
+
+test("the hidden prototypes of iterators are frozen for all objects", async () => {
+  const { texts } = await runObjectCode(
+    [
+      [
+        "const samples = {",
+        "  helper: [1].values().map((x) => x),",
+        "  wrapped: Iterator.from({ next() {} }),",
+        "  concatenated: Iterator.concat([1]),",
+        "  zipped: Iterator.zip([[1]]),",
+        "  list: [1].values(),",
+        '  text: "a"[Symbol.iterator](),',
+        "  map: new Map().values(),",
+        "  set: new Set().values(),",
+        '  matches: "a".matchAll(/a/g),',
+        "};",
+        "for (const [name, sample] of Object.entries(samples)) {",
+        "  const prototype = Object.getPrototypeOf(sample);",
+        "  if (!Object.isFrozen(prototype)) log(name);",
+        "  try { prototype.next = () => ({ done: true }); } catch {}",
+        "}",
+      ],
+      onStart("log([1, 2].values().map((x) => x).toArray().length);"),
+    ],
+    1,
+  );
+  expect(texts("code", "o-0")).toEqual([]);
+  expect(texts("code", "o-1")).toEqual(["2"]);
+});
+
+test("a mistake in an async function called without await is logged with its line, and a caught one is not", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      [
+        "async function open(text) {",
+        "  await wait(0);",
+        "  throw new Error(text);",
+        "}",
+        "on(MISSION_STARTED, async () => {",
+        '  open("lost");',
+        '  try { await open("caught"); } catch (error) { log(error.message); }',
+        '  await open("later").catch((error) => log(error.message));',
+        "});",
+      ],
+    ],
+    4,
+  );
+  expect(runner.log.filter((e) => e.kind === "error")).toMatchObject([
+    { object: "o-0", line: 3, text: "Error: lost" },
+  ]);
+  expect(texts("code", "o-0")).toEqual(["caught", "later"]);
+  expect(runner.state.disabledObjects).toEqual([]);
+});
+
+test("behave also ends a Routine that waits for a promise of other code", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      [
+        "let release;",
+        "const gate = new Promise((resolve) => { release = resolve; });",
+        "on(MISSION_STARTED, async () => {",
+        "  behave(async () => {",
+        "    await gate;",
+        '    log("first went on");',
+        "    await wait(0.1);",
+        '    log("first should have ended");',
+        "    await self.parts.leaf.moveTo({ x: 5 }, 0);",
+        "  });",
+        "  await wait(0);",
+        "  release();",
+        "  await wait(0.05);",
+        '  log("handler keeps its own waits");',
+        '  behave(async () => { await wait(0.2); log("second done"); });',
+        "});",
+      ],
+    ],
+    60,
+  );
+  expect(texts("code", "o-0")).toEqual([
+    "first went on",
+    "handler keeps its own waits",
+    "second done",
+  ]);
+  expect(runner.state.objects.at(-1)?.parts["leaf"]?.position.x).toBe(0);
+});
+
+test("a Routine that has ended can no longer wait, move Parts, log or start another Routine", async () => {
+  const { runner, texts } = await runObjectCode(
+    [
+      [
+        "let release;",
+        "const gate = new Promise((resolve) => { release = resolve; });",
+        "on(MISSION_STARTED, async () => {",
+        "  behave(async () => {",
+        "    await gate;",
+        '    log("ended");',
+        '    behave(() => log("started by an ended Routine"));',
+        "  });",
+        "  await wait(0);",
+        "  behave(async () => {",
+        '    behave(async () => { await wait(0.1); log("last"); });',
+        "    await self.parts.leaf.moveTo({ x: 5 }, 0);",
+        "  });",
+        "  await wait(0);",
+        "  release();",
+        "});",
+      ],
+    ],
+    30,
+  );
+  expect(texts("code", "o-0")).toEqual(["last"]);
+  expect(runner.state.objects.at(-1)?.parts["leaf"]?.position.x).toBe(0);
 });

@@ -1,13 +1,17 @@
 /**
  * Bootstrap source evaluated once inside a fresh QuickJS VM.
  *
- * It wires Math.random to the Simulation's PRNG, charges work proportional to length on built-in
- * functions and iterators (ADR 0013), applies the override-mistake accessor fix so subclasses such
- * as custom Errors still work after freezing, deep-freezes globalThis and all built-ins, and
- * returns a private closure-backed bridge held only by the host.
+ * It wires Math.random to the Simulation's PRNG, makes built-in functions count the length of what
+ * they go through (ADR 0013), keeps track of the Routine that waiting code belongs to, applies the
+ * override-mistake accessor fix so subclasses such as custom Errors still work after freezing,
+ * deep-freezes globalThis and all built-ins, and returns a private closure-backed bridge held only
+ * by the host.
+ *
+ * Operators and syntax cannot be made to count: a loop around `+text`, `a === b`, `{ ...list }` or
+ * `for (const key in list)` with very long texts or lists counts only its own rounds.
  */
 export const SANDBOX_BOOTSTRAP = `
-(function bootstrap(host) {
+(function bootstrap(host, MISSION_STARTED) {
   "use strict";
 
   const origFreeze = Object.freeze;
@@ -15,9 +19,12 @@ export const SANDBOX_BOOTSTRAP = `
   const origGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   const origGetPrototypeOf = Object.getPrototypeOf;
   const origOwnKeys = Reflect.ownKeys;
+  const origApply = Reflect.apply;
+  const origConstruct = Reflect.construct;
+  const origNumber = Number;
+  const origProxy = Proxy;
   const origIsArray = Array.isArray;
   const origIsFinite = Number.isFinite;
-  const origKeys = Object.keys;
   const origObjectAssign = Object.assign;
   const origArraySlice = Array.prototype.slice;
   const origMap = Map;
@@ -26,7 +33,6 @@ export const SANDBOX_BOOTSTRAP = `
   const origError = Error;
   const origTypeError = TypeError;
   const origJsonStringify = JSON.stringify;
-  const origFunctionApply = Function.prototype.apply;
   const origHasOwn = Object.hasOwn;
 
   const mapGet = origMap.prototype.get;
@@ -46,7 +52,9 @@ export const SANDBOX_BOOTSTRAP = `
     configurable: false,
   });
 
-  // 2. Charge work proportional to input length on built-in functions and iterators (ADR 0013).
+  // 2. Charge work proportional to length on built-in functions and iterators (ADR 0013).
+  // Every built-in function counts unless it is listed as constant-time, so that one that is
+  // forgotten, or new in an update of the interpreter, counts too much instead of not at all.
   function charge(amount) {
     if (typeof amount === "number" && amount > 0 && host.chargeWork(amount)) {
       // Trigger QuickJS's native uncatchable interrupt immediately before running the built-in.
@@ -54,134 +62,330 @@ export const SANDBOX_BOOTSTRAP = `
     }
   }
 
-  function wrapMethod(target, key, measure) {
+  function positive(value) {
+    const number = typeof value === "number" ? value : origNumber(value);
+    return number > 0 ? number : 0;
+  }
+
+  /** Length of a text, list, Map, Set or buffer. 0 for anything else. */
+  function lengthOf(value) {
+    if (typeof value === "string") return value.length;
+    if (value === null || typeof value !== "object") return 0;
+    if (value.length !== undefined) return positive(value.length);
+    if (value.size !== undefined) return positive(value.size);
+    return positive(value.byteLength);
+  }
+
+  function keyCount(value) {
+    return value !== null && typeof value === "object" ? origOwnKeys(value).length : 0;
+  }
+
+  function argumentLengths(args) {
+    let total = args.length;
+    for (let i = 0; i < args.length; i++) total += lengthOf(args[i]);
+    return total;
+  }
+
+  function measureAll(self, args) {
+    return lengthOf(self) + argumentLengths(args);
+  }
+
+  /** Lists inside the list, down to the depth that flat() goes. */
+  function nestedLength(list, depth) {
+    const length = lengthOf(list);
+    charge(length);
+    if (!(depth > 0)) return;
+    for (let i = 0; i < length; i++) {
+      if (origIsArray(list[i])) nestedLength(list[i], depth - 1);
+    }
+  }
+
+  // Moving the elements of a list by one place is so fast that one element counts as one round of a
+  // loop. Everywhere else it counts as about ten.
+  const measureShift = (self, args) => lengthOf(self) / 10 + args.length;
+  const measureFirstKeys = (_self, args) => keyCount(args[0]);
+  const measureSecondKeys = (_self, args) => keyCount(args[1]);
+  const measureFirst = (_self, args) => lengthOf(args[0]);
+  const measurePad = (self, args) => Math.max(lengthOf(self), positive(args[0]));
+
+  const wrappers = new origMap();
+  function wrapFunction(orig, measure) {
+    const known = mapGet.call(wrappers, orig);
+    if (known) return known;
+    // A method, unlike a function, cannot be called with "new".
+    const { wrapped } = {
+      wrapped() {
+        const before = measure(this, arguments);
+        charge(before);
+        const result = origApply(orig, this, arguments);
+        // The result can be longer than what went in, as with flat() or join().
+        if (typeof result === "string" || origIsArray(result)) {
+          charge(result.length - (before || 0));
+        }
+        return result;
+      },
+    };
+    mapSet.call(wrappers, orig, wrapped);
+    return wrapped;
+  }
+
+  function replaceValue(target, key, value) {
     const desc = origGetOwnPropertyDescriptor(target, key);
-    if (!desc || typeof desc.value !== "function" || !desc.configurable) return;
-    const orig = desc.value;
     origDefineProperty(target, key, {
       writable: desc.writable,
       enumerable: desc.enumerable,
       configurable: desc.configurable,
-      value: function wrappedMethod() {
-        charge(measure(this, arguments));
-        return origFunctionApply.call(orig, this, arguments);
+      value,
+    });
+  }
+
+  /** Makes all functions of an object count, except constructors and those named as constant-time. */
+  function wrapAll(target, constantTime, special) {
+    const keys = origOwnKeys(target);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (key === "constructor" || constantTime.includes(key)) continue;
+      const desc = origGetOwnPropertyDescriptor(target, key);
+      if (typeof desc.value !== "function" || !desc.configurable) continue;
+      if (origHasOwn(desc.value, "prototype")) continue;
+      const measure =
+        special && origHasOwn(special, key) ? special[key] : measureAll;
+      replaceValue(target, key, wrapFunction(desc.value, measure));
+    }
+  }
+
+  const typedArray = origGetPrototypeOf(Uint8Array);
+  const typedArrayProto = typedArray.prototype;
+  const typedArrays = [
+    Uint8ClampedArray, Int8Array, Uint8Array, Int16Array, Uint16Array,
+    Int32Array, Uint32Array, BigInt64Array, BigUint64Array, Float16Array,
+    Float32Array, Float64Array,
+  ];
+  // Looked up before anything is wrapped, because they are built with wrapped functions.
+  const functionConstructors = [
+    Function,
+    origGetPrototypeOf(async function () {}).constructor,
+    origGetPrototypeOf(function* () {}).constructor,
+    origGetPrototypeOf(async function* () {}).constructor,
+  ];
+
+  /** Counts each value it visits, because some leave no trace in the result. */
+  function stringify(value, replacer, space) {
+    const replace =
+      typeof replacer === "function" || origIsArray(replacer)
+        ? replacer
+        : (_key, entry) => entry;
+    const result = origJsonStringify(value, replace, space);
+    const perObject = origIsArray(replacer) ? 1 + replacer.length : 1;
+    if (typeof result === "string") charge(result.length * perObject);
+    return result;
+  }
+
+  const origExec = RegExp.prototype.exec;
+  /** Counts only the piece of text searched, because replace() and others call it for each match. */
+  function exec(text) {
+    const from = this.global || this.sticky ? positive(this.lastIndex) : 0;
+    const match = origApply(origExec, this, [text]);
+    const to = match ? match.index + match[0].length : lengthOf(text);
+    charge(Math.max(1, to - from));
+    return match;
+  }
+
+  // The functions of Math, Promise, WeakMap, WeakSet, DataView and the like take constant time, or go
+  // through a list with its iterator, which counts. Endless calculations with BigInt cannot be
+  // counted anyway (ADR 0013).
+  wrapAll(globalThis, []);
+  wrapAll(Array, ["isArray"]);
+  wrapAll(Array.prototype, ["at", "push", "pop"], {
+    shift: measureShift,
+    unshift: measureShift,
+    flat(self, args) {
+      nestedLength(self, args[0] === undefined ? 1 : positive(args[0]));
+      return 0;
+    },
+  });
+  wrapAll(typedArray, []);
+  wrapAll(typedArrayProto, ["at", "subarray"]);
+  for (let i = 0; i < typedArrays.length; i++) {
+    wrapAll(typedArrays[i], []);
+    wrapAll(typedArrays[i].prototype, []);
+  }
+  wrapAll(ArrayBuffer, ["isView"]);
+  wrapAll(ArrayBuffer.prototype, []);
+  wrapAll(SharedArrayBuffer.prototype, []);
+  wrapAll(String, []);
+  wrapAll(
+    String.prototype,
+    ["at", "charAt", "charCodeAt", "codePointAt", "toString", "valueOf"],
+    {
+      startsWith: measureFirst,
+      endsWith: measureFirst,
+      repeat: (self, args) => Math.max(1, lengthOf(self)) * positive(args[0]),
+      padStart: measurePad,
+      padEnd: measurePad,
+    },
+  );
+  wrapAll(Symbol, []);
+  wrapAll(origNumber, ["isNaN", "isFinite", "isInteger", "isSafeInteger"]);
+  wrapAll(RegExp, []);
+  replaceValue(RegExp.prototype, "exec", { exec }.exec);
+  // test() calls exec(), which counts.
+  wrapAll(RegExp.prototype, ["exec", "test"]);
+  const mapConstantTime = [
+    "get", "set", "has", "add", "delete", "getOrInsert", "getOrInsertComputed",
+  ];
+  wrapAll(origMap, []);
+  wrapAll(origMap.prototype, mapConstantTime);
+  wrapAll(origSet.prototype, mapConstantTime);
+  wrapAll(Iterator.prototype, [Symbol.iterator]);
+  wrapAll(Function.prototype, ["call", "bind"]);
+  wrapAll(Reflect, [
+    "defineProperty", "deleteProperty", "get", "getOwnPropertyDescriptor",
+    "getPrototypeOf", "has", "isExtensible", "preventExtensions", "set",
+    "setPrototypeOf",
+  ], { ownKeys: measureFirstKeys });
+  wrapAll(
+    Object,
+    [
+      "is", "hasOwn", "getPrototypeOf", "setPrototypeOf", "defineProperty",
+      "getOwnPropertyDescriptor", "isExtensible", "preventExtensions",
+    ],
+    {
+      keys: measureFirstKeys,
+      values: measureFirstKeys,
+      entries: measureFirstKeys,
+      getOwnPropertyNames: measureFirstKeys,
+      getOwnPropertySymbols: measureFirstKeys,
+      getOwnPropertyDescriptors: measureFirstKeys,
+      seal: measureFirstKeys,
+      freeze: measureFirstKeys,
+      isSealed: measureFirstKeys,
+      isFrozen: measureFirstKeys,
+      create: measureSecondKeys,
+      defineProperties: measureSecondKeys,
+      assign(_self, args) {
+        let total = args.length;
+        for (let i = 1; i < args.length; i++) total += keyCount(args[i]);
+        return total;
+      },
+    },
+  );
+  replaceValue(JSON, "stringify", { stringify }.stringify);
+  wrapAll(JSON, ["stringify", "isRawJSON"]);
+
+  // Constructors that fill memory or read a text. Map, Set and others use the iterator of the list.
+  function measureConstructor(args) {
+    const first = args[0];
+    return typeof first === "number" ? positive(first) : argumentLengths(args);
+  }
+  function countConstructor(orig, measure) {
+    const counting = new origProxy(orig, {
+      apply(target, self, args) {
+        charge(measure(args));
+        return origApply(target, self, args);
+      },
+      construct(target, args, newTarget) {
+        charge(measure(args));
+        return origConstruct(target, args, newTarget);
+      },
+    });
+    replaceValue(orig.prototype, "constructor", counting);
+    if (origHasOwn(globalThis, orig.name)) {
+      replaceValue(globalThis, orig.name, counting);
+    }
+    return counting;
+  }
+  const counted = [Array, ArrayBuffer, SharedArrayBuffer].concat(typedArrays);
+  const countedConstructors = new origSet();
+  for (let i = 0; i < counted.length; i++) {
+    setAdd.call(countedConstructors, countConstructor(counted[i], measureConstructor));
+  }
+  const readers = [origNumber, BigInt, RegExp].concat(functionConstructors);
+  for (let i = 0; i < readers.length; i++) {
+    countConstructor(readers[i], argumentLengths);
+  }
+  // Functions such as map() create their result with the constructor of the list. They have counted
+  // already, so they get the original one, which "undefined" stands for.
+  const withSpecies = [counted[0], ArrayBuffer, typedArray];
+  for (let i = 0; i < withSpecies.length; i++) {
+    origDefineProperty(withSpecies[i], Symbol.species, {
+      configurable: true,
+      get() {
+        return setHas.call(countedConstructors, this) ? undefined : this;
       },
     });
   }
 
-  function lengthOf(value) {
-    if (value == null) return 0;
-    const len = Number(value.length);
-    return len > 0 ? len : 0;
+  // 2b. Waiting code goes on in the Routine in which it began to wait, whoever ends the waiting.
+  // The interpreter reads "constructor" of a promise exactly once when code awaits it, just before it
+  // registers the code to go on. A reaction registered there runs right before that code.
+  // Code that awaits something other than a promise stays in the Routine that ran last, which
+  // differs only if code of several Routines runs in the same turn.
+  const promiseProto = origPromise.prototype;
+  const origThen = promiseProto.then;
+  const origResolve = origPromise.resolve;
+  let activeEntry = null;
+  let activeRoutineId = null;
+  /** Whether the running code went on although its Routine has ended. */
+  let activeHasEnded = false;
+  let isOwnRead = false;
+
+  function isReplaced(routineId) {
+    return routineId !== null && activeEntry?.currentRoutineId !== routineId;
   }
 
-  function sizeOf(value) {
-    if (value == null) return 0;
-    const size = Number(value.size);
-    return size > 0 ? size : 0;
+  function enterRoutine(routineId) {
+    activeRoutineId = routineId;
+    activeHasEnded = isReplaced(routineId);
   }
 
-  const arrayMethods = [
-    "sort", "toSorted", "reverse", "toReversed", "fill", "copyWithin",
-    "splice", "toSpliced", "slice", "flat", "flatMap", "map", "filter",
-    "forEach", "reduce", "reduceRight", "every", "some", "find", "findIndex",
-    "findLast", "findLastIndex", "includes", "indexOf", "lastIndexOf",
-    "join", "toString", "toLocaleString", "entries", "keys", "values",
-  ];
-  for (let i = 0; i < arrayMethods.length; i++) {
-    wrapMethod(Array.prototype, arrayMethods[i], (self) => lengthOf(self));
-  }
-  wrapMethod(Array.prototype, Symbol.iterator, (self) => lengthOf(self));
-  wrapMethod(Array.prototype, "concat", (self, args) => {
-    let total = lengthOf(self);
-    for (let i = 0; i < args.length; i++) {
-      total += origIsArray(args[i]) ? lengthOf(args[i]) : 1;
+  function withOwnRead(fn, self, args) {
+    isOwnRead = true;
+    try {
+      return origApply(fn, self, args);
+    } finally {
+      isOwnRead = false;
     }
-    return total;
-  });
-  wrapMethod(Array, "from", (_self, args) => {
-    const src = args[0];
-    return src == null ? 0 : Math.max(lengthOf(src), sizeOf(src));
-  });
-
-  const typedArrayProto = origGetPrototypeOf(Uint8Array.prototype);
-  const typedArrayMethods = [
-    "sort", "toSorted", "reverse", "toReversed", "fill", "copyWithin",
-    "set", "slice", "map", "filter", "forEach", "reduce", "reduceRight",
-    "every", "some", "find", "findIndex", "findLast", "findLastIndex",
-    "includes", "indexOf", "lastIndexOf", "join", "entries", "keys", "values",
-  ];
-  for (let i = 0; i < typedArrayMethods.length; i++) {
-    wrapMethod(typedArrayProto, typedArrayMethods[i], (self) => lengthOf(self));
   }
-  wrapMethod(typedArrayProto, Symbol.iterator, (self) => lengthOf(self));
 
-  const stringMethods = [
-    "split", "replace", "replaceAll", "match", "matchAll", "search",
-    "slice", "substring", "toLowerCase", "toUpperCase", "trim",
-    "trimStart", "trimEnd", "includes", "indexOf", "lastIndexOf",
-  ];
-  for (let i = 0; i < stringMethods.length; i++) {
-    wrapMethod(String.prototype, stringMethods[i], (self) => lengthOf(self));
+  function inSameRoutine(callback) {
+    if (typeof callback !== "function") return callback;
+    const routineId = activeRoutineId;
+    return (value) => {
+      enterRoutine(routineId);
+      return callback(value);
+    };
   }
-  wrapMethod(String.prototype, Symbol.iterator, (self) => lengthOf(self));
-  wrapMethod(String.prototype, "repeat", (self, args) => {
-    const count = Number(args[0]);
-    if (!origIsFinite(count) || count <= 0) return 0;
-    return Math.max(1, lengthOf(self)) * count;
-  });
-  wrapMethod(String.prototype, "padStart", (self, args) =>
-    Math.max(lengthOf(self), Number(args[0]) || 0),
-  );
-  wrapMethod(String.prototype, "padEnd", (self, args) =>
-    Math.max(lengthOf(self), Number(args[0]) || 0),
-  );
 
-  wrapMethod(RegExp.prototype, "exec", (_self, args) => lengthOf(args[0]));
-  wrapMethod(RegExp.prototype, "test", (_self, args) => lengthOf(args[0]));
+  replaceValue(promiseProto, "then", {
+    then(onFulfilled, onRejected) {
+      return withOwnRead(origThen, this, [
+        inSameRoutine(onFulfilled),
+        inSameRoutine(onRejected),
+      ]);
+    },
+  }.then);
+  replaceValue(origPromise, "resolve", {
+    resolve(value) {
+      return withOwnRead(origResolve, this, [value]);
+    },
+  }.resolve);
+  const origQueueMicrotask = queueMicrotask;
+  replaceValue(globalThis, "queueMicrotask", {
+    queueMicrotask(callback) {
+      return origQueueMicrotask(inSameRoutine(callback));
+    },
+  }.queueMicrotask);
 
-  const collectionMethods = ["forEach", "entries", "keys", "values"];
-  for (let i = 0; i < collectionMethods.length; i++) {
-    wrapMethod(origMap.prototype, collectionMethods[i], (self) => sizeOf(self));
-    wrapMethod(origSet.prototype, collectionMethods[i], (self) => sizeOf(self));
-  }
-  wrapMethod(origMap.prototype, Symbol.iterator, (self) => sizeOf(self));
-  wrapMethod(origSet.prototype, Symbol.iterator, (self) => sizeOf(self));
-
-  const objectScanMethods = [
-    "keys", "values", "entries", "getOwnPropertyNames", "getOwnPropertySymbols",
-  ];
-  for (let i = 0; i < objectScanMethods.length; i++) {
-    wrapMethod(Object, objectScanMethods[i], (_self, args) =>
-      args[0] != null && typeof args[0] === "object" ? origKeys(args[0]).length : 0,
-    );
-  }
-  wrapMethod(Object, "fromEntries", (_self, args) =>
-    args[0] == null ? 0 : Math.max(lengthOf(args[0]), sizeOf(args[0])),
-  );
-  wrapMethod(Object, "assign", (_self, args) => {
-    let total = 0;
-    for (let i = 1; i < args.length; i++) {
-      if (args[i] != null && typeof args[i] === "object") {
-        total += origKeys(args[i]).length;
-      }
+  function beforeAwait(promise) {
+    if (isOwnRead || promise === promiseProto) return;
+    const routineId = activeRoutineId;
+    const restore = () => enterRoutine(routineId);
+    try {
+      withOwnRead(origThen, promise, [restore, restore]);
+    } catch {
+      // Not a promise, only an object that inherits from one.
     }
-    return total;
-  });
-
-  wrapMethod(JSON, "parse", (_self, args) => lengthOf(args[0]));
-  const origStringifyDesc = origGetOwnPropertyDescriptor(JSON, "stringify");
-  if (origStringifyDesc && origStringifyDesc.configurable) {
-    origDefineProperty(JSON, "stringify", {
-      writable: false,
-      enumerable: false,
-      configurable: false,
-      value: function stringify(value, replacer, space) {
-        const result = origJsonStringify(value, replacer, space);
-        if (typeof result === "string") charge(result.length);
-        return result;
-      },
-    });
   }
 
   // 3. Apply override-mistake accessors before freezing (ADR 0013).
@@ -189,7 +393,7 @@ export const SANDBOX_BOOTSTRAP = `
     "constructor", "toString", "valueOf", "toLocaleString",
     "name", "message", "stack", "cause", "toJSON",
   ];
-  function enableOverrides(proto) {
+  function enableOverrides(proto, beforeRead) {
     if (!proto) return;
     for (let i = 0; i < overrideNames.length; i++) {
       const key = overrideNames[i];
@@ -200,6 +404,7 @@ export const SANDBOX_BOOTSTRAP = `
         enumerable: desc.enumerable,
         configurable: false,
         get() {
+          if (key === "constructor") beforeRead?.(this);
           return originalValue;
         },
         set(value) {
@@ -229,7 +434,6 @@ export const SANDBOX_BOOTSTRAP = `
     RegExp.prototype,
     origMap.prototype,
     origSet.prototype,
-    origPromise.prototype,
     origError.prototype,
     origTypeError.prototype,
     RangeError.prototype,
@@ -244,6 +448,7 @@ export const SANDBOX_BOOTSTRAP = `
   for (let i = 0; i < overridePrototypes.length; i++) {
     enableOverrides(overridePrototypes[i]);
   }
+  enableOverrides(promiseProto, beforeAwait);
 
   // 4. Deep-freeze globalThis and all reachable built-ins & hidden intrinsics.
   const visited = new origSet();
@@ -285,18 +490,19 @@ export const SANDBOX_BOOTSTRAP = `
     origGetPrototypeOf(new origMap()[Symbol.iterator]()),
     origGetPrototypeOf(new origSet()[Symbol.iterator]()),
     origGetPrototypeOf("".matchAll(/a/g)),
+    origGetPrototypeOf([].values().map((value) => value)),
+    origGetPrototypeOf(Iterator.from({ next() {} })),
+    origGetPrototypeOf(Iterator.concat([])),
+    origGetPrototypeOf(Iterator.zip([])),
   ];
   for (let i = 0; i < hiddenIntrinsics.length; i++) {
     deepFreeze(hiddenIntrinsics[i]);
   }
 
   // 5. Private per-Mission state & bridge (never reachable from globalThis).
-  const MISSION_STARTED = "mission started";
   const objects = new origMap();
   const pendingWaits = new origMap();
   const pendingRoutines = [];
-  let activeObjectId = null;
-  let activeRoutineId = null;
 
   function formatValue(value) {
     if (typeof value === "string") return value;
@@ -311,24 +517,29 @@ export const SANDBOX_BOOTSTRAP = `
       return String(value);
     }
     try {
-      return origJsonStringify(value);
+      return stringify(value);
     } catch {
       return String(value);
     }
   }
 
   function formatError(err) {
-    if (err && typeof err === "object") {
-      const name = typeof err.name === "string" ? err.name : "Error";
-      const message = typeof err.message === "string" ? err.message : String(err);
-      const stack = typeof err.stack === "string" ? err.stack : "";
-      return { text: name + ": " + message, stack };
+    try {
+      if (err && typeof err === "object") {
+        const name = typeof err.name === "string" ? err.name : "Error";
+        const message = typeof err.message === "string" ? err.message : String(err);
+        const stack = typeof err.stack === "string" ? err.stack : "";
+        return { text: name + ": " + message, stack };
+      }
+      return { text: String(err), stack: "" };
+    } catch {
+      return { text: "Error that cannot be shown as text", stack: "" };
     }
-    return { text: String(err), stack: "" };
   }
 
   function reportGuestError(objectId, err) {
     const info = formatError(err);
+    charge(info.text.length + info.stack.length);
     host.reportError(objectId, info.text, info.stack);
   }
 
@@ -336,6 +547,11 @@ export const SANDBOX_BOOTSTRAP = `
     return new origPromise((resolve) => {
       mapSet.call(pendingWaits, waitId, { objectId, resolve });
     });
+  }
+
+  /** What an ended Routine gets when it wants to wait: it never goes on. */
+  function waitForever() {
+    return new origPromise(() => {});
   }
 
   function validatePlace(place) {
@@ -371,11 +587,12 @@ export const SANDBOX_BOOTSTRAP = `
 
     function registerListener(name, handler, selfOnly) {
       if (typeof name !== "string" || name.length === 0) {
-        throw new origTypeError("Event name must be a non-empty string");
+        throw new origTypeError("The name of an Object Event must be a non-empty string");
       }
       if (typeof handler !== "function") {
-        throw new origTypeError("Event handler must be a function");
+        throw new origTypeError("The handler of an Object Event must be a function");
       }
+      if (activeHasEnded) return;
       listeners.push({ name, handler, selfOnly });
       host.registerListener(objectId, name, selfOnly);
     }
@@ -392,8 +609,8 @@ export const SANDBOX_BOOTSTRAP = `
       if (typeof seconds !== "number" || !origIsFinite(seconds)) {
         throw new origTypeError("wait expects a finite number of seconds");
       }
-      const routineId = activeObjectId === objectId ? activeRoutineId : null;
-      const waitId = host.startWait(objectId, routineId, seconds);
+      if (isReplaced(activeRoutineId)) return waitForever();
+      const waitId = host.startWait(objectId, activeRoutineId, seconds);
       return trackWait(objectId, waitId);
     });
 
@@ -401,18 +618,21 @@ export const SANDBOX_BOOTSTRAP = `
       if (typeof routine !== "function") {
         throw new origTypeError("behave expects a function");
       }
+      if (activeHasEnded) return;
       const routineId = host.beginRoutine(objectId);
       entry.currentRoutineId = routineId;
       pendingRoutines.push({ objectId, routineId, routine });
     });
 
     const log = origFreeze(function log() {
+      if (activeHasEnded) return;
       let text = "";
       for (let i = 0; i < arguments.length; i++) {
         if (i > 0) text += " ";
         text += formatValue(arguments[i]);
       }
       const stack = new origError().stack || "";
+      charge(text.length);
       host.log(objectId, text, stack);
     });
 
@@ -424,10 +644,10 @@ export const SANDBOX_BOOTSTRAP = `
         if (typeof seconds !== "number" || !origIsFinite(seconds) || seconds < 0) {
           throw new origTypeError("moveTo expects a non-negative number of seconds");
         }
-        const routineId = activeObjectId === objectId ? activeRoutineId : null;
+        if (isReplaced(activeRoutineId)) return waitForever();
         const waitId = host.startPartMove(
           objectId,
-          routineId,
+          activeRoutineId,
           partName,
           target,
           seconds,
@@ -446,24 +666,24 @@ export const SANDBOX_BOOTSTRAP = `
     return { self: selfObj, on, wait, behave, log };
   }
 
+  // A promise that fails without anyone handling it is reported by the host after the turn.
   function invokeSafely(objectId, fn, arg) {
     try {
-      const result = arg === undefined ? fn() : fn(arg);
-      if (result && typeof result.then === "function") {
-        result.then(undefined, (err) => {
-          reportGuestError(objectId, err);
-        });
-      }
+      fn(arg);
     } catch (err) {
       reportGuestError(objectId, err);
     }
   }
 
+  function enterObject(objectId, routineId) {
+    activeEntry = mapGet.call(objects, objectId) ?? null;
+    enterRoutine(routineId);
+  }
+
   return origFreeze({
     initializeObject(objectId, partNames, compiledFn) {
       const scope = createObjectScope(objectId, partNames);
-      activeObjectId = objectId;
-      activeRoutineId = null;
+      enterObject(objectId, null);
       try {
         compiledFn(
           scope.self,
@@ -475,30 +695,25 @@ export const SANDBOX_BOOTSTRAP = `
         );
       } catch (err) {
         reportGuestError(objectId, err);
-      } finally {
-        activeObjectId = null;
-        activeRoutineId = null;
       }
     },
 
-    dispatchEvent(objectId, eventName, senderId, values) {
+    dispatchObjectEvent(objectId, name, senderId, values) {
       const entry = mapGet.call(objects, objectId);
       if (!entry || entry.disabled) return;
       const snapshot = origArraySlice.call(entry.listeners);
-      const eventObj = origFreeze(origObjectAssign({ sender: senderId }, values));
-      activeObjectId = objectId;
-      activeRoutineId = null;
-      try {
-        for (let i = 0; i < snapshot.length; i++) {
-          const listener = snapshot[i];
-          if (listener.name !== eventName) continue;
-          if (listener.selfOnly && senderId !== objectId) continue;
-          invokeSafely(objectId, listener.handler, eventObj);
-        }
-      } finally {
-        activeObjectId = null;
-        activeRoutineId = null;
+      const objectEvent = origFreeze(origObjectAssign({ sender: senderId }, values));
+      for (let i = 0; i < snapshot.length; i++) {
+        const listener = snapshot[i];
+        if (listener.name !== name) continue;
+        if (listener.selfOnly && senderId !== objectId) continue;
+        enterObject(objectId, null);
+        invokeSafely(objectId, listener.handler, objectEvent);
       }
+    },
+
+    reportRejection(objectId, reason) {
+      reportGuestError(objectId, reason);
     },
 
     resolveWait(waitId, objectId, routineId, value) {
@@ -508,14 +723,13 @@ export const SANDBOX_BOOTSTRAP = `
       const entry = mapGet.call(objects, objectId);
       if (!entry || entry.disabled) return;
       if (routineId !== null && entry.currentRoutineId !== routineId) return;
-      activeObjectId = objectId;
-      activeRoutineId = routineId;
+      enterObject(objectId, routineId);
       record.resolve(value);
     },
 
     clearActiveContext() {
-      activeObjectId = null;
-      activeRoutineId = null;
+      activeEntry = null;
+      enterRoutine(null);
     },
 
     takeNextPendingRoutine() {
@@ -530,8 +744,7 @@ export const SANDBOX_BOOTSTRAP = `
     },
 
     runPendingRoutine(next) {
-      activeObjectId = next.objectId;
-      activeRoutineId = next.routineId;
+      enterObject(next.objectId, next.routineId);
       invokeSafely(next.objectId, next.routine, undefined);
     },
 

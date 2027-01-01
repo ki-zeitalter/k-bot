@@ -1,11 +1,12 @@
 import { Group } from "three";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
-import type {
-  Direction,
-  ObjectState,
-  PartState,
-  Position,
-  SimulationState,
+import {
+  lerpPosition,
+  type Direction,
+  type ObjectState,
+  type PartState,
+  type Position,
+  type SimulationState,
 } from "../simulation/index.ts";
 import { createPlaceholderBox, type LoadedModel } from "./assets.ts";
 import {
@@ -14,6 +15,7 @@ import {
   type ClipName,
 } from "./character-animation.ts";
 import { createGameCamera, VIEW_HEIGHT } from "./game-camera.ts";
+import type { Interpolation } from "./interpolation.ts";
 import { createNightView } from "./night-view.ts";
 import { toScreen } from "./screen-position.ts";
 
@@ -31,10 +33,10 @@ export { toScreen } from "./screen-position.ts";
 const DEG_TO_RAD = Math.PI / 180;
 const TWO_PI = Math.PI * 2;
 
-export interface DrawInterpolation {
-  /** State of the Simulation Step immediately before `state`. */
-  readonly previous: SimulationState;
-  /** Fraction in [0, 1] between `previous` (0) and `state` (1). */
+/** The moment to draw: a state and, between two Simulation Steps, the one before it. */
+interface Moment {
+  readonly state: SimulationState;
+  readonly previous: SimulationState | undefined;
   readonly alpha: number;
 }
 
@@ -48,7 +50,7 @@ export interface Rendering {
   mount(state: SimulationState, models: ReadonlyMap<string, LoadedModel>): void;
   /** Removes the current Mission's objects from the scene. */
   unmount(): void;
-  draw(state: SimulationState, interpolation?: DrawInterpolation): void;
+  draw(state: SimulationState, interpolation?: Interpolation): void;
   /** Name of the animation clip currently playing on the android, or null. */
   readonly clip: ClipName | null;
   /** Where the camera shows a position, in CSS pixels from the top left of the window. */
@@ -57,14 +59,6 @@ export interface Rendering {
 
 function lerp(from: number, to: number, alpha: number): number {
   return from + (to - from) * alpha;
-}
-
-function lerpPosition(from: Position, to: Position, alpha: number): Position {
-  return {
-    x: lerp(from.x, to.x, alpha),
-    y: lerp(from.y, to.y, alpha),
-    z: lerp(from.z, to.z, alpha),
-  };
 }
 
 function lerpAngleRadians(from: number, to: number, alpha: number): number {
@@ -148,9 +142,7 @@ function updatePartGroup(
 function objectRotationRadians(
   obj: ObjectState,
   prevObj: ObjectState | undefined,
-  state: SimulationState,
-  previous: SimulationState | undefined,
-  alpha: number,
+  { state, previous, alpha }: Moment,
 ): number {
   if (obj.id === state.android.id) {
     const currAngle = facingAngle(state.android.facing);
@@ -169,22 +161,15 @@ function updateObjectNode(
   node: ObjectNodes,
   obj: ObjectState,
   prevObj: ObjectState | undefined,
-  state: SimulationState,
-  previous: SimulationState | undefined,
-  alpha: number,
+  moment: Moment,
 ): void {
+  const { alpha } = moment;
   const position = prevObj
     ? lerpPosition(prevObj.position, obj.position, alpha)
     : obj.position;
   node.group.visible = obj.visible;
   node.group.position.set(position.x, position.y, position.z);
-  node.group.rotation.y = objectRotationRadians(
-    obj,
-    prevObj,
-    state,
-    previous,
-    alpha,
-  );
+  node.group.rotation.y = objectRotationRadians(obj, prevObj, moment);
 
   for (const part of Object.values(obj.parts)) {
     const partGroup = node.parts.get(part.name);
@@ -249,19 +234,13 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
         ? Math.min(1, Math.max(0, interpolation.alpha))
         : 1;
       const previous = alpha < 1 ? interpolation?.previous : undefined;
+      const moment: Moment = { state, previous, alpha };
       const previousObjects = previous ? indexObjects(previous) : undefined;
 
       for (const obj of state.objects) {
         const node = objectNodes.get(obj.id);
         if (!node) continue;
-        updateObjectNode(
-          node,
-          obj,
-          previousObjects?.get(obj.id),
-          state,
-          previous,
-          alpha,
-        );
+        updateObjectNode(node, obj, previousObjects?.get(obj.id), moment);
       }
 
       animation?.apply(state, previous ? { previous, alpha } : undefined);

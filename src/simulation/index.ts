@@ -18,6 +18,9 @@ import {
   type ObjectCodeRunner,
   type PartialPosition,
   type QueueItem,
+  type QueuedObjectEvent,
+  type QueuedResume,
+  type Waiter,
 } from "./object-code.ts";
 import { createRandom } from "./random.ts";
 import { STEPS_PER_SECOND } from "./step-clock.ts";
@@ -60,8 +63,9 @@ export {
   type PartialPosition,
   type QueueItem,
   type QueuedActionCall,
-  type QueuedEvent,
+  type QueuedObjectEvent,
   type QueuedResume,
+  type Waiter,
 } from "./object-code.ts";
 export { createRandom, type RandomGenerator } from "./random.ts";
 export {
@@ -181,7 +185,7 @@ export interface Simulation {
 
 interface ListenerRegistration {
   readonly objectId: string;
-  readonly eventName: string;
+  readonly objectEvent: string;
   readonly selfOnly: boolean;
 }
 
@@ -218,7 +222,12 @@ function stepsForSeconds(seconds: number): number {
   return Math.max(1, Math.round(seconds * STEPS_PER_SECOND));
 }
 
-function lerpPosition(start: Position, target: Position, t: number): Position {
+/** The position at the fraction `t` of the way from `start` to `target`. */
+export function lerpPosition(
+  start: Position,
+  target: Position,
+  t: number,
+): Position {
   return {
     x: start.x + (target.x - start.x) * t,
     y: start.y + (target.y - start.y) * t,
@@ -377,10 +386,7 @@ export function createSimulation(
   let activeLog: LogEntry[] = [];
 
   function removeMatchingWaitsAndMovements(
-    predicate: (entry: {
-      readonly objectId: string;
-      readonly routineId: number | null;
-    }) => boolean,
+    predicate: (entry: Waiter) => boolean,
   ): number[] {
     const partitionedWaits = partition(waits, predicate);
     waits = partitionedWaits.kept;
@@ -409,6 +415,14 @@ export function createSimulation(
       ...queuedWaitIds,
       ...inFlightWaitIds,
     ];
+  }
+
+  /** Lets waiting code go on in the next Simulation Step. */
+  function queueResume(
+    { waitId, objectId, routineId }: Waiter,
+    value: unknown,
+  ): void {
+    queue.push({ kind: "resume", waitId, objectId, routineId, value });
   }
 
   function disableObject(objectId: string): void {
@@ -451,9 +465,9 @@ export function createSimulation(
   }
 
   const host: ObjectCodeHost = {
-    registerListener(objectId, eventName, selfOnly) {
+    registerListener(objectId, objectEvent, selfOnly) {
       if (disabledObjects.has(objectId)) return;
-      listeners.push({ objectId, eventName, selfOnly });
+      listeners.push({ objectId, objectEvent, selfOnly });
     },
 
     startWait(objectId, routineId, seconds) {
@@ -491,13 +505,7 @@ export function createSimulation(
       if (existingIndex >= 0) {
         const replaced = movements[existingIndex]!;
         movements.splice(existingIndex, 1);
-        queue.push({
-          kind: "resume",
-          waitId: replaced.waitId,
-          objectId: replaced.objectId,
-          routineId: replaced.routineId,
-          value: false,
-        });
+        queueResume(replaced, false);
       }
 
       const start: Position = { ...part.position };
@@ -585,34 +593,29 @@ export function createSimulation(
     };
   }
 
-  function findEventReceivers(
-    eventName: string,
-    sender: string | null,
-  ): string[] {
+  function findReceivers(objectEvent: string, sender: string | null): string[] {
     const matched = new Set<string>();
     for (const reg of listeners) {
-      if (reg.eventName !== eventName) continue;
+      if (reg.objectEvent !== objectEvent) continue;
       if (reg.selfOnly && reg.objectId !== sender) continue;
       if (!disabledObjects.has(reg.objectId)) matched.add(reg.objectId);
     }
     return objectOrder.filter((id) => matched.has(id));
   }
 
-  function dispatchQueuedEvent(
-    item: Extract<QueueItem, { readonly kind: "event" }>,
-  ): void {
-    const receivers = findEventReceivers(item.name, item.sender);
+  function dispatchQueuedObjectEvent(item: QueuedObjectEvent): void {
+    const receivers = findReceivers(item.name, item.sender);
     activeLog.push({
       step: stepNumber,
       kind: "event",
       text:
         receivers.length > 0
-          ? `Event "${item.name}" -> ${receivers.join(", ")}`
-          : `Event "${item.name}" -> nobody listened`,
+          ? `Object Event "${item.name}" -> ${receivers.join(", ")}`
+          : `Object Event "${item.name}" -> nobody listened`,
     });
     for (const receiverId of receivers) {
       if (disabledObjects.has(receiverId)) continue;
-      codeRunner?.dispatchEvent(
+      codeRunner?.dispatchObjectEvent(
         receiverId,
         item.name,
         item.sender,
@@ -621,19 +624,12 @@ export function createSimulation(
     }
   }
 
-  function dispatchQueuedResume(
-    item: Extract<QueueItem, { readonly kind: "resume" }>,
-  ): void {
+  function dispatchQueuedResume(item: QueuedResume): void {
     if (disabledObjects.has(item.objectId)) return;
     if (item.routineId !== null && routines[item.objectId] !== item.routineId) {
       return;
     }
-    codeRunner?.resumeWait(
-      item.waitId,
-      item.objectId,
-      item.routineId,
-      item.value,
-    );
+    codeRunner?.resumeWait(item, item.value);
   }
 
   function processQueuePhase(): void {
@@ -648,7 +644,7 @@ export function createSimulation(
     ) {
       const item = processingQueue[processingCursor]!;
       if (item.kind === "event") {
-        dispatchQueuedEvent(item);
+        dispatchQueuedObjectEvent(item);
       } else if (item.kind === "resume") {
         dispatchQueuedResume(item);
       }
@@ -669,13 +665,7 @@ export function createSimulation(
       setPartPosition(move.objectId, move.partName, position);
 
       if (finished) {
-        queue.push({
-          kind: "resume",
-          waitId: move.waitId,
-          objectId: move.objectId,
-          routineId: move.routineId,
-          value: true,
-        });
+        queueResume(move, true);
       } else {
         nextMovements.push({ ...move, elapsedSteps });
       }
@@ -687,13 +677,7 @@ export function createSimulation(
       if (disabledObjects.has(entry.objectId)) continue;
       const remainingSteps = entry.remainingSteps - 1;
       if (remainingSteps <= 0) {
-        queue.push({
-          kind: "resume",
-          waitId: entry.waitId,
-          objectId: entry.objectId,
-          routineId: entry.routineId,
-          value: undefined,
-        });
+        queueResume(entry, undefined);
       } else {
         nextWaits.push({ ...entry, remainingSteps });
       }

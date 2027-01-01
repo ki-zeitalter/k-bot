@@ -3,7 +3,14 @@ import type { Mission, Position } from "./mission.ts";
 /** Predefined Object Event sent by the game after all Object Instances have initialized. */
 export const MISSION_STARTED = "mission started";
 
-export interface QueuedEvent {
+/** Code of an object that waits, and the Routine it belongs to, if any. */
+export interface Waiter {
+  readonly waitId: number;
+  readonly objectId: string;
+  readonly routineId: number | null;
+}
+
+export interface QueuedObjectEvent {
   readonly kind: "event";
   readonly name: string;
   readonly sender: string | null;
@@ -18,30 +25,21 @@ export interface QueuedActionCall {
   readonly values: Readonly<Record<string, unknown>>;
 }
 
-export interface QueuedResume {
+export interface QueuedResume extends Waiter {
   readonly kind: "resume";
-  readonly waitId: number;
-  readonly objectId: string;
-  readonly routineId: number | null;
   readonly value: unknown;
 }
 
 /** Plain-data entry waiting for the next Simulation Step. */
-export type QueueItem = QueuedEvent | QueuedActionCall | QueuedResume;
+export type QueueItem = QueuedObjectEvent | QueuedActionCall | QueuedResume;
 
 /** Plain-data timer for an in-flight `wait(seconds)` call. */
-export interface ActiveWait {
-  readonly waitId: number;
-  readonly objectId: string;
-  readonly routineId: number | null;
+export interface ActiveWait extends Waiter {
   readonly remainingSteps: number;
 }
 
 /** Plain-data state for an in-flight `self.parts.<name>.moveTo(place, seconds)` call. */
-export interface ActivePartMovement {
-  readonly waitId: number;
-  readonly objectId: string;
-  readonly routineId: number | null;
+export interface ActivePartMovement extends Waiter {
   readonly partName: string;
   readonly start: Position;
   readonly target: Position;
@@ -64,7 +62,7 @@ export interface ObjectCodeErrorOptions {
 export interface ObjectCodeHost {
   registerListener(
     objectId: string,
-    eventName: string,
+    objectEvent: string,
     selfOnly: boolean,
   ): void;
   startWait(
@@ -92,18 +90,13 @@ export interface ObjectCodeHost {
 /** Small interface between the Simulation and the interpreter running Object Code. */
 export interface ObjectCodeRunner {
   initialize(mission: Mission, host: ObjectCodeHost): void;
-  dispatchEvent(
+  dispatchObjectEvent(
     objectId: string,
-    eventName: string,
+    name: string,
     sender: string | null,
     values: Readonly<Record<string, unknown>>,
   ): void;
-  resumeWait(
-    waitId: number,
-    objectId: string,
-    routineId: number | null,
-    value: unknown,
-  ): void;
+  resumeWait(waiter: Waiter, value: unknown): void;
   cancelWaits(waitIds: readonly number[]): void;
   disableObject(objectId: string): void;
   dispose(): void;

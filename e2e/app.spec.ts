@@ -79,6 +79,12 @@ async function openMission(
   await page.waitForFunction(() => window.testHook?.ready === true);
 }
 
+/** Clicks Restart and waits until the new run has started. */
+async function restart(page: Page) {
+  await page.getByRole("button", { name: "Restart" }).click();
+  await page.waitForFunction(() => window.testHook?.ready === true);
+}
+
 const START = { x: 0, y: 0, z: 0 };
 
 /** How far the android is from the origin, in meters along the ground. */
@@ -199,6 +205,28 @@ function countCyanNear(
   return count;
 }
 
+/** Middle of the cyan pixels around a point, in pixels of the frame. */
+function middleOfCyan(
+  frame: { width: number; height: number; data: readonly number[] },
+  point: { x: number; y: number },
+  radius: number,
+): { x: number; y: number } {
+  let count = 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (let y = 0; y < frame.height; y++) {
+    for (let x = 0; x < frame.width; x++) {
+      if (Math.hypot(x - point.x, y - point.y) > radius) continue;
+      if (!isCyanPixel(frame.data, (y * frame.width + x) * 4)) continue;
+      count++;
+      sumX += x;
+      sumY += y;
+    }
+  }
+  expect(count).toBeGreaterThan(20);
+  return { x: sumX / count, y: sumY / count };
+}
+
 /** Counts pixels whose RGB values differ between two frames of the same size. */
 function countDifferentPixels(
   first: readonly number[],
@@ -261,7 +289,7 @@ test("starts with the Mission list, plays a Mission, restarts and goes back with
   await page.keyboard.up("ArrowRight");
 
   // Click Restart: resets state cleanly without reloading the page.
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   expect(
     await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
   ).toBe("same-page");
@@ -723,7 +751,7 @@ test("shows a loading display until the models load, then starts the Simulation"
 
   // Restarting returns to origin; jumping changes pixels, proving the model is drawn.
   await page.evaluate(() => window.testHook!.pause());
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   const groundFrame = await readCanvasPixels(page);
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(18));
@@ -1281,7 +1309,7 @@ test("landing plays once per jump at its world position, even across multi-step 
   // Restarting mid-jump leaves no landing sound from the previous run.
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(10));
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   await page.evaluate(() => window.testHook!.advance(40));
   expect(
     (await startedSounds(page)).filter((entry) => entry.name === "landing"),
@@ -1467,7 +1495,7 @@ test("plays walk and run clips when moving, holds still when standing, and keeps
   expect(await playingClip(page)).toBeNull();
   expect(await facing()).toEqual(walkedFacing);
 
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   expect(await playingClip(page)).toBeNull();
   expect(await facing()).toEqual({ x: 0, z: 1 });
 });
@@ -1518,7 +1546,7 @@ test("animations freeze while paused and the same Simulation Step gives the same
   expect(countDifferentPixels(pausedFirst.data, pausedSecond.data)).toBe(0);
 
   await page.keyboard.up("ArrowRight");
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
 
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => {
@@ -1571,7 +1599,7 @@ test("playback speed follows movement speed along the ground edge", async ({
   });
   const fullSpeedFrame = await readCanvasPixels(page);
 
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   await reachRightEdge();
 
   await page.keyboard.down("ArrowRight");
@@ -1743,7 +1771,7 @@ test("the Automatic door Mission from the list visibly opens and closes by itsel
   expect(codeLogs).toEqual(["Door opened", "Door closed"]);
 
   // Restart returns the door cleanly to closed and opens it again.
-  await page.getByRole("button", { name: "Restart" }).click();
+  await restart(page);
   expect(await leafX()).toBe(0);
   await page.evaluate(() => window.testHook!.advance(90));
   expect(await leafX()).toBe(2.5);
@@ -1753,13 +1781,15 @@ test("Rendering interpolates moving Parts and the android smoothly between two S
   page,
 }) => {
   const pointerGlb = await createPointerGlb();
-  await page.route("**/supply-crate*.glb", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "model/gltf-binary",
-      body: pointerGlb,
-    }),
-  );
+  for (const model of ["supply-crate", "android"]) {
+    await page.route(`**/${model}*.glb`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "model/gltf-binary",
+        body: pointerGlb,
+      }),
+    );
+  }
 
   // Control animation frames to simulate a 120 Hz screen (8 ms sub-step frames).
   await page.addInitScript(() => {
@@ -1902,4 +1932,16 @@ test("Rendering interpolates moving Parts and the android smoothly between two S
   expect(
     countDifferentPixels(androidStart.data, androidMidStep.data),
   ).toBeGreaterThan(20);
+
+  // The camera follows the android, so the ground moves while the android stays at the same place on
+  // the screen. Without interpolation it would be drawn more than a pixel ahead of the camera.
+  const android = await androidPosition(page);
+  const spot = await page.evaluate(
+    (position) => window.testHook!.toScreen(position),
+    android,
+  );
+  const size = { width: 640, height: 480 };
+  const before = middleOfCyan({ ...size, data: androidStart.data }, spot, 80);
+  const after = middleOfCyan({ ...size, data: androidMidStep.data }, spot, 80);
+  expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(0.5);
 });

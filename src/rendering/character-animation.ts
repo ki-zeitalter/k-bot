@@ -5,13 +5,9 @@ import {
   type SimulationState,
 } from "../simulation/index.ts";
 import type { LoadedModel } from "./assets.ts";
+import type { Interpolation } from "./interpolation.ts";
 
 export type ClipName = "idle" | "walk" | "run";
-
-export interface AnimationInterpolation {
-  readonly previous: SimulationState;
-  readonly alpha: number;
-}
 
 const CLIP_FOR_MOVEMENT: Record<Movement, ClipName> = {
   standing: "idle",
@@ -32,7 +28,7 @@ function isClipName(name: string): name is ClipName {
 function clipTimeFor(
   clip: ClipName,
   state: SimulationState,
-  interpolation?: AnimationInterpolation,
+  interpolation?: Interpolation,
 ): number {
   const alpha = interpolation?.alpha ?? 1;
   const prev = interpolation?.previous ?? state;
@@ -50,7 +46,7 @@ export interface CharacterAnimation {
   /** Name of the clip currently playing, or null when the model holds a still pose. */
   readonly clip: ClipName | null;
   /** Applies the matching clip at the Simulation's game time, or restores the rest pose. */
-  apply(state: SimulationState, interpolation?: AnimationInterpolation): void;
+  apply(state: SimulationState, interpolation?: Interpolation): void;
   /** Stops all active clips. */
   dispose(): void;
 }
