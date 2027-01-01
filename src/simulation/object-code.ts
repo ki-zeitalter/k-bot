@@ -107,6 +107,12 @@ export interface ObjectCodeHost {
     available: boolean,
   ): boolean;
   isActionAvailable(objectId: string, action: string): boolean;
+  getObjectPosition(objectId: string): Position | undefined;
+  getObjectRotation(objectId: string): number | undefined;
+  getObjectVisible(objectId: string): boolean | undefined;
+  getPartPosition(objectId: string, partName: string): Position | undefined;
+  getPartRotation(objectId: string, partName: string): number | undefined;
+  findObjectsByTag(tag: string): readonly string[];
   startWait(
     objectId: string,
     routineId: number | null,

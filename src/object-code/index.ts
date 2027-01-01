@@ -164,6 +164,42 @@ function createHostBridgeObject(
       : vm.false;
   });
 
+  registerFn("getObjectPosition", (objectId) => {
+    const pos = getHost().getObjectPosition(objectId.toString());
+    return pos ? vm.hostToHandle(pos) : vm.undefined;
+  });
+
+  registerFn("getObjectRotation", (objectId) => {
+    const rot = getHost().getObjectRotation(objectId.toString());
+    return rot !== undefined ? vm.newNumber(rot) : vm.undefined;
+  });
+
+  registerFn("getObjectVisible", (objectId) => {
+    const visible = getHost().getObjectVisible(objectId.toString());
+    if (visible === undefined) return vm.undefined;
+    return visible ? vm.true : vm.false;
+  });
+
+  registerFn("getPartPosition", (objectId, partName) => {
+    const pos = getHost().getPartPosition(
+      objectId.toString(),
+      partName.toString(),
+    );
+    return pos ? vm.hostToHandle(pos) : vm.undefined;
+  });
+
+  registerFn("getPartRotation", (objectId, partName) => {
+    const rot = getHost().getPartRotation(
+      objectId.toString(),
+      partName.toString(),
+    );
+    return rot !== undefined ? vm.newNumber(rot) : vm.undefined;
+  });
+
+  registerFn("findObjectsByTag", (tag) => {
+    return vm.hostToHandle(getHost().findObjectsByTag(tag.toString()));
+  });
+
   registerFn("startWait", (objectId, routineId, seconds) => {
     const waitId = getHost().startWait(
       objectId.toString(),
@@ -480,7 +516,7 @@ export async function createObjectCodeRunner(
     if (existing) return existing;
 
     const filename = filenameForDefinition(definitionId);
-    const body = `(self, on, send, action, refuse, wait, behave, log, MISSION_STARTED, ACTION_PERFORMED, ACTION_REFUSED) {"use strict";\n${code.join("\n")}\n}`;
+    const body = `(self, on, send, action, refuse, wait, behave, log, find, MISSION_STARTED, ACTION_PERFORMED, ACTION_REFUSED) {"use strict";\n${code.join("\n")}\n}`;
     runWithBudget(objectId, () => {
       // Code that closes its function too early, as in `}); …; (function () {`, would run while it is
       // compiled. What may follow a method differs from what may follow a function in brackets, so
@@ -508,6 +544,8 @@ export async function createObjectCodeRunner(
         objectDefinitions.set(instance.id, instance.definition);
         const definition = definitionFor(mission, instance.definition);
         const idHandle = vm.newString(instance.id);
+        const nameHandle = vm.newString(instance.name);
+        const tagsHandle = vm.hostToHandle(instance.tags);
         const partsHandle = vm.hostToHandle(
           definition ? Object.keys(definition.parts) : [],
         );
@@ -525,11 +563,15 @@ export async function createObjectCodeRunner(
           callBridge(
             "registerObject",
             idHandle,
+            nameHandle,
+            tagsHandle,
             partsHandle,
             propsHandle,
           ).dispose();
         } finally {
           idHandle.dispose();
+          nameHandle.dispose();
+          tagsHandle.dispose();
           partsHandle.dispose();
           propsHandle.dispose();
         }

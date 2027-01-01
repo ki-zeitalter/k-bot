@@ -37,6 +37,7 @@ export const SANDBOX_BOOTSTRAP = `
   const origTypeError = TypeError;
   const origJsonStringify = JSON.stringify;
   const origHasOwn = Object.hasOwn;
+  const origHypot = Math.hypot;
 
   const mapGet = origMap.prototype.get;
   const mapSet = origMap.prototype.set;
@@ -509,6 +510,7 @@ export const SANDBOX_BOOTSTRAP = `
   const disabledObjectSet = new origSet();
   const missionObjectIds = new origSet();
   const handles = new origMap();
+  const handleIds = new origMap();
   const pendingWaits = new origMap();
   const pendingRoutines = [];
   const refusalSentinel = origFreeze({});
@@ -716,7 +718,17 @@ export const SANDBOX_BOOTSTRAP = `
     });
   }
 
-  function createObjectHandle(objectId, partNames, ownProperties) {
+  function freezePosition(pos) {
+    if (!pos) return origFreeze({ x: 0, y: 0, z: 0 });
+    return origFreeze({ x: pos.x, y: pos.y, z: pos.z });
+  }
+
+  function createObjectHandle(objectId, objectName, objectTags, partNames, ownProperties) {
+    const frozenTags = origFreeze(
+      origIsArray(objectTags) ? origArraySlice.call(objectTags) : [],
+    );
+    const tagSet = new origSet(frozenTags);
+
     const selfOn = origFreeze(function on(name, handler) {
       if (!activeEntry || activeEntry.objectId !== objectId) {
         throw new origTypeError("Cannot register a listener on another object");
@@ -757,6 +769,26 @@ export const SANDBOX_BOOTSTRAP = `
       }
     });
 
+    const hasTag = origFreeze(function hasTag(tag) {
+      if (typeof tag !== "string") {
+        throw new origTypeError("hasTag expects a string tag");
+      }
+      return setHas.call(tagSet, tag);
+    });
+
+    const distanceTo = origFreeze(function distanceTo(other) {
+      const otherId = mapGet.call(handleIds, other);
+      if (otherId === undefined) {
+        throw new origTypeError("distanceTo expects an object");
+      }
+      const from = host.getObjectPosition(objectId);
+      const to = host.getObjectPosition(otherId);
+      if (!from || !to) {
+        throw new origTypeError("distanceTo expects an object with a position");
+      }
+      return origHypot(to.x - from.x, to.y - from.y, to.z - from.z);
+    });
+
     const partsObj = {};
     for (let i = 0; i < partNames.length; i++) {
       const partName = partNames[i];
@@ -778,18 +810,58 @@ export const SANDBOX_BOOTSTRAP = `
         );
         return trackWait(objectId, waitId);
       });
-      partsObj[partName] = origFreeze({ moveTo });
+      const partHandle = { moveTo };
+      origDefineProperty(partHandle, "position", {
+        get() {
+          return freezePosition(host.getPartPosition(objectId, partName));
+        },
+        enumerable: true,
+        configurable: false,
+      });
+      origDefineProperty(partHandle, "rotation", {
+        get() {
+          return host.getPartRotation(objectId, partName) ?? 0;
+        },
+        enumerable: true,
+        configurable: false,
+      });
+      partsObj[partName] = origFreeze(partHandle);
     }
     origFreeze(partsObj);
 
     const handle = {
       id: objectId,
+      name: typeof objectName === "string" ? objectName : "",
+      tags: frozenTags,
       on: selfOn,
       call,
       isAvailable,
       setAvailable,
+      hasTag,
+      distanceTo,
       parts: partsObj,
     };
+    origDefineProperty(handle, "position", {
+      get() {
+        return freezePosition(host.getObjectPosition(objectId));
+      },
+      enumerable: true,
+      configurable: true,
+    });
+    origDefineProperty(handle, "rotation", {
+      get() {
+        return host.getObjectRotation(objectId) ?? 0;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+    origDefineProperty(handle, "visible", {
+      get() {
+        return host.getObjectVisible(objectId) ?? false;
+      },
+      enumerable: true,
+      configurable: true,
+    });
     if (origIsArray(ownProperties)) {
       for (let i = 0; i < ownProperties.length; i++) {
         defineOwnPropertyOnHandle(handle, ownProperties[i]);
@@ -797,14 +869,29 @@ export const SANDBOX_BOOTSTRAP = `
     }
     origFreeze(handle);
     mapSet.call(handles, objectId, handle);
+    mapSet.call(handleIds, handle, objectId);
     return handle;
   }
 
   function getHandle(objectId) {
     const existing = mapGet.call(handles, objectId);
     if (existing) return existing;
-    return createObjectHandle(objectId, [], []);
+    return createObjectHandle(objectId, "", [], [], []);
   }
+
+  const find = origFreeze(function find(tag) {
+    if (typeof tag !== "string") {
+      throw new origTypeError("find expects a string tag");
+    }
+    const ids = host.findObjectsByTag(tag);
+    charge(ids.length);
+    const results = [];
+    for (let i = 0; i < ids.length; i++) {
+      const handle = mapGet.call(handles, ids[i]);
+      if (handle) results.push(handle);
+    }
+    return results;
+  });
 
   function createObjectScope(objectId) {
     const entry = {
@@ -931,9 +1018,9 @@ export const SANDBOX_BOOTSTRAP = `
   }
 
   return origFreeze({
-    registerObject(objectId, partNames, ownProperties) {
+    registerObject(objectId, objectName, objectTags, partNames, ownProperties) {
       setAdd.call(missionObjectIds, objectId);
-      createObjectHandle(objectId, partNames, ownProperties);
+      createObjectHandle(objectId, objectName, objectTags, partNames, ownProperties);
     },
 
     initializeObject(objectId, compiledFn) {
@@ -949,6 +1036,7 @@ export const SANDBOX_BOOTSTRAP = `
           scope.wait,
           scope.behave,
           scope.log,
+          find,
           MISSION_STARTED,
           ACTION_PERFORMED,
           ACTION_REFUSED,
