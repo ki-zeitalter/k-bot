@@ -10,8 +10,12 @@ import {
   type QuickJSOptions,
 } from "quickjs-wasi";
 import {
+  ACTION_PERFORMED,
+  ACTION_REFUSED,
   definitionFor,
   MISSION_STARTED,
+  PREDEFINED_OBJECT_EVENTS,
+  type ActionCallOutcome,
   type Mission,
   type ObjectCodeHost,
   type ObjectCodeRunner,
@@ -91,6 +95,14 @@ function readOptionalNumber(handle: JSValueHandle): number | null {
   return handle.isNull || handle.isUndefined ? null : handle.toNumber();
 }
 
+function parseValuesJson(handle: JSValueHandle): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(handle.toString());
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return {};
+  }
+  return Object.fromEntries(Object.entries(parsed));
+}
+
 function createHostBridgeObject(
   vm: QuickJS,
   getHost: () => ObjectCodeHost,
@@ -115,6 +127,41 @@ function createHostBridgeObject(
       selfOnly.toBoolean(),
     );
     return vm.undefined;
+  });
+
+  registerFn("sendObjectEvent", (senderId, name, valuesJson) => {
+    getHost().sendObjectEvent(
+      senderId.toString(),
+      name.toString(),
+      parseValuesJson(valuesJson),
+    );
+    return vm.undefined;
+  });
+
+  registerFn("callObjectAction", (callerId, targetId, action, valuesJson) => {
+    getHost().callObjectAction({
+      caller: callerId.toString(),
+      target: targetId.toString(),
+      action: action.toString(),
+      values: parseValuesJson(valuesJson),
+    });
+    return vm.undefined;
+  });
+
+  registerFn("setActionAvailable", (objectId, action, available) => {
+    return getHost().setActionAvailable(
+      objectId.toString(),
+      action.toString(),
+      available.toBoolean(),
+    )
+      ? vm.true
+      : vm.false;
+  });
+
+  registerFn("isActionAvailable", (objectId, action) => {
+    return getHost().isActionAvailable(objectId.toString(), action.toString())
+      ? vm.true
+      : vm.false;
   });
 
   registerFn("startWait", (objectId, routineId, seconds) => {
@@ -267,16 +314,23 @@ export async function createObjectCodeRunner(
       getFilename,
       chargeWork,
     );
-    const missionStarted = vm.newString(MISSION_STARTED);
+    const eventConstants = vm.hostToHandle({
+      MISSION_STARTED,
+      ACTION_PERFORMED,
+      ACTION_REFUSED,
+    });
+    const reservedEvents = vm.hostToHandle([...PREDEFINED_OBJECT_EVENTS]);
     try {
       bridge = vm.callFunction(
         bootstrapFn,
         vm.undefined,
         hostObj,
-        missionStarted,
+        eventConstants,
+        reservedEvents,
       );
     } finally {
-      missionStarted.dispose();
+      reservedEvents.dispose();
+      eventConstants.dispose();
       hostObj.dispose();
       bootstrapFn.dispose();
     }
@@ -327,12 +381,15 @@ export async function createObjectCodeRunner(
     vm.runGC();
   }
 
-  /** Logs what went wrong, and returns whether the object had to be switched off for it. */
-  function handleGuestException(objectId: string, error: unknown): boolean {
+  /** Logs what went wrong, and returns the error text if the object had to be switched off. */
+  function handleGuestException(
+    objectId: string,
+    error: unknown,
+  ): string | null {
     if (!(error instanceof JSException)) {
       const text = error instanceof Error ? error.message : String(error);
       requireHost().reportError(objectId, text);
-      return false;
+      return null;
     }
     // Endless loops, used-up memory and texts that are too long: Object Code cannot catch these.
     const fatal = vm["isInterrupt"](error);
@@ -348,7 +405,7 @@ export async function createObjectCodeRunner(
       ...(line !== undefined ? { line } : {}),
       ...(fatal ? { disable: true } : {}),
     });
-    return fatal;
+    return fatal ? text : null;
   }
 
   /** Reports failed promises that nobody handled, such as of an async function called without await. */
@@ -364,11 +421,12 @@ export async function createObjectCodeRunner(
     }
   }
 
-  /** Runs code of one object and everything that follows from it, within one limit. */
-  function runWithBudget(objectId: string, action: () => void): void {
+  /** Runs code of one object and everything that follows from it, within one limit. Returns the fatal error text if stopped. */
+  function runWithBudget(objectId: string, action: () => void): string | null {
     interruptCount = 0;
     workRemainder = 0;
     interruptBudgetEnabled = true;
+    let fatalError: string | null = null;
     const phases = [
       action,
       () => void vm.executePendingJobs(),
@@ -380,7 +438,8 @@ export async function createObjectCodeRunner(
           phases[phase]!();
           phase += 1;
         } catch (error) {
-          if (handleGuestException(objectId, error)) break;
+          fatalError = handleGuestException(objectId, error);
+          if (fatalError !== null) break;
           // The action has failed for good; the other phases go on with what is left.
           if (phase === 0) phase = 1;
         }
@@ -390,6 +449,7 @@ export async function createObjectCodeRunner(
       for (const identity of rejections.keys()) dropRejection(identity);
       callBridge("clearActiveContext").dispose();
     }
+    return fatalError;
   }
 
   function drainPendingRoutines(): void {
@@ -420,7 +480,7 @@ export async function createObjectCodeRunner(
     if (existing) return existing;
 
     const filename = filenameForDefinition(definitionId);
-    const body = `(self, on, wait, behave, log, MISSION_STARTED) {"use strict";\n${code.join("\n")}\n}`;
+    const body = `(self, on, send, action, refuse, wait, behave, log, MISSION_STARTED, ACTION_PERFORMED, ACTION_REFUSED) {"use strict";\n${code.join("\n")}\n}`;
     runWithBudget(objectId, () => {
       // Code that closes its function too early, as in `}); …; (function () {`, would run while it is
       // compiled. What may follow a method differs from what may follow a function in brackets, so
@@ -443,8 +503,23 @@ export async function createObjectCodeRunner(
       if (disposed) throw new Error("Object Code runner has been disposed");
       host = nextHost;
 
+      // Register canonical object handles for every Object Instance (including those without code).
       for (const instance of mission.objects) {
         objectDefinitions.set(instance.id, instance.definition);
+        const definition = definitionFor(mission, instance.definition);
+        const idHandle = vm.newString(instance.id);
+        const partsHandle = vm.hostToHandle(
+          definition ? Object.keys(definition.parts) : [],
+        );
+        try {
+          callBridge("registerObject", idHandle, partsHandle).dispose();
+        } finally {
+          idHandle.dispose();
+          partsHandle.dispose();
+        }
+      }
+
+      for (const instance of mission.objects) {
         const definition = definitionFor(mission, instance.definition);
         if (!definition || definition.code.length === 0) continue;
 
@@ -456,20 +531,13 @@ export async function createObjectCodeRunner(
         if (!compiled) continue;
 
         const idHandle = vm.newString(instance.id);
-        const partsHandle = vm.hostToHandle(Object.keys(definition.parts));
         try {
           runWithBudget(instance.id, () => {
-            callBridge(
-              "initializeObject",
-              idHandle,
-              partsHandle,
-              compiled,
-            ).dispose();
+            callBridge("initializeObject", idHandle, compiled).dispose();
           });
           drainPendingRoutines();
         } finally {
           idHandle.dispose();
-          partsHandle.dispose();
         }
       }
     },
@@ -497,6 +565,55 @@ export async function createObjectCodeRunner(
         if (sender !== null) senderHandle.dispose();
         valuesHandle.dispose();
       }
+    },
+
+    dispatchActionCall(call): ActionCallOutcome {
+      if (disposed) {
+        return { status: "refused", reason: "Object Code is switched off" };
+      }
+      const targetHandle = vm.newString(call.target);
+      const actionHandle = vm.newString(call.action);
+      const callerHandle = vm.newString(call.caller);
+      const valuesHandle = vm.hostToHandle(call.values);
+      let outcome: ActionCallOutcome;
+      try {
+        const fatalError = runWithBudget(call.target, () => {
+          callBridge(
+            "startActionCall",
+            targetHandle,
+            actionHandle,
+            callerHandle,
+            valuesHandle,
+          ).dispose();
+        });
+        const resultHandle = callBridge("finishActionCall");
+        try {
+          if (fatalError !== null) {
+            outcome = { status: "refused", reason: fatalError };
+          } else {
+            const status = resultHandle
+              .getProp("status")
+              .consume((h) => h.toString());
+            if (status === "refused") {
+              const reason = resultHandle
+                .getProp("reason")
+                .consume((h) => h.toString());
+              outcome = { status: "refused", reason };
+            } else {
+              outcome = { status: "performed" };
+            }
+          }
+        } finally {
+          resultHandle.dispose();
+        }
+        drainPendingRoutines();
+      } finally {
+        targetHandle.dispose();
+        actionHandle.dispose();
+        callerHandle.dispose();
+        valuesHandle.dispose();
+      }
+      return outcome;
     },
 
     resumeWait({ waitId, objectId, routineId }: Waiter, value) {

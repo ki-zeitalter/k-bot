@@ -11,8 +11,12 @@
  * `for (const key in list)` with very long texts or lists counts only its own rounds.
  */
 export const SANDBOX_BOOTSTRAP = `
-(function bootstrap(host, MISSION_STARTED) {
+(function bootstrap(host, EVENT_CONSTANTS, RESERVED_EVENTS) {
   "use strict";
+
+  const MISSION_STARTED = EVENT_CONSTANTS.MISSION_STARTED;
+  const ACTION_PERFORMED = EVENT_CONSTANTS.ACTION_PERFORMED;
+  const ACTION_REFUSED = EVENT_CONSTANTS.ACTION_REFUSED;
 
   const origFreeze = Object.freeze;
   const origDefineProperty = Object.defineProperty;
@@ -25,7 +29,6 @@ export const SANDBOX_BOOTSTRAP = `
   const origProxy = Proxy;
   const origIsArray = Array.isArray;
   const origIsFinite = Number.isFinite;
-  const origObjectAssign = Object.assign;
   const origArraySlice = Array.prototype.slice;
   const origMap = Map;
   const origSet = Set;
@@ -38,6 +41,7 @@ export const SANDBOX_BOOTSTRAP = `
   const mapGet = origMap.prototype.get;
   const mapSet = origMap.prototype.set;
   const mapDelete = origMap.prototype.delete;
+  const mapClear = origMap.prototype.clear;
   const mapForEach = origMap.prototype.forEach;
   const setHas = origSet.prototype.has;
   const setAdd = origSet.prototype.add;
@@ -500,9 +504,14 @@ export const SANDBOX_BOOTSTRAP = `
   }
 
   // 5. Private per-Mission state & bridge (never reachable from globalThis).
+  const reservedEventSet = new origSet(RESERVED_EVENTS);
   const objects = new origMap();
+  const disabledObjectSet = new origSet();
+  const handles = new origMap();
   const pendingWaits = new origMap();
   const pendingRoutines = [];
+  const refusalSentinel = origFreeze({});
+  let activeAction = null;
 
   function formatValue(value) {
     if (typeof value === "string") return value;
@@ -541,9 +550,19 @@ export const SANDBOX_BOOTSTRAP = `
     const info = formatError(err);
     charge(info.text.length + info.stack.length);
     host.reportError(objectId, info.text, info.stack);
+    return info.text;
   }
 
   function trackWait(objectId, waitId) {
+    // Once an Object Action handler waits for the first time, it is performed and can no longer refuse.
+    if (
+      activeAction &&
+      !activeAction.settled &&
+      activeAction.objectId === objectId &&
+      activeRoutineId === null
+    ) {
+      activeAction.settled = true;
+    }
     return new origPromise((resolve) => {
       mapSet.call(pendingWaits, waitId, { objectId, resolve });
     });
@@ -575,34 +594,219 @@ export const SANDBOX_BOOTSTRAP = `
     return target;
   }
 
-  function createObjectScope(objectId, partNames) {
-    const listeners = [];
+  function serializeValues(values) {
+    if (values === undefined) return "{}";
+    if (values === null || typeof values !== "object" || origIsArray(values)) {
+      throw new origTypeError(
+        "Object Event and Object Action values must be a plain object",
+      );
+    }
+    const json = stringify(values);
+    return typeof json === "string" ? json : "{}";
+  }
+
+  function cloneFrozenValue(value) {
+    if (value === null || typeof value !== "object") return value;
+    if (origIsArray(value)) {
+      const list = [];
+      for (let i = 0; i < value.length; i++) {
+        list.push(cloneFrozenValue(value[i]));
+      }
+      return origFreeze(list);
+    }
+    const copy = {};
+    const keys = origOwnKeys(value);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      origDefineProperty(copy, key, {
+        value: cloneFrozenValue(value[key]),
+        writable: false,
+        enumerable: true,
+        configurable: false,
+      });
+    }
+    return origFreeze(copy);
+  }
+
+  function buildFrozenPayload(values, extra) {
+    const payload = {};
+    if (values !== null && typeof values === "object") {
+      const keys = origOwnKeys(values);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        if (origHasOwn(extra, key)) continue;
+        origDefineProperty(payload, key, {
+          value: cloneFrozenValue(values[key]),
+          writable: false,
+          enumerable: true,
+          configurable: false,
+        });
+      }
+    }
+    const extraKeys = origOwnKeys(extra);
+    for (let i = 0; i < extraKeys.length; i++) {
+      const key = extraKeys[i];
+      origDefineProperty(payload, key, {
+        value: extra[key],
+        writable: false,
+        enumerable: true,
+        configurable: false,
+      });
+    }
+    return origFreeze(payload);
+  }
+
+  function registerListenerFor(objectId, name, handler, selfOnly) {
+    if (typeof name !== "string" || name.length === 0) {
+      throw new origTypeError("The name of an Object Event must be a non-empty string");
+    }
+    if (typeof handler !== "function") {
+      throw new origTypeError("The handler of an Object Event must be a function");
+    }
+    const entry = mapGet.call(objects, objectId);
+    if (!entry || entry.disabled || activeHasEnded) return;
+    entry.listeners.push({ name, handler, selfOnly });
+    host.registerListener(objectId, name, selfOnly);
+  }
+
+  function createObjectHandle(objectId, partNames) {
+    const selfOn = origFreeze(function on(name, handler) {
+      if (!activeEntry || activeEntry.objectId !== objectId) {
+        throw new origTypeError("Cannot register a listener on another object");
+      }
+      registerListenerFor(objectId, name, handler, true);
+    });
+
+    const call = origFreeze(function call(actionName, values) {
+      if (typeof actionName !== "string" || actionName.length === 0) {
+        throw new origTypeError("The name of an Object Action must be a non-empty string");
+      }
+      const valuesJson = serializeValues(values);
+      if (!activeEntry || activeEntry.disabled || activeHasEnded) return;
+      host.callObjectAction(activeEntry.objectId, objectId, actionName, valuesJson);
+    });
+
+    const isAvailable = origFreeze(function isAvailable(actionName) {
+      if (typeof actionName !== "string") {
+        throw new origTypeError("The name of an Object Action must be a string");
+      }
+      if (actionName.length === 0) return false;
+      return host.isActionAvailable(objectId, actionName);
+    });
+
+    const setAvailable = origFreeze(function setAvailable(actionName, yesOrNo) {
+      if (!activeEntry || activeEntry.objectId !== objectId) {
+        throw new origTypeError("Cannot change availability of another object");
+      }
+      if (typeof actionName !== "string" || actionName.length === 0) {
+        throw new origTypeError("The name of an Object Action must be a non-empty string");
+      }
+      if (typeof yesOrNo !== "boolean") {
+        throw new origTypeError("setAvailable expects a boolean");
+      }
+      if (activeHasEnded) return;
+      if (!host.setActionAvailable(objectId, actionName, yesOrNo)) {
+        throw new origError('Unknown Object Action "' + actionName + '"');
+      }
+    });
+
+    const partsObj = {};
+    for (let i = 0; i < partNames.length; i++) {
+      const partName = partNames[i];
+      const moveTo = origFreeze(function moveTo(place, seconds) {
+        if (!activeEntry || activeEntry.objectId !== objectId) {
+          throw new origTypeError("Cannot move a Part of another object");
+        }
+        const target = validatePlace(place);
+        if (typeof seconds !== "number" || !origIsFinite(seconds) || seconds < 0) {
+          throw new origTypeError("moveTo expects a non-negative number of seconds");
+        }
+        if (isReplaced(activeRoutineId)) return waitForever();
+        const waitId = host.startPartMove(
+          objectId,
+          activeRoutineId,
+          partName,
+          target,
+          seconds,
+        );
+        return trackWait(objectId, waitId);
+      });
+      partsObj[partName] = origFreeze({ moveTo });
+    }
+    origFreeze(partsObj);
+
+    const handle = origFreeze({
+      id: objectId,
+      on: selfOn,
+      call,
+      isAvailable,
+      setAvailable,
+      parts: partsObj,
+    });
+    mapSet.call(handles, objectId, handle);
+    return handle;
+  }
+
+  function getHandle(objectId) {
+    const existing = mapGet.call(handles, objectId);
+    if (existing) return existing;
+    return createObjectHandle(objectId, []);
+  }
+
+  function createObjectScope(objectId) {
     const entry = {
       objectId,
-      listeners,
+      listeners: [],
+      actionHandlers: new origMap(),
       currentRoutineId: null,
       disabled: false,
     };
     mapSet.call(objects, objectId, entry);
 
-    function registerListener(name, handler, selfOnly) {
+    const on = origFreeze(function on(name, handler) {
+      registerListenerFor(objectId, name, handler, false);
+    });
+
+    const send = origFreeze(function send(name, values) {
       if (typeof name !== "string" || name.length === 0) {
         throw new origTypeError("The name of an Object Event must be a non-empty string");
       }
-      if (typeof handler !== "function") {
-        throw new origTypeError("The handler of an Object Event must be a function");
+      if (setHas.call(reservedEventSet, name)) {
+        throw new origError('Cannot send predefined Object Event "' + name + '"');
       }
+      const valuesJson = serializeValues(values);
       if (activeHasEnded) return;
-      listeners.push({ name, handler, selfOnly });
-      host.registerListener(objectId, name, selfOnly);
-    }
-
-    const on = origFreeze(function on(name, handler) {
-      registerListener(name, handler, false);
+      host.sendObjectEvent(objectId, name, valuesJson);
     });
 
-    const selfOn = origFreeze(function on(name, handler) {
-      registerListener(name, handler, true);
+    const action = origFreeze(function action(name, handler) {
+      if (typeof name !== "string" || name.length === 0) {
+        throw new origTypeError("The name of an Object Action must be a non-empty string");
+      }
+      if (typeof handler !== "function") {
+        throw new origTypeError("The handler of an Object Action must be a function");
+      }
+      if (entry.disabled || activeHasEnded) return;
+      mapSet.call(entry.actionHandlers, name, handler);
+    });
+
+    const refuse = origFreeze(function refuse(reason) {
+      if (typeof reason !== "string" || reason.length === 0) {
+        throw new origTypeError("refuse expects a non-empty string reason");
+      }
+      if (
+        !activeAction ||
+        activeAction.settled ||
+        activeAction.objectId !== objectId
+      ) {
+        throw new origTypeError(
+          "refuse can only be called in an Object Action handler before it waits",
+        );
+      }
+      if (activeAction.refused === null) {
+        activeAction.refused = reason;
+      }
+      throw refusalSentinel;
     });
 
     const wait = origFreeze(function wait(seconds) {
@@ -636,34 +840,16 @@ export const SANDBOX_BOOTSTRAP = `
       host.log(objectId, text, stack);
     });
 
-    const partsObj = {};
-    for (let i = 0; i < partNames.length; i++) {
-      const partName = partNames[i];
-      const moveTo = origFreeze(function moveTo(place, seconds) {
-        const target = validatePlace(place);
-        if (typeof seconds !== "number" || !origIsFinite(seconds) || seconds < 0) {
-          throw new origTypeError("moveTo expects a non-negative number of seconds");
-        }
-        if (isReplaced(activeRoutineId)) return waitForever();
-        const waitId = host.startPartMove(
-          objectId,
-          activeRoutineId,
-          partName,
-          target,
-          seconds,
-        );
-        return trackWait(objectId, waitId);
-      });
-      partsObj[partName] = origFreeze({ moveTo });
-    }
-    origFreeze(partsObj);
-
-    const selfObj = origFreeze({
-      on: selfOn,
-      parts: partsObj,
-    });
-
-    return { self: selfObj, on, wait, behave, log };
+    return {
+      self: getHandle(objectId),
+      on,
+      send,
+      action,
+      refuse,
+      wait,
+      behave,
+      log,
+    };
   }
 
   // A promise that fails without anyone handling it is reported by the host after the turn.
@@ -680,29 +866,148 @@ export const SANDBOX_BOOTSTRAP = `
     enterRoutine(routineId);
   }
 
+  function failActionCall(callState, targetId, err) {
+    if (!callState.settled) {
+      callState.settled = true;
+      if (err !== refusalSentinel) {
+        callState.failed = reportGuestError(targetId, err);
+      }
+    } else if (err !== refusalSentinel) {
+      reportGuestError(targetId, err);
+    }
+  }
+
   return origFreeze({
-    initializeObject(objectId, partNames, compiledFn) {
-      const scope = createObjectScope(objectId, partNames);
+    registerObject(objectId, partNames) {
+      createObjectHandle(objectId, partNames);
+    },
+
+    initializeObject(objectId, compiledFn) {
+      const scope = createObjectScope(objectId);
       enterObject(objectId, null);
       try {
         compiledFn(
           scope.self,
           scope.on,
+          scope.send,
+          scope.action,
+          scope.refuse,
           scope.wait,
           scope.behave,
           scope.log,
           MISSION_STARTED,
+          ACTION_PERFORMED,
+          ACTION_REFUSED,
         );
       } catch (err) {
         reportGuestError(objectId, err);
       }
     },
 
+    startActionCall(targetId, actionName, callerId, values) {
+      if (setHas.call(disabledObjectSet, targetId)) {
+        activeAction = {
+          objectId: targetId,
+          settled: true,
+          refused: "Object Code is switched off",
+          failed: null,
+        };
+        return;
+      }
+      const entry = mapGet.call(objects, targetId);
+      const handler =
+        entry && !entry.disabled
+          ? mapGet.call(entry.actionHandlers, actionName)
+          : undefined;
+      if (!handler) {
+        activeAction = {
+          objectId: targetId,
+          settled: true,
+          refused: null,
+          failed: null,
+        };
+        return;
+      }
+
+      const callState = {
+        objectId: targetId,
+        settled: false,
+        refused: null,
+        failed: null,
+      };
+      activeAction = callState;
+      enterObject(targetId, null);
+
+      const actionArg = buildFrozenPayload(values, {
+        caller: getHandle(callerId),
+      });
+      let returned;
+      try {
+        returned = handler(actionArg);
+      } catch (err) {
+        failActionCall(callState, targetId, err);
+        return;
+      }
+
+      if (callState.refused !== null) {
+        callState.settled = true;
+      }
+
+      if (
+        returned !== null &&
+        (typeof returned === "object" || typeof returned === "function")
+      ) {
+        let thenFn;
+        try {
+          thenFn = returned.then;
+        } catch (err) {
+          failActionCall(callState, targetId, err);
+          return;
+        }
+        if (typeof thenFn === "function") {
+          const onFulfilled = () => {
+            if (!callState.settled) callState.settled = true;
+          };
+          const onRejected = (err) => {
+            failActionCall(callState, targetId, err);
+          };
+          try {
+            withOwnRead(thenFn, returned, [onFulfilled, onRejected]);
+          } catch (err) {
+            failActionCall(callState, targetId, err);
+          }
+          return;
+        }
+      }
+
+      callState.settled = true;
+    },
+
+    finishActionCall() {
+      const callState = activeAction;
+      activeAction = null;
+      if (!callState) return { status: "performed", reason: "" };
+      callState.settled = true;
+      if (callState.refused !== null) {
+        return { status: "refused", reason: callState.refused };
+      }
+      if (callState.failed !== null) {
+        return { status: "refused", reason: callState.failed };
+      }
+      return { status: "performed", reason: "" };
+    },
+
     dispatchObjectEvent(objectId, name, senderId, values) {
       const entry = mapGet.call(objects, objectId);
       if (!entry || entry.disabled) return;
       const snapshot = origArraySlice.call(entry.listeners);
-      const objectEvent = origFreeze(origObjectAssign({ sender: senderId }, values));
+      const senderHandle = senderId === null ? null : getHandle(senderId);
+      const extra = { sender: senderHandle };
+      if (name === ACTION_PERFORMED || name === ACTION_REFUSED) {
+        extra.caller =
+          typeof values.caller === "string" ? getHandle(values.caller) : null;
+      }
+      const objectEvent = buildFrozenPayload(values, extra);
       for (let i = 0; i < snapshot.length; i++) {
         const listener = snapshot[i];
         if (listener.name !== name) continue;
@@ -713,6 +1018,7 @@ export const SANDBOX_BOOTSTRAP = `
     },
 
     reportRejection(objectId, reason) {
+      if (reason === refusalSentinel) return;
       reportGuestError(objectId, reason);
     },
 
@@ -755,10 +1061,12 @@ export const SANDBOX_BOOTSTRAP = `
     },
 
     disableObject(objectId) {
+      setAdd.call(disabledObjectSet, objectId);
       const entry = mapGet.call(objects, objectId);
       if (entry) {
         entry.disabled = true;
         entry.listeners.length = 0;
+        mapClear.call(entry.actionHandlers);
         mapDelete.call(objects, objectId);
       }
       const toDelete = [];
