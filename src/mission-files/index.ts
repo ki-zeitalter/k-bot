@@ -13,6 +13,7 @@ import {
   type TileRotation,
 } from "../simulation/index.ts";
 import { readDefinitions } from "./definitions.ts";
+import { checkAssets, checkFloorTypes, type KnownAssets } from "./details.ts";
 import { formatJsonSyntaxError } from "./json-error.ts";
 import { readObjects } from "./objects.ts";
 import {
@@ -26,6 +27,8 @@ import {
   type JsonObject,
 } from "./primitives.ts";
 
+export type { AssetKind } from "../asset-catalog/types.ts";
+export type { KnownAssets } from "./details.ts";
 export { writeMission } from "./write.ts";
 
 export const CURRENT_FORMAT_VERSION = 1;
@@ -38,13 +41,6 @@ export type FormatConverters = Readonly<Record<number, FormatConverter>>;
 
 /** Built-in converters for older Mission file formats (currently only version 1 exists). */
 const FORMAT_CONVERTERS: FormatConverters = {};
-
-export type AssetKind = "model" | "sound" | "image";
-
-/** Catalog of existing Assets passed to `readMission` (accepts a Set of names or a Map with Asset kinds). */
-export type KnownAssets =
-  | ReadonlySet<string>
-  | ReadonlyMap<string, AssetKind | { readonly kind: AssetKind }>;
 
 export interface ReadMissionOptions {
   /** Override step-by-step converters (used to test older format conversion). */
@@ -330,175 +326,6 @@ function readMetadata(
     ...(basedOn ? { basedOn } : {}),
     ...(backgroundSound ? { backgroundSound } : {}),
   };
-}
-
-function lookupAsset(
-  knownAssets: KnownAssets,
-  name: string,
-):
-  | { readonly found: false }
-  | { readonly found: true; readonly kind?: AssetKind } {
-  if (!("get" in knownAssets)) {
-    return knownAssets.has(name) ? { found: true } : { found: false };
-  }
-  const entry = knownAssets.get(name);
-  if (entry === undefined) return { found: false };
-  return {
-    found: true,
-    kind: typeof entry === "string" ? entry : entry.kind,
-  };
-}
-
-function checkAssetReference(
-  name: string,
-  expectedKind: AssetKind | undefined,
-  place: string,
-  knownAssets: KnownAssets,
-  warnings: LogEntry[],
-  context?: { readonly object?: string; readonly definition?: string },
-): void {
-  const result = lookupAsset(knownAssets, name);
-  if (!result.found) {
-    const label = expectedKind ? `${expectedKind} Asset` : "Asset";
-    warnings.push({
-      step: 0,
-      kind: "warning",
-      text: `Unknown ${label} "${name}" in ${place}`,
-      ...context,
-    });
-    return;
-  }
-  if (
-    expectedKind !== undefined &&
-    result.kind !== undefined &&
-    result.kind !== expectedKind
-  ) {
-    warnings.push({
-      step: 0,
-      kind: "warning",
-      text: `Asset "${name}" in ${place} is a ${result.kind}, expected a ${expectedKind}`,
-      ...context,
-    });
-  }
-}
-
-function checkFloorTypes(
-  mission: Mission,
-  knownFloorTypes: ReadonlySet<string>,
-  warnings: LogEntry[],
-): void {
-  if (!knownFloorTypes.has(mission.floor.type)) {
-    warnings.push({
-      step: 0,
-      kind: "warning",
-      text: `Unknown Floor Type "${mission.floor.type}" in floor.type`,
-    });
-  }
-  for (let i = 0; i < mission.floor.tiles.length; i++) {
-    const tile = mission.floor.tiles[i]!;
-    if (!knownFloorTypes.has(tile.type)) {
-      warnings.push({
-        step: 0,
-        kind: "warning",
-        text: `Unknown Floor Type "${tile.type}" in floor.tiles[${i}]`,
-      });
-    }
-  }
-  for (const [defId, def] of Object.entries(mission.definitions)) {
-    for (const [partName, part] of Object.entries(def.parts)) {
-      if (part.floorType !== null && !knownFloorTypes.has(part.floorType)) {
-        warnings.push({
-          step: 0,
-          kind: "warning",
-          text: `Unknown Floor Type "${part.floorType}" on part "${partName}"`,
-          definition: defId,
-        });
-      }
-    }
-  }
-}
-
-function checkAssets(
-  mission: Mission,
-  knownAssets: KnownAssets,
-  warnings: LogEntry[],
-): void {
-  if (mission.backgroundSound) {
-    checkAssetReference(
-      mission.backgroundSound,
-      "sound",
-      "backgroundSound",
-      knownAssets,
-      warnings,
-    );
-  }
-  for (const [defId, def] of Object.entries(mission.definitions)) {
-    const defContext = { definition: defId };
-    for (const [partName, part] of Object.entries(def.parts)) {
-      if (part.model !== null) {
-        checkAssetReference(
-          part.model,
-          "model",
-          `part "${partName}"`,
-          knownAssets,
-          warnings,
-          defContext,
-        );
-      }
-    }
-    for (const [propName, decl] of Object.entries(def.properties)) {
-      if (
-        decl.type === "asset" &&
-        decl.default !== null &&
-        decl.default !== ""
-      ) {
-        checkAssetReference(
-          decl.default,
-          undefined,
-          `property "${propName}" default`,
-          knownAssets,
-          warnings,
-          defContext,
-        );
-      }
-    }
-    for (const [actionName, action] of Object.entries(def.actions)) {
-      for (const [valueName, decl] of Object.entries(action.values)) {
-        if (
-          decl.type === "asset" &&
-          decl.default !== null &&
-          decl.default !== ""
-        ) {
-          checkAssetReference(
-            decl.default,
-            undefined,
-            `action "${actionName}" value "${valueName}" default`,
-            knownAssets,
-            warnings,
-            defContext,
-          );
-        }
-      }
-    }
-  }
-  for (const instance of mission.objects) {
-    const def = definitionFor(mission, instance.definition);
-    if (!def) continue;
-    for (const [propName, decl] of Object.entries(def.properties)) {
-      if (decl.type !== "asset") continue;
-      const value = instance.properties[propName];
-      if (typeof value === "string" && value !== "" && value !== decl.default) {
-        checkAssetReference(
-          value,
-          undefined,
-          `property "${propName}"`,
-          knownAssets,
-          warnings,
-          { object: instance.id, definition: instance.definition },
-        );
-      }
-    }
-  }
 }
 
 /** Reads, converts if older, and validates a Mission file (JSON string or parsed object). */

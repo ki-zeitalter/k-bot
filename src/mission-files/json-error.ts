@@ -165,18 +165,13 @@ function findJsonErrorLine(source: string): number {
   return lineAtOffset(source, source.length);
 }
 
-/** Formats a `JSON.parse` failure so it always names the 1-based line in the file. */
+/**
+ * Formats a `JSON.parse` failure so it always names the 1-based line in the file.
+ * Derives the line by scanning `source` directly so file content embedded in engine
+ * error messages cannot mislead line reporting.
+ */
 export function formatJsonSyntaxError(source: string, error: unknown): string {
   const detail = error instanceof Error ? error.message : String(error);
-  const lineMatch = /\bline\s+(\d+)\b/i.exec(detail);
-  if (lineMatch?.[1]) {
-    return `line ${Number(lineMatch[1])}: Invalid JSON (${detail})`;
-  }
-  const posMatch = /\bposition\s+(\d+)\b/i.exec(detail);
-  if (posMatch?.[1]) {
-    const line = lineAtOffset(source, Number(posMatch[1]));
-    return `line ${line}: Invalid JSON (${detail})`;
-  }
   const line = findJsonErrorLine(source);
   return `line ${line}: Invalid JSON (${detail})`;
 }

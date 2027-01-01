@@ -55,24 +55,12 @@ export interface MissionFloor {
   readonly tiles: readonly FloorTile[];
 }
 
-export interface FloorTypeSpec {
-  readonly name: string;
-  /** How far steps on this Floor Type carry relative to metal plate (ADR 0016). */
-  readonly stepCarry: number;
-}
-
-export const DEFAULT_FLOOR_TYPE = "metal-plate";
-
 /** Floor Types built into the game. */
-export const FLOOR_TYPES: Readonly<Record<string, FloorTypeSpec>> = {
-  "metal-plate": { name: "metal-plate", stepCarry: 1 },
-  carpet: { name: "carpet", stepCarry: 0.35 },
-  grating: { name: "grating", stepCarry: 1.6 },
-};
-
-export const KNOWN_FLOOR_TYPES: ReadonlySet<string> = new Set(
-  Object.keys(FLOOR_TYPES),
-);
+export const KNOWN_FLOOR_TYPES: ReadonlySet<string> = new Set([
+  "metal-plate",
+  "carpet",
+  "grating",
+]);
 
 export interface DefinitionOrigin {
   readonly name: string;

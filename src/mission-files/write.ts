@@ -22,6 +22,33 @@ function sortedKeys(record: Readonly<Record<string, unknown>>): string[] {
   return Object.keys(record).toSorted(compareKeys);
 }
 
+function mapSortedRecord<T, U>(
+  record: Readonly<Record<string, T>>,
+  transform: (value: T) => U,
+): Record<string, U> {
+  const out: Record<string, U> = {};
+  for (const key of sortedKeys(record)) {
+    const entry = record[key];
+    if (entry !== undefined) out[key] = transform(entry);
+  }
+  return out;
+}
+
+function diffSortedRecord<T, U>(
+  record: Readonly<Record<string, T>>,
+  keep: (key: string, value: T) => boolean,
+  transform: (value: T) => U,
+): Record<string, U> | undefined {
+  const diff: Record<string, U> = {};
+  for (const key of sortedKeys(record)) {
+    const entry = record[key];
+    if (entry !== undefined && keep(key, entry)) {
+      diff[key] = transform(entry);
+    }
+  }
+  return Object.keys(diff).length > 0 ? diff : undefined;
+}
+
 function canonicalValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalValue);
   if (isPlainObject(value)) {
@@ -105,12 +132,7 @@ function writePropertyDeclaration(decl: PropertyDeclaration) {
 function writePropertyDeclarations(
   declarations: Readonly<Record<string, PropertyDeclaration>>,
 ) {
-  const out: Record<string, unknown> = {};
-  for (const key of sortedKeys(declarations)) {
-    const decl = declarations[key];
-    if (decl) out[key] = writePropertyDeclaration(decl);
-  }
-  return out;
+  return mapSortedRecord(declarations, writePropertyDeclaration);
 }
 
 function writeAction(action: ActionDeclaration) {
@@ -123,25 +145,15 @@ function writeAction(action: ActionDeclaration) {
 }
 
 function writeDefinition(def: ObjectDefinition) {
-  const parts: Record<string, unknown> = {};
-  for (const key of sortedKeys(def.parts)) {
-    const part = def.parts[key];
-    if (part) parts[key] = writePart(part);
-  }
-  const actions: Record<string, unknown> = {};
-  for (const key of sortedKeys(def.actions)) {
-    const action = def.actions[key];
-    if (action) actions[key] = writeAction(action);
-  }
   return {
     name: def.name,
     ...(def.origin
       ? { origin: { name: def.origin.name, version: def.origin.version } }
       : {}),
-    parts,
+    parts: mapSortedRecord(def.parts, writePart),
     builtIn: canonicalValue(def.builtIn),
     properties: writePropertyDeclarations(def.properties),
-    actions,
+    actions: mapSortedRecord(def.actions, writeAction),
     code: [...def.code],
   };
 }
@@ -150,46 +162,39 @@ function writeInstanceBuiltIn(
   instance: ObjectInstance,
   definition: ObjectDefinition | undefined,
 ): Record<string, unknown> | undefined {
-  const diff: Record<string, unknown> = {};
-  for (const key of sortedKeys(instance.builtIn)) {
-    const value = instance.builtIn[key];
-    if (!definition || !deepEqual(value, definition.builtIn[key])) {
-      diff[key] = canonicalValue(value);
-    }
-  }
-  return Object.keys(diff).length > 0 ? diff : undefined;
+  return diffSortedRecord(
+    instance.builtIn,
+    (key, value) => !definition || !deepEqual(value, definition.builtIn[key]),
+    canonicalValue,
+  );
 }
 
 function writeInstanceProperties(
   instance: ObjectInstance,
   definition: ObjectDefinition | undefined,
 ): Record<string, PropertyValue> | undefined {
-  const diff: Record<string, PropertyValue> = {};
-  for (const key of sortedKeys(instance.properties)) {
-    const value = instance.properties[key];
-    if (value === undefined) continue;
-    const decl = definition?.properties[key];
-    if (!decl || !deepEqual(value, decl.default)) {
-      diff[key] = Array.isArray(value) ? [...value] : value;
-    }
-  }
-  return Object.keys(diff).length > 0 ? diff : undefined;
+  return diffSortedRecord(
+    instance.properties,
+    (key, value) => {
+      const decl = definition?.properties[key];
+      return !decl || !deepEqual(value, decl.default);
+    },
+    (value) => (Array.isArray(value) ? [...value] : value),
+  );
 }
 
 function writeInstanceAvailable(
   instance: ObjectInstance,
   definition: ObjectDefinition | undefined,
 ): Record<string, boolean> | undefined {
-  const diff: Record<string, boolean> = {};
-  for (const key of sortedKeys(instance.available)) {
-    const enabled = instance.available[key];
-    if (enabled === undefined) continue;
-    const decl = definition?.actions[key];
-    if (!decl || enabled !== decl.available) {
-      diff[key] = enabled;
-    }
-  }
-  return Object.keys(diff).length > 0 ? diff : undefined;
+  return diffSortedRecord(
+    instance.available,
+    (key, enabled) => {
+      const decl = definition?.actions[key];
+      return !decl || enabled !== decl.available;
+    },
+    (enabled) => enabled,
+  );
 }
 
 function writeObject(instance: ObjectInstance, mission: Mission) {
@@ -228,11 +233,7 @@ function writeTile(tile: FloorTile) {
  * Object Code as a list of lines, and optional instance defaults omitted.
  */
 export function writeMission(mission: Mission): string {
-  const definitions: Record<string, unknown> = {};
-  for (const key of sortedKeys(mission.definitions)) {
-    const def = mission.definitions[key];
-    if (def) definitions[key] = writeDefinition(def);
-  }
+  const definitions = mapSortedRecord(mission.definitions, writeDefinition);
 
   const output = {
     formatVersion: mission.formatVersion,

@@ -1946,6 +1946,18 @@ test("Rendering interpolates moving Parts and the android smoothly between two S
   expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(0.5);
 });
 
+async function openMissionFile(page: Page, name: string, contents: string) {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByRole("button", { name: "Open file" }).click(),
+  ]);
+  await chooser.setFiles({
+    name,
+    mimeType: "application/json",
+    buffer: Buffer.from(contents),
+  });
+}
+
 test("Open file starts a Mission that is not in the repo, and works cleanly with Restart and Back to the list", async ({
   page,
 }) => {
@@ -1984,18 +1996,12 @@ test("Open file starts a Mission that is not in the repo, and works cleanly with
     ],
   });
 
-  const openButton = page.getByRole("button", { name: "Open file" });
-  await expect(openButton).toBeVisible();
-
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    openButton.click(),
-  ]);
-  await chooser.setFiles({
-    name: "external-hangar.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(externalMission, null, 2)),
-  });
+  await expect(page.getByRole("button", { name: "Open file" })).toBeVisible();
+  await openMissionFile(
+    page,
+    "external-hangar.json",
+    JSON.stringify(externalMission, null, 2),
+  );
 
   await page.waitForFunction(() => window.testHook?.ready === true);
   await expect(
@@ -2031,20 +2037,12 @@ test("Open file refuses a faulty file naming the place, and lets the player choo
 }) => {
   await page.goto("/?paused");
 
-  const openFile = async (name: string, contents: string) => {
-    const [chooser] = await Promise.all([
-      page.waitForEvent("filechooser"),
-      page.getByRole("button", { name: "Open file" }).click(),
-    ]);
-    await chooser.setFiles({
-      name,
-      mimeType: "application/json",
-      buffer: Buffer.from(contents),
-    });
-  };
-
   // 1. Invalid JSON refuses and names the faulty line.
-  await openFile("broken.json", '{\n  "formatVersion": 1,\n  "title": ,\n}');
+  await openMissionFile(
+    page,
+    "broken.json",
+    '{\n  "formatVersion": 1,\n  "title": ,\n}',
+  );
   const alert = page.getByRole("alert");
   await expect(alert).toBeVisible();
   await expect(alert).toContainText(/line 3\b/i);
@@ -2055,7 +2053,7 @@ test("Open file refuses a faulty file naming the place, and lets the player choo
   const badStructure = makeCustomMission({
     bounds: { minX: 0.5, minZ: 0, maxX: 10, maxZ: 10 },
   });
-  await openFile("bad-bounds.json", JSON.stringify(badStructure));
+  await openMissionFile(page, "bad-bounds.json", JSON.stringify(badStructure));
   await expect(alert).toBeVisible();
   await expect(alert).toContainText(/bounds\.minX/);
 
@@ -2065,7 +2063,7 @@ test("Open file refuses a faulty file naming the place, and lets the player choo
     title: "Recovered mission",
     goal: "Started right after refusal.",
   });
-  await openFile("valid.json", JSON.stringify(validMission));
+  await openMissionFile(page, "valid.json", JSON.stringify(validMission));
   await page.waitForFunction(() => window.testHook?.ready === true);
   await expect(
     page.getByRole("heading", { name: "Recovered mission" }),
@@ -2074,7 +2072,8 @@ test("Open file refuses a faulty file naming the place, and lets the player choo
   // 4. Return to list, trigger a refusal again, and choose a built-in Mission from the list at once.
   await page.getByRole("button", { name: "Back to the list" }).click();
   await expect(alert).toBeHidden();
-  await openFile(
+  await openMissionFile(
+    page,
     "newer.json",
     JSON.stringify(makeCustomMission({ formatVersion: 99 })),
   );
@@ -2103,7 +2102,7 @@ test("Open file starts a Mission with small mistakes and writes them to the brow
 
   const missionWithWarnings = makeCustomMission({
     id: "88888888-8888-4888-8888-888888888888",
-    title: "Draft with mistakes",
+    title: "Mission with mistakes",
     goal: "Run despite small mistakes.",
     floor: { type: "mystery-floor", tiles: [] },
     definitions: {
@@ -2136,19 +2135,15 @@ test("Open file starts a Mission with small mistakes and writes them to the brow
     ],
   });
 
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    page.getByRole("button", { name: "Open file" }).click(),
-  ]);
-  await chooser.setFiles({
-    name: "draft-with-mistakes.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(missionWithWarnings)),
-  });
+  await openMissionFile(
+    page,
+    "mission-with-mistakes.json",
+    JSON.stringify(missionWithWarnings),
+  );
 
   await page.waitForFunction(() => window.testHook?.ready === true);
   await expect(
-    page.getByRole("heading", { name: "Draft with mistakes" }),
+    page.getByRole("heading", { name: "Mission with mistakes" }),
   ).toBeVisible();
 
   // Mistakes are recorded in plain-data log entries and written to the browser console.

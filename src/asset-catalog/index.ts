@@ -1,4 +1,6 @@
-export type AssetKind = "model" | "sound" | "image";
+import type { AssetKind } from "./types.ts";
+
+export type { AssetKind } from "./types.ts";
 
 export interface AssetEntry {
   /** Folder name in `assets/`. */

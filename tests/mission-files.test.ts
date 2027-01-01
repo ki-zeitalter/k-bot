@@ -239,6 +239,14 @@ describe("readMission", () => {
       expect(truncated.errors.join("\n")).toMatch(/line 3\b/i);
     }
 
+    // Text inside the file mentioning "line 99" must not fool line reporting.
+    const misleadingText = readMission('{\n  "a": , "line 99"\n}');
+    expect(misleadingText.ok).toBe(false);
+    if (!misleadingText.ok) {
+      expect(misleadingText.errors.join("\n")).toMatch(/line 2\b/i);
+      expect(misleadingText.errors.join("\n")).not.toMatch(/^line 99\b/i);
+    }
+
     const empty = readMission("");
     expect(empty.ok).toBe(false);
     if (!empty.ok) {
@@ -626,7 +634,7 @@ describe("readMission", () => {
             position: { x: 4, y: 0, z: 4 },
             properties: {
               opener: "missing-button",
-              linked: ["android-1", "missing-sensor"],
+              linked: ["android-1", "missing-alarm"],
               unknownProp: 42,
             },
           },
@@ -658,7 +666,7 @@ describe("readMission", () => {
           kind: "warning",
           object: "door-1",
           definition: "door",
-          text: expect.stringMatching(/missing-sensor/),
+          text: expect.stringMatching(/missing-alarm/),
         }),
       ]),
     );

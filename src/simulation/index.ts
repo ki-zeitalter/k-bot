@@ -28,8 +28,6 @@ import { STEPS_PER_SECOND } from "./step-clock.ts";
 export {
   ANDROID_DEFINITION,
   ANDROID_DEFINITION_ID,
-  DEFAULT_FLOOR_TYPE,
-  FLOOR_TYPES,
   KNOWN_FLOOR_TYPES,
   definitionFor,
   type ActionDeclaration,
@@ -38,7 +36,6 @@ export {
   type DefinitionOrigin,
   type Direction,
   type FloorTile,
-  type FloorTypeSpec,
   type LogEntry,
   type LogKind,
   type MainLightSpec,
