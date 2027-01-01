@@ -1,10 +1,7 @@
 import { readMission } from "../mission-files/index.ts";
-import type { LogEntry, Mission } from "../simulation/index.ts";
+import type { BuiltInMission } from "../page/types.ts";
 
-export interface BuiltInMission {
-  readonly mission: Mission;
-  readonly warnings: readonly LogEntry[];
-}
+export type { BuiltInMission } from "../page/types.ts";
 
 const missionFiles = import.meta.glob<string>("../../missions/*.json", {
   query: "?raw",

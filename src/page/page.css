@@ -111,42 +111,52 @@ canvas[hidden],
 
 .mission-hud {
   position: fixed;
-  top: 16px;
-  left: 16px;
+  top: 8px;
+  left: 8px;
+  right: 8px;
   z-index: 10;
-  max-width: min(420px, calc(100vw - 32px));
-  padding: 12px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  max-width: 560px;
+  padding: 6px 10px;
   border: 1px solid rgba(143, 180, 224, 0.35);
   border-radius: 6px;
   background: rgba(11, 16, 22, 0.82);
   color: #e6eef8;
+  pointer-events: none;
 }
 
 .mission-hud-title {
-  margin: 0 0 4px;
-  font-size: 16px;
+  margin: 0;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.2;
 }
 
 .mission-hud-goal {
-  margin: 0 0 10px;
-  font-size: 13px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.2;
   color: #c5d3e3;
 }
 
 .mission-hud-actions {
   display: flex;
-  gap: 8px;
+  gap: 6px;
 }
 
 .mission-hud-button {
-  padding: 5px 11px;
+  pointer-events: auto;
+  padding: 4px 9px;
   border: 1px solid rgba(143, 180, 224, 0.45);
   border-radius: 4px;
   background: rgba(20, 29, 40, 0.9);
   color: #e6eef8;
   font:
-    500 13px/1.2 system-ui,
+    500 12px/1.2 system-ui,
     -apple-system,
     sans-serif;
   cursor: pointer;

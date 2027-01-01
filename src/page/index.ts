@@ -1,7 +1,7 @@
-import type { BuiltInMission } from "../missions/index.ts";
 import type { Mission } from "../simulation/index.ts";
+import type { BuiltInMission } from "./types.ts";
 
-export type PageView = "list" | "loading" | "playing";
+export type { BuiltInMission, PageView } from "./types.ts";
 
 export interface PageCallbacks {
   readonly onChooseMission: (entry: BuiltInMission) => void;
@@ -89,8 +89,10 @@ export function mountPageUi(
     callbacks.onBackToList();
   });
 
+  const hudInfo = createElement("div", "mission-hud-info");
+  hudInfo.append(hudTitle, hudGoal);
   actions.append(restartButton, backButton);
-  hud.append(hudTitle, hudGoal, actions);
+  hud.append(hudInfo, actions);
 
   container.append(listView, hud);
 

@@ -1,4 +1,4 @@
-import type { PageView } from "./page/index.ts";
+import type { PageView } from "./page/types.ts";
 import type {
   LogEntry,
   Position,
