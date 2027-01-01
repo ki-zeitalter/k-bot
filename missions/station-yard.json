@@ -1,0 +1,141 @@
+{
+  "formatVersion": 1,
+  "id": "8b4d6e3a-2c7f-4a1e-9b5d-1e3f7a9c2d01",
+  "title": "Station yard",
+  "description": "An open station yard with supply crates to walk, run and jump around.",
+  "goal": "Explore the station yard with the android.",
+  "author": "ki-zeitalter",
+  "bounds": {
+    "minX": -10,
+    "minZ": -10,
+    "maxX": 10,
+    "maxZ": 10
+  },
+  "backgroundSound": "station-hum",
+  "light": {
+    "surroundings": {
+      "color": "#5f7f9f",
+      "strength": 0.5
+    },
+    "main": {
+      "direction": {
+        "x": 12,
+        "y": -20,
+        "z": -6
+      },
+      "color": "#8fb4e0",
+      "strength": 0.9
+    }
+  },
+  "floor": {
+    "type": "metal-plate",
+    "tiles": []
+  },
+  "definitions": {
+    "crate-cluster": {
+      "name": "Crate cluster",
+      "parts": {
+        "main": {
+          "position": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "rotation": 0,
+          "model": "supply-crate",
+          "shapes": [
+            {
+              "kind": "box",
+              "position": {
+                "x": 0,
+                "y": 0.6,
+                "z": 0
+              },
+              "rotation": 0,
+              "size": {
+                "x": 1.2,
+                "y": 1.2,
+                "z": 1.2
+              }
+            }
+          ],
+          "blocks": true,
+          "blocksView": true,
+          "walkable": true,
+          "routesLeadThrough": false,
+          "floorType": null,
+          "light": null
+        },
+        "side": {
+          "position": {
+            "x": 1.5,
+            "y": 0,
+            "z": 0.4
+          },
+          "rotation": 90,
+          "model": "supply-crate",
+          "shapes": [
+            {
+              "kind": "box",
+              "position": {
+                "x": 0,
+                "y": 0.6,
+                "z": 0
+              },
+              "rotation": 0,
+              "size": {
+                "x": 1.2,
+                "y": 1.2,
+                "z": 1.2
+              }
+            }
+          ],
+          "blocks": true,
+          "blocksView": true,
+          "walkable": true,
+          "routesLeadThrough": false,
+          "floorType": null,
+          "light": null
+        }
+      },
+      "builtIn": {},
+      "properties": {},
+      "actions": {},
+      "code": []
+    }
+  },
+  "objects": [
+    {
+      "id": "android-1",
+      "definition": "android",
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "rotation": 0
+    },
+    {
+      "id": "crates-1",
+      "definition": "crate-cluster",
+      "name": "West crates",
+      "position": {
+        "x": -4.5,
+        "y": 0,
+        "z": -4.5
+      },
+      "rotation": 0
+    },
+    {
+      "id": "crates-2",
+      "definition": "crate-cluster",
+      "name": "North crates",
+      "position": {
+        "x": 5,
+        "y": 0,
+        "z": -5
+      },
+      "rotation": 90
+    }
+  ]
+}

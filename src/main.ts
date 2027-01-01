@@ -1,53 +1,226 @@
+import { assetCatalog } from "./asset-catalog/index.ts";
 import { mountCredits } from "./credits/index.ts";
 import { createKeyboardInput } from "./input/index.ts";
+import { collectUsedAssets, readMission } from "./mission-files/index.ts";
+import { createMissionRunner } from "./mission-runner/index.ts";
+import { builtInMissions, type BuiltInMission } from "./missions/index.ts";
+import { mountPageUi, type PageView } from "./page/index.ts";
 import {
   createRendering,
-  loadAssets,
+  loadMissionModels,
+  type LoadedModel,
   type Rendering,
 } from "./rendering/index.ts";
 import {
-  createSimulation,
   createStepClock,
+  type LogEntry,
+  type Mission,
   type SimulationEvent,
 } from "./simulation/index.ts";
-import { createSound, loadSounds, type Sound } from "./sound/index.ts";
+import { createSound, loadMissionSounds, type Sound } from "./sound/index.ts";
 
-const canvas = document.querySelector("canvas");
-if (!canvas) throw new Error("index.html has no canvas");
-const loadingDisplay = document.querySelector(".loading-display");
+/** Stops catching up steps for this frame on a very slow PC so the browser can draw a frame. */
+const MAX_FRAME_STEP_MS = 100;
 
-const simulation = createSimulation();
+interface ActiveMission {
+  readonly mission: Mission;
+  readonly loadLog: readonly LogEntry[];
+  readonly models: ReadonlyMap<string, LoadedModel>;
+  readonly sounds: ReadonlyMap<string, AudioBuffer>;
+}
+
+const foundCanvas = document.querySelector("canvas");
+if (!foundCanvas) throw new Error("index.html has no canvas");
+const canvas: HTMLCanvasElement = foundCanvas;
+const loadingDisplay = document.querySelector<HTMLElement>(".loading-display");
+if (!loadingDisplay) throw new Error("index.html has no loading display");
+
+const runner = createMissionRunner();
 const clock = createStepClock();
-const input = createKeyboardInput(window, () => sound?.toggleMute());
+const input = createKeyboardInput(window, () => {
+  sound?.toggleMute();
+  if (sound) persistedMuted = sound.muted;
+});
 
+let view: PageView = "list";
 let rendering: Rendering | undefined;
 let sound: Sound | undefined;
-let ready = false;
+let activeMission: ActiveMission | undefined;
+let activeLoad = 0;
+let rafId: number | undefined;
 let creditsOpen = false;
+let persistedMuted = false;
 let previous: number | undefined;
 let paused = false;
 
 function syncInput() {
-  input.setEnabled(ready && !creditsOpen);
+  input.setEnabled(view === "playing" && !creditsOpen);
 }
-syncInput();
+
+function stopLoop() {
+  if (rafId !== undefined) {
+    cancelAnimationFrame(rafId);
+    rafId = undefined;
+  }
+  previous = undefined;
+}
+
+function stopActiveRun() {
+  stopLoop();
+  runner.stop();
+  rendering?.unmount();
+  if (sound) {
+    persistedMuted = sound.muted;
+    sound.dispose();
+    sound = undefined;
+  }
+}
 
 function advance(steps: number) {
-  if (!rendering || !sound) throw new Error("App is not ready yet");
+  if (!runner.running || !rendering || !sound) {
+    throw new Error("No Mission is currently playing");
+  }
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
-    events.push(...simulation.step(input.read()));
+    events.push(...runner.step(input.read()).events);
   }
-  rendering.draw(simulation.state);
-  sound.update(simulation.state, events);
+  rendering.draw(runner.state);
+  sound.update(runner.state, events);
+}
+
+function stepWithinBudget(steps: number): SimulationEvent[] {
+  if (paused || steps <= 0) return [];
+  const startedAt = performance.now();
+  const events: SimulationEvent[] = [];
+  for (let i = 0; i < steps; i++) {
+    events.push(...runner.step(input.read()).events);
+    if (i + 1 < steps && performance.now() - startedAt >= MAX_FRAME_STEP_MS) {
+      break;
+    }
+  }
+  return events;
 }
 
 function frame(now: number) {
+  if (view !== "playing" || !runner.running || !rendering || !sound) return;
   const steps = clock.stepsDue((now - (previous ?? now)) / 1000);
   previous = now;
-  advance(paused ? 0 : steps);
-  requestAnimationFrame(frame);
+  const events = stepWithinBudget(steps);
+  rendering.draw(runner.state);
+  sound.update(runner.state, events);
+  rafId = requestAnimationFrame(frame);
 }
+
+function beginRun(loaded: ActiveMission, seed: number | undefined) {
+  stopLoop();
+  clock.reset();
+  runner.start(loaded.mission, { seed, initialLog: loaded.loadLog });
+
+  rendering ??= createRendering(canvas);
+  rendering.mount(runner.state, loaded.models);
+
+  sound?.dispose();
+  sound = createSound(
+    {
+      sounds: loaded.sounds,
+      backgroundSound: loaded.mission.backgroundSound,
+      muted: persistedMuted,
+    },
+    window,
+  );
+
+  view = "playing";
+  pageUi.showPlaying(loaded.mission);
+  rendering.draw(runner.state);
+  sound.update(runner.state, []);
+  syncInput();
+  rafId = requestAnimationFrame(frame);
+}
+
+async function startMission(
+  mission: Mission,
+  warnings: readonly LogEntry[],
+  seed?: number,
+) {
+  const token = ++activeLoad;
+  stopActiveRun();
+  activeMission = undefined;
+  view = "loading";
+  pageUi.showLoading();
+  syncInput();
+
+  const used = collectUsedAssets(mission);
+  const [loadedModels, loadedSounds] = await Promise.all([
+    loadMissionModels(used.models, assetCatalog),
+    loadMissionSounds(used.sounds, assetCatalog),
+  ]);
+  if (token !== activeLoad) return;
+
+  activeMission = {
+    mission,
+    loadLog: [...warnings, ...loadedModels.log, ...loadedSounds.log],
+    models: loadedModels.models,
+    sounds: loadedSounds.sounds,
+  };
+  beginRun(activeMission, seed);
+}
+
+function restartMission() {
+  if (!activeMission) return;
+  if (sound) persistedMuted = sound.muted;
+  beginRun(activeMission, undefined);
+}
+
+function returnToList() {
+  activeLoad += 1;
+  stopActiveRun();
+  activeMission = undefined;
+  view = "list";
+  pageUi.showList();
+  syncInput();
+}
+
+function resolveMissionInput(inputMission: unknown): BuiltInMission {
+  if (typeof inputMission === "string") {
+    const match = builtInMissions.find(
+      ({ mission }) =>
+        mission.id === inputMission || mission.title === inputMission,
+    );
+    if (match) return match;
+    // Also allow passing raw Mission JSON directly as a string.
+    const parsed = readMission(inputMission);
+    if (parsed.ok)
+      return { mission: parsed.mission, warnings: parsed.warnings };
+    throw new Error(`Mission "${inputMission}" not found`);
+  }
+  const parsed = readMission(inputMission);
+  if (!parsed.ok) {
+    throw new Error(`Invalid Mission: ${parsed.errors.join("; ")}`);
+  }
+  return { mission: parsed.mission, warnings: parsed.warnings };
+}
+
+const pageUi = mountPageUi(
+  document.body,
+  canvas,
+  loadingDisplay,
+  builtInMissions,
+  {
+    onChooseMission(entry) {
+      void startMission(entry.mission, entry.warnings);
+    },
+    onRestart: restartMission,
+    onBackToList: returnToList,
+  },
+);
+
+mountCredits(document.body, (open) => {
+  creditsOpen = open;
+  syncInput();
+});
+
+pageUi.showList();
+syncInput();
 
 // Vite evaluates this condition when it builds, so the normal build does not contain the hook.
 // `import.meta.env.DEV` would not do: it is also true in a build with NODE_ENV set to "test".
@@ -55,13 +228,28 @@ if (import.meta.env.MODE !== "production") {
   paused = new URLSearchParams(location.search).has("paused");
   window.testHook = {
     get ready() {
-      return ready;
+      return view === "playing";
+    },
+    get view() {
+      return view;
+    },
+    get missions() {
+      return builtInMissions.map(({ mission }) => ({
+        id: mission.id,
+        title: mission.title,
+      }));
     },
     get state() {
-      return simulation.state;
+      return runner.running ? runner.state : null;
+    },
+    get log() {
+      return runner.log;
+    },
+    get seed() {
+      return runner.seed;
     },
     get muted() {
-      return sound?.muted ?? false;
+      return sound?.muted ?? persistedMuted;
     },
     get startedSounds() {
       return sound?.started ?? [];
@@ -69,31 +257,17 @@ if (import.meta.env.MODE !== "production") {
     get clip() {
       return rendering?.clip ?? null;
     },
+    async startMission(missionOrName, options) {
+      const resolved = resolveMissionInput(missionOrName);
+      await startMission(resolved.mission, resolved.warnings, options?.seed);
+    },
     pause() {
       paused = true;
     },
     advance,
     toScreen(position) {
-      if (!rendering) throw new Error("App is not ready yet");
+      if (!rendering) throw new Error("No Mission is currently playing");
       return rendering.toScreen(position);
     },
   };
 }
-
-async function start(targetCanvas: HTMLCanvasElement) {
-  const [assets, sounds] = await Promise.all([loadAssets(), loadSounds()]);
-  rendering = createRendering(targetCanvas, assets);
-  sound = createSound(sounds, window);
-  mountCredits(document.body, (open) => {
-    creditsOpen = open;
-    syncInput();
-  });
-  rendering.draw(simulation.state);
-  sound.update(simulation.state, []);
-  loadingDisplay?.remove();
-  ready = true;
-  syncInput();
-  requestAnimationFrame(frame);
-}
-
-void start(canvas);

@@ -17,6 +17,8 @@ import type { Position } from "../src/simulation/index.ts";
 import { collectConsoleErrors } from "./console-errors.ts";
 import { serveBuild, TEST_BUILD } from "./serve.ts";
 
+const DEFAULT_MISSION_TITLE = "Station yard";
+
 const test = base.extend<
   { consoleErrors: string[]; allowConsoleErrors: boolean },
   { appUrl: string }
@@ -45,8 +47,8 @@ const test = base.extend<
   ],
 });
 
-const objectPosition = (page: Page) =>
-  page.evaluate(() => window.testHook!.state.object);
+const androidPosition = (page: Page) =>
+  page.evaluate(() => window.testHook!.state!.android.position);
 
 const startedSounds = (page: Page) =>
   page.evaluate(() => window.testHook!.startedSounds);
@@ -55,16 +57,33 @@ const isMuted = (page: Page) => page.evaluate(() => window.testHook!.muted);
 
 const playingClip = (page: Page) => page.evaluate(() => window.testHook!.clip);
 
-async function openApp(page: Page, path = "/") {
+async function openMission(
+  page: Page,
+  path = "/",
+  options: { mission?: unknown; seed?: number } = {},
+) {
   await page.goto(path);
+  await page.waitForFunction(() => Boolean(window.testHook));
+  await page.evaluate(
+    async ({ mission, seed }) => {
+      await window.testHook!.startMission(
+        mission,
+        seed !== undefined ? { seed } : undefined,
+      );
+    },
+    {
+      mission: options.mission ?? DEFAULT_MISSION_TITLE,
+      seed: options.seed ?? 1,
+    },
+  );
   await page.waitForFunction(() => window.testHook?.ready === true);
 }
 
 const START = { x: 0, y: 0, z: 0 };
 
-/** How far the object is from the center, in meters along the ground. */
+/** How far the android is from the origin, in meters along the ground. */
 async function distanceFromStart(page: Page) {
-  const { x, z } = await objectPosition(page);
+  const { x, z } = await androidPosition(page);
   return Math.hypot(x, z);
 }
 
@@ -77,305 +96,65 @@ async function wayOnScreen(page: Page, from: Position, to: Position) {
   return { x: end!.x - start!.x, y: end!.y - start!.y };
 }
 
-for (const { direction, keys, right, down } of [
-  { direction: "up", keys: ["ArrowUp", "KeyW"], right: 0, down: -1 },
-  { direction: "down", keys: ["ArrowDown", "KeyS"], right: 0, down: 1 },
-  { direction: "left", keys: ["ArrowLeft", "KeyA"], right: -1, down: 0 },
-  { direction: "right", keys: ["ArrowRight", "KeyD"], right: 1, down: 0 },
-])
-  test(`${keys.join(" and ")} walk ${direction} on the screen at 2 m/s`, async ({
-    page,
-  }) => {
-    for (const key of keys) {
-      await openApp(page, "/?paused");
-      await page.keyboard.down(key);
-      await page.evaluate(() => window.testHook!.advance(60));
-      await page.keyboard.up(key);
-
-      expect(await distanceFromStart(page)).toBeCloseTo(2);
-      const way = await wayOnScreen(page, START, await objectPosition(page));
-      const length = Math.hypot(way.x, way.y);
-      expect(length).toBeGreaterThan(5);
-      expect(way.x / length).toBeCloseTo(right);
-      expect(way.y / length).toBeCloseTo(down);
-    }
-  });
-
-test("two keys together walk diagonally on the screen, no faster than one", async ({
-  page,
-}) => {
-  await openApp(page, "/?paused");
-  await page.keyboard.down("ArrowUp");
-  await page.keyboard.down("ArrowRight");
-  await page.evaluate(() => window.testHook!.advance(60));
-
-  expect(await distanceFromStart(page)).toBeCloseTo(2);
-  const way = await wayOnScreen(page, START, await objectPosition(page));
-  expect(way.x).toBeGreaterThan(5);
-  expect(way.y).toBeLessThan(-5);
-});
-
-test("the isometric view shows 15 m of height, whatever the shape of the window", async ({
-  page,
-}) => {
-  await openApp(page, "/?paused");
-  for (const { width, height } of [
-    { width: 480, height: 300 },
-    { width: 200, height: 300 },
-    { width: 480, height: 150 },
-  ]) {
-    await page.setViewportSize({ width, height });
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const canvas = document.querySelector("canvas")!;
-          return { width: canvas.clientWidth, height: canvas.clientHeight };
-        }),
-      )
-      .toEqual({ width, height });
-
-    const meter = height / 15;
-    // Across the view, 5 m along both axes of the ground are 7.07 m on the screen.
-    const across = await wayOnScreen(page, START, { x: 5, y: 0, z: -5 });
-    expect(Math.abs(across.x / meter - 7.07)).toBeLessThan(0.1);
-    expect(across.y).toBeCloseTo(0);
-    // Seen from 35.3° above, the same way into the depth looks 0.577 times as long, and heights 0.816 times.
-    const away = await wayOnScreen(page, START, { x: -5, y: 0, z: -5 });
-    expect(away.x).toBeCloseTo(0);
-    expect(Math.abs(away.y / meter + 4.08)).toBeLessThan(0.1);
-    const up = await wayOnScreen(page, START, { x: 0, y: 5, z: 0 });
-    expect(up.x).toBeCloseTo(0);
-    expect(Math.abs(up.y / meter + 4.08)).toBeLessThan(0.1);
-  }
-});
-
-test("the camera follows the object, which stays in the middle of the screen", async ({
-  page,
-}) => {
-  const onScreen = () =>
-    page.evaluate(() => {
-      const hook = window.testHook!;
-      return hook.toScreen(hook.state.object);
-    });
-  await page.setViewportSize({ width: 480, height: 300 });
-  await openApp(page, "/?paused");
-  await page.evaluate(() => window.testHook!.advance(0));
-  const start = await onScreen();
-  expect(start.x).toBeCloseTo(240);
-  expect(Math.abs(start.y - 150)).toBeLessThan(20);
-
-  await page.keyboard.down("ArrowRight");
-  await page.evaluate(() => window.testHook!.advance(180));
-  expect(await distanceFromStart(page)).toBeCloseTo(6);
-  const moved = await onScreen();
-  expect(moved.x).toBeCloseTo(start.x);
-  expect(moved.y).toBeCloseTo(start.y);
-});
-
-test("holding an arrow key moves the object until the key is released", async ({
-  page,
-}) => {
-  await openApp(page);
-  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
-
-  await page.keyboard.down("ArrowRight");
-  await expect
-    .poll(async () => (await objectPosition(page)).x)
-    .toBeGreaterThan(0.5);
-  await page.keyboard.up("ArrowRight");
-
-  const released = await objectPosition(page);
-  await page.waitForTimeout(200);
-  expect(await objectPosition(page)).toEqual(released);
-});
-
-test("while paused, only the requested Simulation Steps are advanced", async ({
-  page,
-}) => {
-  await openApp(page);
-  await page.evaluate(() => window.testHook!.pause());
-  await page.keyboard.down("ArrowRight");
-  await page.waitForTimeout(200);
-  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
-
-  await page.evaluate(() => window.testHook!.advance(60));
-  expect(await distanceFromStart(page)).toBeCloseTo(2);
-});
-
-test("opened with ?paused, the Simulation waits at its initial state", async ({
-  page,
-}) => {
-  await openApp(page, "/?paused");
-  await page.keyboard.down("ArrowRight");
-  await page.waitForTimeout(200);
-  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
-});
-
-test("pressing Space jumps and lands, and holding Space gives only one jump", async ({
-  page,
-}) => {
-  await openApp(page, "/?paused");
-  await page.keyboard.down("Space");
-  await page.evaluate(() => window.testHook!.advance(18));
-  expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
-
-  await page.evaluate(() => window.testHook!.advance(18));
-  expect((await objectPosition(page)).y).toBe(0);
-
-  // Wait after landing so any keyboard auto-repeat events while Space is still held cannot re-trigger a jump.
-  await page.waitForTimeout(600);
-  await page.evaluate(() => window.testHook!.advance(10));
-  expect((await objectPosition(page)).y).toBe(0);
-  await page.keyboard.up("Space");
-});
-
-test("a quick Space tap still counts, while shortcuts and blur drop unused presses", async ({
-  page,
-}) => {
-  await openApp(page, "/?paused");
-
-  // Shortcuts containing Space are ignored.
-  await page.keyboard.down("Control");
-  await page.keyboard.press("Space");
-  await page.keyboard.up("Control");
-  await page.evaluate(() => window.testHook!.advance(1));
-  expect((await objectPosition(page)).y).toBe(0);
-
-  // Losing focus drops an unused Space press.
-  await page.keyboard.press("Space");
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  await page.evaluate(() => window.testHook!.advance(1));
-  expect((await objectPosition(page)).y).toBe(0);
-
-  // A short tap before the next Simulation Step still counts, and only for the first step.
-  await page.keyboard.press("Space");
-  await page.evaluate(() => window.testHook!.advance(36));
-  expect((await objectPosition(page)).y).toBe(0);
-  // If the request had been applied to later steps too, the object would still be airborne.
-  await page.evaluate(() => window.testHook!.advance(1));
-  expect((await objectPosition(page)).y).toBe(0);
-
-  // Verify the tap actually jumps (peak at step 18) and continues across blur.
-  await page.keyboard.press("Space");
-  await page.evaluate(() => window.testHook!.advance(1));
-  expect((await objectPosition(page)).y).toBeGreaterThan(0);
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  await page.evaluate(() => window.testHook!.advance(17));
-  expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
-  await page.evaluate(() => window.testHook!.advance(18));
-  expect((await objectPosition(page)).y).toBe(0);
-});
-
-test("pressing R resets position and jump once, ignoring shortcuts and blur", async ({
-  page,
-}) => {
-  await openApp(page, "/?paused");
-  await page.keyboard.down("ArrowRight");
-  await page.keyboard.press("Space");
-  await page.evaluate(() => window.testHook!.advance(10));
-  const before = await objectPosition(page);
-  expect(before.x).toBeGreaterThan(0);
-  expect(before.y).toBeGreaterThan(0);
-
-  // Shortcuts containing R are ignored.
-  for (const modifier of ["Control", "Meta", "Alt"]) {
-    await page.keyboard.down(modifier);
-    await page.keyboard.press("KeyR");
-    await page.keyboard.up(modifier);
-    await page.evaluate(() => window.testHook!.advance(1));
-    expect((await objectPosition(page)).x).toBeGreaterThan(before.x);
-  }
-
-  // Losing focus drops an unused R press.
-  await page.keyboard.press("KeyR");
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  await page.evaluate(() => window.testHook!.advance(1));
-  expect((await objectPosition(page)).x).toBeGreaterThan(0);
-  expect((await objectPosition(page)).y).toBeGreaterThan(0);
-
-  // Hold movement and press R: the reset step returns to the center and ends the jump.
-  await page.keyboard.down("ArrowRight");
-  await page.keyboard.down("KeyR");
-  await page.evaluate(() => window.testHook!.advance(1));
-  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
-
-  // From the next step on, held movement resumes; auto-repeat while R stays held does not reset again.
-  await page.evaluate(() => window.testHook!.advance(10));
-  const resumed = await objectPosition(page);
-  expect(resumed.x).toBeGreaterThan(0);
-  expect(resumed.y).toBe(0);
-
-  await page.waitForTimeout(600);
-  await page.evaluate(() => window.testHook!.advance(1));
-  expect((await objectPosition(page)).x).toBeGreaterThan(resumed.x);
-
-  await page.keyboard.up("KeyR");
-  await page.keyboard.up("ArrowRight");
-});
-
-test("holding Shift with an arrow key runs until Shift is released, with both Shift keys and blur", async ({
-  page,
-}) => {
-  await openApp(page, "/?paused");
-
-  // Shift alone does not move the object.
-  await page.keyboard.down("ShiftLeft");
-  await page.evaluate(() => window.testHook!.advance(60));
-  expect(await objectPosition(page)).toEqual({ x: 0, y: 0, z: 0 });
-
-  // Holding ShiftLeft with ArrowRight runs at 5 m/s.
-  await page.keyboard.down("ArrowRight");
-  await page.evaluate(() => window.testHook!.advance(30));
-  expect(await distanceFromStart(page)).toBeCloseTo(2.5);
-
-  // Releasing ShiftLeft while ArrowRight stays held returns to 2 m/s.
-  await page.keyboard.up("ShiftLeft");
-  await page.evaluate(() => window.testHook!.advance(30));
-  expect(await distanceFromStart(page)).toBeCloseTo(3.5);
-
-  // ShiftRight also runs.
-  await page.keyboard.down("ShiftRight");
-  await page.evaluate(() => window.testHook!.advance(15));
-  expect(await distanceFromStart(page)).toBeCloseTo(4.75);
-
-  // Holding both Shift keys and releasing one keeps running.
-  await page.keyboard.up("ArrowRight");
-  await page.keyboard.down("ArrowLeft");
-  await page.keyboard.down("ShiftLeft");
-  await page.keyboard.up("ShiftLeft");
-  await page.evaluate(() => window.testHook!.advance(30));
-  expect(await distanceFromStart(page)).toBeCloseTo(2.25);
-
-  // Releasing the other Shift key returns to normal speed.
-  await page.keyboard.up("ShiftRight");
-  await page.evaluate(() => window.testHook!.advance(30));
-  expect(await distanceFromStart(page)).toBeCloseTo(1.25);
-
-  // Losing focus clears Shift as well as movement keys.
-  await page.keyboard.down("ShiftLeft");
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  await page.keyboard.down("ArrowLeft");
-  await page.evaluate(() => window.testHook!.advance(30));
-  expect(await distanceFromStart(page)).toBeCloseTo(0.25);
-
-  await page.keyboard.up("ArrowLeft");
-});
+function makeCustomMission(overrides: Record<string, unknown> = {}) {
+  return {
+    formatVersion: 1,
+    id: "22222222-2222-4222-8222-222222222222",
+    title: "Custom test",
+    description: "Custom mission for browser tests.",
+    goal: "Check placement and rendering.",
+    author: "tester",
+    bounds: { minX: -10, minZ: -10, maxX: 10, maxZ: 10 },
+    light: {
+      surroundings: { color: "#5f7f9f", strength: 0.5 },
+      main: {
+        direction: { x: 12, y: -20, z: -6 },
+        color: "#8fb4e0",
+        strength: 0.9,
+      },
+    },
+    floor: { type: "metal-plate", tiles: [] },
+    definitions: {},
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: 0,
+      },
+    ],
+    ...overrides,
+  };
+}
 
 /** Reads the RGBA bytes of the next drawn WebGL frame. */
-async function readCanvasPixels(page: Page): Promise<number[]> {
+async function readCanvasPixels(
+  page: Page,
+): Promise<{ width: number; height: number; data: number[] }> {
   return page.evaluate(
     () =>
-      new Promise<number[]>((resolve) => {
-        // WebGL pixels can only be read in the same frame, after the app has drawn it.
-        requestAnimationFrame(() => {
-          const canvas = document.querySelector("canvas")!;
-          const copy = new OffscreenCanvas(canvas.width, canvas.height);
-          const context = copy.getContext("2d")!;
-          context.drawImage(canvas, 0, 0);
-          const { data } = context.getImageData(0, 0, copy.width, copy.height);
-          resolve(Array.from(data));
-        });
-      }),
+      new Promise<{ width: number; height: number; data: number[] }>(
+        (resolve) => {
+          // WebGL pixels can only be read in the same frame, after the app has drawn it.
+          requestAnimationFrame(() => {
+            const canvas = document.querySelector("canvas")!;
+            const copy = new OffscreenCanvas(canvas.width, canvas.height);
+            const context = copy.getContext("2d")!;
+            context.drawImage(canvas, 0, 0);
+            const { data } = context.getImageData(
+              0,
+              0,
+              copy.width,
+              copy.height,
+            );
+            resolve({
+              width: copy.width,
+              height: copy.height,
+              data: Array.from(data),
+            });
+          });
+        },
+      ),
   );
 }
 
@@ -387,6 +166,35 @@ function countMagentaPixels(pixels: readonly number[]): number {
     const g = pixels[i + 1] ?? 0;
     const b = pixels[i + 2] ?? 0;
     if (r > 150 && b > 150 && g < 100) count++;
+  }
+  return count;
+}
+
+function isCyanPixel(data: readonly number[], index: number): boolean {
+  const r = data[index] ?? 0;
+  const g = data[index + 1] ?? 0;
+  const b = data[index + 2] ?? 0;
+  return g > 150 && b > 150 && g - r > 50 && b - r > 50;
+}
+
+/** Counts bright cyan pixels within a small square around a CSS-pixel screen position. */
+function countCyanNear(
+  frame: { width: number; height: number; data: readonly number[] },
+  point: { x: number; y: number },
+  dpr: number,
+  radius = 8,
+): number {
+  const cx = Math.round(point.x * dpr);
+  const cy = Math.round(point.y * dpr);
+  const minX = Math.max(0, cx - radius);
+  const maxX = Math.min(frame.width - 1, cx + radius);
+  const minY = Math.max(0, cy - radius);
+  const maxY = Math.min(frame.height - 1, cy + radius);
+  let count = 0;
+  for (let py = minY; py <= maxY; py++) {
+    for (let px = minX; px <= maxX; px++) {
+      if (isCyanPixel(frame.data, (py * frame.width + px) * 4)) count++;
+    }
   }
   return count;
 }
@@ -409,7 +217,459 @@ function countDifferentPixels(
   return count;
 }
 
-test("shows a loading display until the model loads, then starts the Simulation", async ({
+test("starts with the Mission list, plays a Mission, restarts and goes back without reloading, and R does nothing", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+  await page.evaluate(() => {
+    document.documentElement.dataset["pageMarker"] = "same-page";
+  });
+
+  const list = page.getByRole("list", { name: "Missions" });
+  await expect(list).toBeVisible();
+  const missionButton = list.getByRole("button", {
+    name: /Station yard/i,
+  });
+  await expect(missionButton).toBeVisible();
+  await expect(missionButton).toContainText(/supply crates/i);
+
+  // Choose the Mission from the list.
+  await missionButton.click();
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  await expect(list).toBeHidden();
+  await expect(page.locator("canvas")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Station yard" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Explore the station yard with the android."),
+  ).toBeVisible();
+
+  // Move and jump, then press R: R must do nothing.
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(10));
+  const beforeR = await androidPosition(page);
+  expect(beforeR.x).toBeGreaterThan(0);
+  expect(beforeR.y).toBeGreaterThan(0);
+
+  await page.keyboard.press("KeyR");
+  await page.evaluate(() => window.testHook!.advance(1));
+  const afterR = await androidPosition(page);
+  expect(afterR.x).toBeGreaterThan(beforeR.x);
+  expect(afterR.y).toBeGreaterThan(0);
+  await page.keyboard.up("ArrowRight");
+
+  // Click Restart: resets state cleanly without reloading the page.
+  await page.getByRole("button", { name: "Restart" }).click();
+  expect(
+    await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
+  ).toBe("same-page");
+  expect(await androidPosition(page)).toEqual(START);
+  expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(0);
+
+  // The ended jump does not resume, and Space afterwards jumps instead of clicking Restart.
+  await page.evaluate(() => window.testHook!.advance(5));
+  expect(await androidPosition(page)).toEqual(START);
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect((await androidPosition(page)).y).toBeCloseTo(1.5, 2);
+
+  // Click Back to the list: returns without reloading the page.
+  await page.getByRole("button", { name: "Back to the list" }).click();
+  expect(
+    await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
+  ).toBe("same-page");
+  await expect(list).toBeVisible();
+  await expect(page.locator("canvas")).toBeHidden();
+  expect(await page.evaluate(() => window.testHook!.ready)).toBe(false);
+  expect(await page.evaluate(() => window.testHook!.view)).toBe("list");
+
+  // Choosing the Mission again starts cleanly from step 0.
+  await missionButton.click();
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  expect(await androidPosition(page)).toEqual(START);
+  expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(0);
+});
+
+test("test hook chooses a Mission and its start value", async ({ page }) => {
+  await openMission(page, "/?paused", {
+    mission: DEFAULT_MISSION_TITLE,
+    seed: 4242,
+  });
+  expect(await page.evaluate(() => window.testHook!.seed)).toBe(4242);
+  const logTexts = await page.evaluate(() =>
+    window.testHook!.log.map((entry) => entry.text),
+  );
+  expect(logTexts.some((text) => text.includes("4242"))).toBe(true);
+});
+
+/** Builds a bright cyan cross-shaped pointer extending along +Z from z = 0.2 to z = 1.6. */
+async function createPointerGlb(): Promise<Buffer> {
+  const document = new Document();
+  const buffer = document.createBuffer();
+  const positions = document
+    .createAccessor()
+    .setType("VEC3")
+    .setArray(
+      new Float32Array([
+        // Vertical fin along +Z (in YZ plane)
+        0, 0.2, 0.2, 0, 1.4, 0.2, 0, 1.4, 1.6, 0, 0.2, 0.2, 0, 1.4, 1.6, 0, 0.2,
+        1.6,
+        // Horizontal plate along +Z (at y = 0.8) so it is wide from the isometric angle
+        -0.4,
+        0.8, 0.2, 0.4, 0.8, 0.2, 0.4, 0.8, 1.6, -0.4, 0.8, 0.2, 0.4, 0.8, 1.6,
+        -0.4, 0.8, 1.6,
+      ]),
+    )
+    .setBuffer(buffer);
+  const material = document
+    .createMaterial()
+    .setBaseColorFactor([0, 0.9, 1, 1])
+    .setEmissiveFactor([0, 0.85, 0.85])
+    .setDoubleSided(true);
+  const primitive = document
+    .createPrimitive()
+    .setAttribute("POSITION", positions)
+    .setMaterial(material);
+  const mesh = document.createMesh("PointerMesh").addPrimitive(primitive);
+  const node = document.createNode("Pointer").setMesh(mesh);
+  document.createScene().addChild(node);
+  return Buffer.from(await new NodeIO().writeBinary(document));
+}
+
+function missionForRotation(objectRotation: number) {
+  return makeCustomMission({
+    definitions: {
+      "two-part": {
+        name: "Two-part marker",
+        parts: {
+          front: {
+            position: { x: 0, y: 0, z: 2.5 },
+            rotation: 0,
+            model: "supply-crate",
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+          turned: {
+            position: { x: 0, y: 0, z: -2.5 },
+            rotation: 90,
+            model: "supply-crate",
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [],
+      },
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: 0,
+        visible: false,
+      },
+      {
+        id: "marker-1",
+        definition: "two-part",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: objectRotation,
+      },
+    ],
+  });
+}
+
+test("an object with several Parts appears at the right place and angle (0 faces +Z, 90 faces +X, Parts relative to object)", async ({
+  page,
+}) => {
+  const pointerGlb = await createPointerGlb();
+  await page.route("**/supply-crate*.glb", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "model/gltf-binary",
+      body: pointerGlb,
+    }),
+  );
+
+  await page.setViewportSize({ width: 640, height: 480 });
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+
+  // Rotation 0: object +Z faces world +Z.
+  // - front part at (0, 0, 2.5), rot 0 -> fin extends to z = 2.5..4.1 (center at (0, 0.8, 3.4)).
+  // - turned part at (0, 0, -2.5), rot 90 -> fin extends along +X to x = 0..1.6 (center at (0.9, 0.8, -2.5)).
+  await openMission(page, "/?paused", { mission: missionForRotation(0) });
+  const frame0 = await readCanvasPixels(page);
+  const frontAt0 = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 0, y: 0.8, z: 3.4 }),
+  );
+  const turnedAt0 = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 0.9, y: 0.8, z: -2.5 }),
+  );
+  const emptyAt0 = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 3.4, y: 0.8, z: 0 }),
+  );
+  expect(countCyanNear(frame0, frontAt0, dpr)).toBeGreaterThan(10);
+  expect(countCyanNear(frame0, turnedAt0, dpr)).toBeGreaterThan(10);
+  expect(countCyanNear(frame0, emptyAt0, dpr)).toBe(0);
+
+  // Rotation 90: object +Z faces world +X.
+  // - front part at local (0, 0, 2.5) -> world (2.5, 0, 0), facing +X -> fin at (3.4, 0.8, 0).
+  // - turned part at local (0, 0, -2.5) -> world (-2.5, 0, 0), facing 90 + 90 = 180 (-Z) -> fin at (-2.5, 0.8, -0.9).
+  await page.evaluate(async (mission) => {
+    await window.testHook!.startMission(mission, { seed: 1 });
+  }, missionForRotation(90));
+  const frame90 = await readCanvasPixels(page);
+  const frontAt90 = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 3.4, y: 0.8, z: 0 }),
+  );
+  const turnedAt90 = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: -2.5, y: 0.8, z: -0.9 }),
+  );
+  const oldFrontSpot = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 0, y: 0.8, z: 3.4 }),
+  );
+  expect(countCyanNear(frame90, frontAt90, dpr)).toBeGreaterThan(10);
+  expect(countCyanNear(frame90, turnedAt90, dpr)).toBeGreaterThan(10);
+  expect(countCyanNear(frame90, oldFrontSpot, dpr)).toBe(0);
+});
+
+for (const { direction, keys, right, down } of [
+  { direction: "up", keys: ["ArrowUp", "KeyW"], right: 0, down: -1 },
+  { direction: "down", keys: ["ArrowDown", "KeyS"], right: 0, down: 1 },
+  { direction: "left", keys: ["ArrowLeft", "KeyA"], right: -1, down: 0 },
+  { direction: "right", keys: ["ArrowRight", "KeyD"], right: 1, down: 0 },
+])
+  test(`${keys.join(" and ")} walk ${direction} on the screen at 2 m/s`, async ({
+    page,
+  }) => {
+    for (const key of keys) {
+      await openMission(page, "/?paused");
+      await page.keyboard.down(key);
+      await page.evaluate(() => window.testHook!.advance(60));
+      await page.keyboard.up(key);
+
+      expect(await distanceFromStart(page)).toBeCloseTo(2);
+      const way = await wayOnScreen(page, START, await androidPosition(page));
+      const length = Math.hypot(way.x, way.y);
+      expect(length).toBeGreaterThan(5);
+      expect(way.x / length).toBeCloseTo(right);
+      expect(way.y / length).toBeCloseTo(down);
+    }
+  });
+
+test("two keys together walk diagonally on the screen, no faster than one", async ({
+  page,
+}) => {
+  await openMission(page, "/?paused");
+  await page.keyboard.down("ArrowUp");
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(60));
+
+  expect(await distanceFromStart(page)).toBeCloseTo(2);
+  const way = await wayOnScreen(page, START, await androidPosition(page));
+  expect(way.x).toBeGreaterThan(5);
+  expect(way.y).toBeLessThan(-5);
+});
+
+test("the isometric view shows 15 m of height, whatever the shape of the window", async ({
+  page,
+}) => {
+  await openMission(page, "/?paused");
+  for (const { width, height } of [
+    { width: 480, height: 300 },
+    { width: 200, height: 300 },
+    { width: 480, height: 150 },
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const canvas = document.querySelector("canvas")!;
+          return { width: canvas.clientWidth, height: canvas.clientHeight };
+        }),
+      )
+      .toEqual({ width, height });
+
+    const meter = height / 15;
+    const across = await wayOnScreen(page, START, { x: 5, y: 0, z: -5 });
+    expect(Math.abs(across.x / meter - 7.07)).toBeLessThan(0.1);
+    expect(across.y).toBeCloseTo(0);
+    const away = await wayOnScreen(page, START, { x: -5, y: 0, z: -5 });
+    expect(away.x).toBeCloseTo(0);
+    expect(Math.abs(away.y / meter + 4.08)).toBeLessThan(0.1);
+    const up = await wayOnScreen(page, START, { x: 0, y: 5, z: 0 });
+    expect(up.x).toBeCloseTo(0);
+    expect(Math.abs(up.y / meter + 4.08)).toBeLessThan(0.1);
+  }
+});
+
+test("the camera follows the android, which stays in the middle of the screen", async ({
+  page,
+}) => {
+  const onScreen = () =>
+    page.evaluate(() => {
+      const hook = window.testHook!;
+      return hook.toScreen(hook.state!.android.position);
+    });
+  await page.setViewportSize({ width: 480, height: 300 });
+  await openMission(page, "/?paused");
+  await page.evaluate(() => window.testHook!.advance(0));
+  const start = await onScreen();
+  expect(start.x).toBeCloseTo(240);
+  expect(Math.abs(start.y - 150)).toBeLessThan(20);
+
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(180));
+  expect(await distanceFromStart(page)).toBeCloseTo(6);
+  const moved = await onScreen();
+  expect(moved.x).toBeCloseTo(start.x);
+  expect(moved.y).toBeCloseTo(start.y);
+});
+
+test("holding an arrow key moves the android until the key is released", async ({
+  page,
+}) => {
+  await openMission(page);
+  expect(await androidPosition(page)).toEqual(START);
+
+  await page.keyboard.down("ArrowRight");
+  await expect
+    .poll(async () => (await androidPosition(page)).x)
+    .toBeGreaterThan(0.5);
+  await page.keyboard.up("ArrowRight");
+
+  const released = await androidPosition(page);
+  await page.waitForTimeout(200);
+  expect(await androidPosition(page)).toEqual(released);
+});
+
+test("while paused, only the requested Simulation Steps are advanced", async ({
+  page,
+}) => {
+  await openMission(page);
+  await page.evaluate(() => window.testHook!.pause());
+  await page.keyboard.down("ArrowRight");
+  await page.waitForTimeout(200);
+  expect(await androidPosition(page)).toEqual(START);
+
+  await page.evaluate(() => window.testHook!.advance(60));
+  expect(await distanceFromStart(page)).toBeCloseTo(2);
+});
+
+test("opened with ?paused, the Simulation waits at its initial state", async ({
+  page,
+}) => {
+  await openMission(page, "/?paused");
+  await page.keyboard.down("ArrowRight");
+  await page.waitForTimeout(200);
+  expect(await androidPosition(page)).toEqual(START);
+});
+
+test("pressing Space jumps and lands, and holding Space gives only one jump", async ({
+  page,
+}) => {
+  await openMission(page, "/?paused");
+  await page.keyboard.down("Space");
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect((await androidPosition(page)).y).toBeCloseTo(1.5, 2);
+
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect((await androidPosition(page)).y).toBe(0);
+
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.testHook!.advance(10));
+  expect((await androidPosition(page)).y).toBe(0);
+  await page.keyboard.up("Space");
+});
+
+test("a quick Space tap still counts, while shortcuts and blur drop unused presses", async ({
+  page,
+}) => {
+  await openMission(page, "/?paused");
+
+  await page.keyboard.down("Control");
+  await page.keyboard.press("Space");
+  await page.keyboard.up("Control");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await androidPosition(page)).y).toBe(0);
+
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await androidPosition(page)).y).toBe(0);
+
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(36));
+  expect((await androidPosition(page)).y).toBe(0);
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await androidPosition(page)).y).toBe(0);
+
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect((await androidPosition(page)).y).toBeGreaterThan(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.evaluate(() => window.testHook!.advance(17));
+  expect((await androidPosition(page)).y).toBeCloseTo(1.5, 2);
+  await page.evaluate(() => window.testHook!.advance(18));
+  expect((await androidPosition(page)).y).toBe(0);
+});
+
+test("holding Shift with an arrow key runs until Shift is released, with both Shift keys and blur", async ({
+  page,
+}) => {
+  await openMission(page, "/?paused");
+
+  await page.keyboard.down("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(60));
+  expect(await androidPosition(page)).toEqual(START);
+
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect(await distanceFromStart(page)).toBeCloseTo(2.5);
+
+  await page.keyboard.up("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect(await distanceFromStart(page)).toBeCloseTo(3.5);
+
+  await page.keyboard.down("ShiftRight");
+  await page.evaluate(() => window.testHook!.advance(15));
+  expect(await distanceFromStart(page)).toBeCloseTo(4.75);
+
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.down("ArrowLeft");
+  await page.keyboard.down("ShiftLeft");
+  await page.keyboard.up("ShiftLeft");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect(await distanceFromStart(page)).toBeCloseTo(2.25);
+
+  await page.keyboard.up("ShiftRight");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect(await distanceFromStart(page)).toBeCloseTo(1.25);
+
+  await page.keyboard.down("ShiftLeft");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.keyboard.down("ArrowLeft");
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect(await distanceFromStart(page)).toBeCloseTo(0.25);
+
+  await page.keyboard.up("ArrowLeft");
+});
+
+test("shows a loading display until the models load, then starts the Simulation", async ({
   page,
 }) => {
   let releaseModel!: () => void;
@@ -421,16 +681,17 @@ test("shows a loading display until the model loads, then starts the Simulation"
     modelRequested = resolve;
   });
 
-  await page.route("**/*.glb", async (route) => {
+  await page.route("**/android*.glb", async (route) => {
     modelRequested();
     await modelPaused;
     await route.continue();
   });
 
-  const modelResponse = page.waitForResponse(
-    (response) => response.url().endsWith(".glb") && response.status() === 200,
-  );
   await page.goto("/");
+  await page
+    .getByRole("list", { name: "Missions" })
+    .getByRole("button", { name: /Station yard/i })
+    .click();
   await sawModelRequest;
 
   const loading = page.getByRole("status");
@@ -440,67 +701,125 @@ test("shows a loading display until the model loads, then starts the Simulation"
   // While assets are still loading, holding a key does not move the Simulation.
   await page.keyboard.down("ArrowRight");
   await page.waitForTimeout(200);
-  expect(await objectPosition(page)).toEqual(START);
   await page.keyboard.up("ArrowRight");
 
   releaseModel();
-  await modelResponse;
   await page.waitForFunction(() => window.testHook?.ready === true);
   await expect(loading).toBeHidden();
+  expect(await androidPosition(page)).toEqual(START);
 
-  // The loaded model is drawn (not the magenta placeholder) and holds a still pose.
+  // The loaded models are drawn (not the magenta placeholder) and hold a still pose.
   const firstFrame = await readCanvasPixels(page);
   const secondFrame = await readCanvasPixels(page);
-  expect(countMagentaPixels(firstFrame)).toBe(0);
-  expect(countDifferentPixels(firstFrame, secondFrame)).toBe(0);
+  expect(countMagentaPixels(firstFrame.data)).toBe(0);
+  expect(countDifferentPixels(firstFrame.data, secondFrame.data)).toBe(0);
 
   // Once ready, the Simulation runs automatically with keyboard input.
   await page.keyboard.down("ArrowRight");
   await expect
-    .poll(async () => (await objectPosition(page)).x)
+    .poll(async () => (await androidPosition(page)).x)
     .toBeGreaterThan(0.5);
   await page.keyboard.up("ArrowRight");
 
-  // Jumping at the origin keeps the camera fixed, so pixel changes prove the model is drawn.
+  // Restarting returns to origin; jumping changes pixels, proving the model is drawn.
   await page.evaluate(() => window.testHook!.pause());
-  await page.keyboard.press("KeyR");
-  await page.evaluate(() => window.testHook!.advance(1));
+  await page.getByRole("button", { name: "Restart" }).click();
   const groundFrame = await readCanvasPixels(page);
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(18));
   const airborneFrame = await readCanvasPixels(page);
-  expect(countDifferentPixels(groundFrame, airborneFrame)).toBeGreaterThan(20);
+  expect(
+    countDifferentPixels(groundFrame.data, airborneFrame.data),
+  ).toBeGreaterThan(20);
 });
 
-test.describe("when the model fails to load", () => {
+test.describe("when a model fails to load or is missing", () => {
   test.use({ allowConsoleErrors: true });
 
   test("shows a conspicuous placeholder, logs an error, and still runs the game", async ({
     page,
     consoleErrors,
   }) => {
-    await page.route("**/*.glb", (route) => route.abort());
-    await openApp(page);
+    await page.route("**/android*.glb", (route) => route.abort());
+    await openMission(page);
     await expect(page.getByRole("status")).toBeHidden();
 
     expect(
       consoleErrors.some((message) => /failed to load model/i.test(message)),
     ).toBe(true);
-    expect(countMagentaPixels(await readCanvasPixels(page))).toBeGreaterThan(
-      20,
-    );
+    expect(
+      countMagentaPixels((await readCanvasPixels(page)).data),
+    ).toBeGreaterThan(20);
 
     await page.keyboard.down("ArrowRight");
     await expect
-      .poll(async () => (await objectPosition(page)).x)
+      .poll(async () => (await androidPosition(page)).x)
       .toBeGreaterThan(0.5);
     await page.keyboard.up("ArrowRight");
+  });
+
+  test("a Mission referencing an unknown model Asset shows the placeholder and logs it", async ({
+    page,
+    consoleErrors,
+  }) => {
+    const missionWithMissingModel = makeCustomMission({
+      definitions: {
+        mystery: {
+          name: "Mystery",
+          parts: {
+            body: {
+              position: { x: 0, y: 0, z: 0 },
+              rotation: 0,
+              model: "no-such-model",
+              shapes: [],
+              blocks: false,
+              blocksView: false,
+              walkable: false,
+              routesLeadThrough: false,
+              floorType: null,
+              light: null,
+            },
+          },
+          builtIn: {},
+          properties: {},
+          actions: {},
+          code: [],
+        },
+      },
+      objects: [
+        {
+          id: "android-1",
+          definition: "android",
+          position: { x: 0, y: 0, z: 0 },
+        },
+        {
+          id: "mystery-1",
+          definition: "mystery",
+          position: { x: 2, y: 0, z: 0 },
+        },
+      ],
+    });
+
+    await openMission(page, "/?paused", { mission: missionWithMissingModel });
+    expect(
+      consoleErrors.some((message) => /no-such-model/i.test(message)),
+    ).toBe(true);
+    expect(
+      await page.evaluate(() =>
+        window.testHook!.log.some((entry) =>
+          entry.text.includes("no-such-model"),
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      countMagentaPixels((await readCanvasPixels(page)).data),
+    ).toBeGreaterThan(20);
   });
 });
 
 test("the canvas is not blank", async ({ page }) => {
-  await openApp(page);
-  const pixels = await readCanvasPixels(page);
+  await openMission(page);
+  const pixels = (await readCanvasPixels(page)).data;
   const colors = new Set<number>();
   for (let i = 0; i < pixels.length; i += 4) {
     colors.add(
@@ -509,7 +828,6 @@ test("the canvas is not blank", async ({ page }) => {
         (pixels[i + 2] ?? 0),
     );
   }
-  // An empty canvas, or one with only the background, has a single color.
   expect(colors.size).toBeGreaterThan(1);
 });
 
@@ -521,6 +839,11 @@ test("the normal build does not contain the test hook", async ({
   const app = await serveBuild(outDir);
   try {
     await page.goto(app.url);
+    const list = page.getByRole("list", { name: "Missions" });
+    await expect(list).toBeVisible();
+    expect(await page.evaluate(() => "testHook" in window)).toBe(false);
+
+    await list.getByRole("button", { name: /Station yard/i }).click();
     await expect(page.getByRole("status")).toBeHidden();
     await expect(page.locator("canvas")).toBeVisible();
     expect(await page.evaluate(() => "testHook" in window)).toBe(false);
@@ -529,9 +852,12 @@ test("the normal build does not contain the test hook", async ({
   }
 });
 
-test("credits can be opened and closed from the game", async ({ page }) => {
-  await openApp(page);
+test("credits can be opened and closed from the Mission list and while playing", async ({
+  page,
+}) => {
+  await page.goto("/");
 
+  // Reachable from the Mission list.
   const openButton = page.getByRole("button", { name: "Credits" });
   await expect(openButton).toBeVisible();
   await openButton.click();
@@ -554,74 +880,74 @@ test("credits can be opened and closed from the game", async ({ page }) => {
 
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
-  await expect(openButton).toBeVisible();
 
+  // Also reachable while playing a Mission.
+  await page
+    .getByRole("list", { name: "Missions" })
+    .getByRole("button", { name: /Station yard/i })
+    .click();
+  await page.waitForFunction(() => window.testHook?.ready === true);
+
+  await expect(openButton).toBeVisible();
   await openButton.click();
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
 
-test("opening and closing credits does not steer the object or leave a key stuck", async ({
+test("opening and closing credits does not steer the android or leave a key stuck", async ({
   page,
 }) => {
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
 
   const openButton = page.getByRole("button", { name: "Credits" });
   const dialog = page.getByRole("dialog", { name: "Credits" });
 
-  // Move away from the center so a stray reset or continued movement is noticeable.
   await page.keyboard.down("ArrowRight");
   await page.keyboard.down("ShiftLeft");
   await page.evaluate(() => window.testHook!.advance(10));
-  const beforeCredits = await objectPosition(page);
+  const beforeCredits = await androidPosition(page);
   expect(beforeCredits.x).toBeGreaterThan(0);
 
-  // Opening credits while keys are held stops steering immediately.
   await openButton.click();
   await expect(dialog).toBeVisible();
   await page.evaluate(() => window.testHook!.advance(60));
-  expect(await objectPosition(page)).toEqual(beforeCredits);
+  expect(await androidPosition(page)).toEqual(beforeCredits);
   await page.keyboard.up("ArrowRight");
   await page.keyboard.up("ShiftLeft");
 
-  // Pressing movement, jump, run and reset keys while credits are open has no effect.
   await page.keyboard.press("Space");
-  await page.keyboard.press("KeyR");
   await page.keyboard.down("ArrowUp");
   await page.keyboard.down("KeyW");
   await page.evaluate(() => window.testHook!.advance(30));
-  expect(await objectPosition(page)).toEqual(beforeCredits);
+  expect(await androidPosition(page)).toEqual(beforeCredits);
 
-  // Closing credits while a key was held leaves no key stuck.
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
   await page.keyboard.up("ArrowUp");
   await page.keyboard.up("KeyW");
   await page.evaluate(() => window.testHook!.advance(60));
-  expect(await objectPosition(page)).toEqual(beforeCredits);
+  expect(await androidPosition(page)).toEqual(beforeCredits);
 
-  // Afterwards, Space jumps in the game instead of reopening credits.
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(18));
   await expect(dialog).toBeHidden();
-  expect((await objectPosition(page)).y).toBeCloseTo(1.5, 2);
+  expect((await androidPosition(page)).y).toBeCloseTo(1.5, 2);
   await page.evaluate(() => window.testHook!.advance(18));
-  expect((await objectPosition(page)).y).toBe(0);
+  expect((await androidPosition(page)).y).toBe(0);
 
-  // Opening and closing credits via keyboard Space does not jump either.
   await openButton.focus();
   await page.keyboard.press("Space");
   await expect(dialog).toBeVisible();
   await page.evaluate(() => window.testHook!.advance(10));
-  expect((await objectPosition(page)).y).toBe(0);
+  expect((await androidPosition(page)).y).toBe(0);
 
   const closeButton = dialog.getByRole("button", { name: "Close" });
   await closeButton.focus();
   await page.keyboard.press("Space");
   await expect(dialog).toBeHidden();
   await page.evaluate(() => window.testHook!.advance(10));
-  expect((await objectPosition(page)).y).toBe(0);
+  expect((await androidPosition(page)).y).toBe(0);
 });
 
 function readAllFiles(dir: string): string {
@@ -650,7 +976,7 @@ function listFilePaths(dir: string): string[] {
     .map((entry) => relative(dir, join(entry.parentPath, entry.name)));
 }
 
-test("normal build includes only imported assets and fails when an imported asset is missing", async ({
+test("normal build publishes all assets in assets/, downloads only those used by the chosen Mission, and omits metadata", async ({
   page,
 }, testInfo) => {
   const projectDir = mkdtempSync(join(tmpdir(), "k-bot-assets-build-"));
@@ -661,9 +987,10 @@ test("normal build includes only imported assets and fails when an imported asse
     writeFileSync(join(projectDir, "CREDITS.md"), readFileSync("CREDITS.md"));
     copyTree(resolvePath("src"), join(projectDir, "src"));
     copyTree(resolvePath("assets"), join(projectDir, "assets"));
+    copyTree(resolvePath("missions"), join(projectDir, "missions"));
     symlinkSync(resolvePath("node_modules"), join(projectDir, "node_modules"));
 
-    // Add an unimported asset alongside the imported android model.
+    // Add an unused asset alongside the existing ones.
     const unusedDir = join(projectDir, "assets", "unused-crate");
     mkdirSync(unusedDir, { recursive: true });
     writeFileSync(join(unusedDir, "unused-crate.glb"), "unused-asset-bytes");
@@ -677,45 +1004,100 @@ test("normal build includes only imported assets and fails when an imported asse
 
     const emitted = listFilePaths(outDir);
     expect(emitted.some((file) => /android.*\.glb$/.test(file))).toBe(true);
+    expect(emitted.some((file) => /supply-crate.*\.glb$/.test(file))).toBe(
+      true,
+    );
     expect(emitted.some((file) => /landing.*\.mp3$/.test(file))).toBe(true);
     expect(emitted.some((file) => /station-hum.*\.mp3$/.test(file))).toBe(true);
-    expect(emitted.some((file) => file.includes("unused-crate"))).toBe(false);
+    expect(emitted.some((file) => /door-sound.*\.mp3$/.test(file))).toBe(true);
+    expect(emitted.some((file) => /unused-crate.*\.glb$/.test(file))).toBe(
+      true,
+    );
     expect(emitted.some((file) => file.endsWith("asset.json"))).toBe(false);
-    expect(readAllFiles(outDir)).not.toContain("unused-asset-bytes");
+    expect(emitted.some((file) => file.includes("reference"))).toBe(false);
 
-    // The normal build serves and loads the bundled model without errors.
+    // Serving the build and playing Station yard downloads only its used Assets.
+    const requestedUrls: string[] = [];
+    page.on("request", (request) => requestedUrls.push(request.url()));
+
     app = await serveBuild(outDir);
     await page.goto(app.url);
+    await page
+      .getByRole("list", { name: "Missions" })
+      .getByRole("button", { name: /Station yard/i })
+      .click();
     await expect(page.getByRole("status")).toBeHidden();
-    expect(countMagentaPixels(await readCanvasPixels(page))).toBe(0);
+    await expect(page.locator("canvas")).toBeVisible();
+    expect(countMagentaPixels((await readCanvasPixels(page)).data)).toBe(0);
 
-    // Removing the imported asset file makes the build fail.
-    rmSync(join(projectDir, "assets", "android", "android.glb"));
-    await expect(
-      build({
-        root: projectDir,
-        configFile: false,
-        logLevel: "silent",
-        build: { outDir: testInfo.outputPath("missing-asset-build") },
-      }),
-    ).rejects.toThrow();
+    expect(requestedUrls.some((url) => /android.*\.glb$/.test(url))).toBe(true);
+    expect(requestedUrls.some((url) => /supply-crate.*\.glb$/.test(url))).toBe(
+      true,
+    );
+    expect(requestedUrls.some((url) => /landing.*\.mp3$/.test(url))).toBe(true);
+    expect(requestedUrls.some((url) => /station-hum.*\.mp3$/.test(url))).toBe(
+      true,
+    );
+    expect(requestedUrls.some((url) => url.includes("unused-crate"))).toBe(
+      false,
+    );
+    expect(requestedUrls.some((url) => url.includes("door-sound"))).toBe(false);
   } finally {
     await app?.close();
     rmSync(projectDir, { recursive: true, force: true });
   }
 });
 
-function copyImportedAssets(projectDir: string) {
-  for (const file of [
-    "assets/android/android.glb",
-    "assets/landing/landing.mp3",
-    "assets/station-hum/station-hum.mp3",
-  ]) {
-    const target = join(projectDir, file);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, readFileSync(resolvePath(file)));
+test("Mission list sorts all Missions in missions/ by title", async ({
+  page,
+}, testInfo) => {
+  const projectDir = mkdtempSync(join(tmpdir(), "k-bot-missions-list-"));
+  const outDir = testInfo.outputPath("missions-list-build");
+  let app: Awaited<ReturnType<typeof serveBuild>> | undefined;
+  try {
+    writeFileSync(join(projectDir, "index.html"), readFileSync("index.html"));
+    writeFileSync(join(projectDir, "CREDITS.md"), readFileSync("CREDITS.md"));
+    copyTree(resolvePath("src"), join(projectDir, "src"));
+    copyTree(resolvePath("assets"), join(projectDir, "assets"));
+    symlinkSync(resolvePath("node_modules"), join(projectDir, "node_modules"));
+
+    const missionsDir = join(projectDir, "missions");
+    mkdirSync(missionsDir, { recursive: true });
+    for (const [file, id, title, description] of [
+      ["c.json", "id-z", "Zebra dock", "Last alphabetically."],
+      ["a.json", "id-a", "Alpha bay", "First alphabetically."],
+      ["b.json", "id-m", "Middle corridor", "In the middle."],
+    ]) {
+      writeFileSync(
+        join(missionsDir, file!),
+        JSON.stringify(makeCustomMission({ id, title, description })),
+      );
+    }
+
+    await build({
+      root: projectDir,
+      configFile: false,
+      logLevel: "silent",
+      build: { outDir },
+    });
+
+    app = await serveBuild(outDir);
+    await page.goto(app.url);
+    const titles = await page.locator(".mission-item-title").allTextContents();
+    expect(titles).toEqual(["Alpha bay", "Middle corridor", "Zebra dock"]);
+    const descriptions = await page
+      .locator(".mission-item-description")
+      .allTextContents();
+    expect(descriptions).toEqual([
+      "First alphabetically.",
+      "In the middle.",
+      "Last alphabetically.",
+    ]);
+  } finally {
+    await app?.close();
+    rmSync(projectDir, { recursive: true, force: true });
   }
-}
+});
 
 test("credits show assets from asset.json without publishing prompts or settings", async ({
   page,
@@ -726,6 +1108,7 @@ test("credits show assets from asset.json without publishing prompts or settings
   try {
     writeFileSync(join(projectDir, "index.html"), readFileSync("index.html"));
     copyTree(resolvePath("src"), join(projectDir, "src"));
+    copyTree(resolvePath("missions"), join(projectDir, "missions"));
     symlinkSync(resolvePath("node_modules"), join(projectDir, "node_modules"));
 
     const assets: Record<string, object> = {
@@ -773,7 +1156,6 @@ test("credits show assets from asset.json without publishing prompts or settings
     execFileSync(process.execPath, [resolvePath("scripts/assets/credits.ts")], {
       cwd: projectDir,
     });
-    copyImportedAssets(projectDir);
     await build({
       root: projectDir,
       configFile: false,
@@ -788,7 +1170,6 @@ test("credits show assets from asset.json without publishing prompts or settings
 
     app = await serveBuild(outDir);
     await page.goto(app.url);
-    await expect(page.getByRole("status")).toBeHidden();
     await page.getByRole("button", { name: "Credits" }).click();
 
     const dialog = page.getByRole("dialog", { name: "Credits" });
@@ -828,25 +1209,22 @@ test("credits show assets from asset.json without publishing prompts or settings
 test("sound stays off until the first key press or click, then the station hum loops evenly everywhere", async ({
   page,
 }) => {
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
   await page.evaluate(() => window.testHook!.advance(60));
   expect(await startedSounds(page)).toEqual([]);
 
-  // First click switches sound on and starts the looping station hum without a world position.
   await page.locator("canvas").click();
   expect(await startedSounds(page)).toEqual([
     { name: "station-hum", loop: true },
   ]);
 
-  // Further frames and clicks do not restart the hum.
   await page.evaluate(() => window.testHook!.advance(120));
   await page.locator("canvas").click();
   expect(await startedSounds(page)).toEqual([
     { name: "station-hum", loop: true },
   ]);
 
-  // A first key press also switches sound on.
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
   expect(await startedSounds(page)).toEqual([]);
   await page.keyboard.press("ArrowRight");
   expect(await startedSounds(page)).toEqual([
@@ -854,12 +1232,11 @@ test("sound stays off until the first key press or click, then the station hum l
   ]);
 });
 
-test("landing plays once per jump at its world position, even across multi-step frames, and not after reset", async ({
+test("landing plays once per jump at its world position, even across multi-step frames, and not after Restart", async ({
   page,
 }) => {
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
 
-  // Jump while moving right: no landing sound while airborne.
   await page.keyboard.down("ArrowRight");
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(18));
@@ -867,10 +1244,9 @@ test("landing plays once per jump at its world position, even across multi-step 
     { name: "station-hum", loop: true },
   ]);
 
-  // Finish the jump: landing plays once at the landing position.
   await page.evaluate(() => window.testHook!.advance(18));
   await page.keyboard.up("ArrowRight");
-  const landedAt = await objectPosition(page);
+  const landedAt = await androidPosition(page);
   expect(landedAt.y).toBe(0);
   expect(Math.hypot(landedAt.x, landedAt.z)).toBeCloseTo(1.2);
   expect(await startedSounds(page)).toEqual([
@@ -878,16 +1254,14 @@ test("landing plays once per jump at its world position, even across multi-step 
     { name: "landing", loop: false, position: landedAt },
   ]);
 
-  // Further frames do not replay the landing event.
   await page.evaluate(() => window.testHook!.advance(20));
   expect(await startedSounds(page)).toHaveLength(2);
 
-  // One frame covering the whole jump and more steps plays the landing once at its step-36 position.
   await page.keyboard.down("ArrowRight");
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(50));
   await page.keyboard.up("ArrowRight");
-  const afterWalk = await objectPosition(page);
+  const afterWalk = await androidPosition(page);
   const soundsAfterMultiStep = await startedSounds(page);
   expect(soundsAfterMultiStep).toHaveLength(3);
   const secondLanding = soundsAfterMultiStep[2]!;
@@ -904,12 +1278,14 @@ test("landing plays once per jump at its world position, even across multi-step 
     Math.hypot(afterWalk.x - landedAt.x, afterWalk.z - landedAt.z),
   ).toBeGreaterThan(1.5);
 
-  // Resetting mid-jump produces no landing sound.
+  // Restarting mid-jump leaves no landing sound from the previous run.
   await page.keyboard.press("Space");
   await page.evaluate(() => window.testHook!.advance(10));
-  await page.keyboard.press("KeyR");
+  await page.getByRole("button", { name: "Restart" }).click();
   await page.evaluate(() => window.testHook!.advance(40));
-  expect(await startedSounds(page)).toHaveLength(3);
+  expect(
+    (await startedSounds(page)).filter((entry) => entry.name === "landing"),
+  ).toEqual([]);
 });
 
 test("sound and jumping work in a browser without AudioParams on the listener, such as Firefox", async ({
@@ -929,7 +1305,7 @@ test("sound and jumping work in a browser without AudioParams on the listener, s
     ])
       Reflect.deleteProperty(AudioListener.prototype, name);
   });
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
   expect(
     await page.evaluate(() => "positionX" in AudioListener.prototype),
   ).toBe(false);
@@ -946,26 +1322,22 @@ test("sound and jumping work in a browser without AudioParams on the listener, s
 test("M mutes and unmutes sound, ignoring repeat, shortcuts, and credits dialog", async ({
   page,
 }) => {
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
   expect(await isMuted(page)).toBe(false);
 
-  // Pressing M mutes immediately (and switches sound on if it is the first key press).
   await page.keyboard.down("KeyM");
   expect(await isMuted(page)).toBe(true);
   expect(await startedSounds(page)).toEqual([
     { name: "station-hum", loop: true },
   ]);
 
-  // Holding M does not flip mute back on auto-repeat.
   await page.waitForTimeout(600);
   expect(await isMuted(page)).toBe(true);
   await page.keyboard.up("KeyM");
 
-  // Pressing M again unmutes.
   await page.keyboard.press("KeyM");
   expect(await isMuted(page)).toBe(false);
 
-  // Modifier shortcuts containing M are ignored.
   for (const modifier of ["Control", "Meta", "Alt"]) {
     await page.keyboard.down(modifier);
     await page.keyboard.press("KeyM");
@@ -973,7 +1345,6 @@ test("M mutes and unmutes sound, ignoring repeat, shortcuts, and credits dialog"
     expect(await isMuted(page)).toBe(false);
   }
 
-  // Pressing M while the Credits dialog is open does not toggle mute.
   await page.getByRole("button", { name: "Credits" }).click();
   const dialog = page.getByRole("dialog", { name: "Credits" });
   await expect(dialog).toBeVisible();
@@ -982,11 +1353,10 @@ test("M mutes and unmutes sound, ignoring repeat, shortcuts, and credits dialog"
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
 
-  // After closing Credits, M toggles mute again without affecting Simulation state.
   await page.keyboard.press("KeyM");
   expect(await isMuted(page)).toBe(true);
   await page.evaluate(() => window.testHook!.advance(10));
-  expect(await objectPosition(page)).toEqual(START);
+  expect(await androidPosition(page)).toEqual(START);
 });
 
 test("loading display waits until sounds finish loading", async ({ page }) => {
@@ -1006,6 +1376,10 @@ test("loading display waits until sounds finish loading", async ({ page }) => {
   });
 
   await page.goto("/");
+  await page
+    .getByRole("list", { name: "Missions" })
+    .getByRole("button", { name: /Station yard/i })
+    .click();
   await sawSoundRequest;
 
   const loading = page.getByRole("status");
@@ -1025,7 +1399,7 @@ test.describe("when a sound fails to load", () => {
     consoleErrors,
   }) => {
     await page.route("**/landing*.mp3", (route) => route.abort());
-    await openApp(page, "/?paused");
+    await openMission(page, "/?paused");
     await expect(page.getByRole("status")).toBeHidden();
 
     expect(
@@ -1046,7 +1420,7 @@ test.describe("when a sound fails to load", () => {
     consoleErrors,
   }) => {
     await page.route("**/station-hum*.mp3", (route) => route.abort());
-    await openApp(page, "/?paused");
+    await openMission(page, "/?paused");
     await expect(page.getByRole("status")).toBeHidden();
 
     expect(
@@ -1066,13 +1440,13 @@ test.describe("when a sound fails to load", () => {
 test("plays walk and run clips when moving, holds still when standing, and keeps or resets facing", async ({
   page,
 }) => {
-  const facing = () => page.evaluate(() => window.testHook!.state.facing);
+  const facing = () =>
+    page.evaluate(() => window.testHook!.state!.android.facing);
 
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
   expect(await playingClip(page)).toBeNull();
   expect(await facing()).toEqual({ x: 0, z: 1 });
 
-  // Walking plays "walk" and faces the movement direction.
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(15));
   expect(await playingClip(page)).toBe("walk");
@@ -1080,25 +1454,20 @@ test("plays walk and run clips when moving, holds still when standing, and keeps
   expect(walkedFacing.x).toBeCloseTo(Math.SQRT1_2);
   expect(walkedFacing.z).toBeCloseTo(-Math.SQRT1_2);
 
-  // Holding Shift switches to "run".
   await page.keyboard.down("ShiftLeft");
   await page.evaluate(() => window.testHook!.advance(15));
   expect(await playingClip(page)).toBe("run");
 
-  // Releasing Shift returns to "walk".
   await page.keyboard.up("ShiftLeft");
   await page.evaluate(() => window.testHook!.advance(15));
   expect(await playingClip(page)).toBe("walk");
 
-  // Stopping returns to no clip (android has no idle clip) and keeps facing.
   await page.keyboard.up("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(1));
   expect(await playingClip(page)).toBeNull();
   expect(await facing()).toEqual(walkedFacing);
 
-  // Reset restores the first facing direction and standing state.
-  await page.keyboard.press("KeyR");
-  await page.evaluate(() => window.testHook!.advance(1));
+  await page.getByRole("button", { name: "Restart" }).click();
   expect(await playingClip(page)).toBeNull();
   expect(await facing()).toEqual({ x: 0, z: 1 });
 });
@@ -1106,16 +1475,15 @@ test("plays walk and run clips when moving, holds still when standing, and keeps
 test("walking animates the figure, stopping restores a still pose, and turning changes its facing", async ({
   page,
 }) => {
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
   const startFacingZ = await readCanvasPixels(page);
 
-  // Walk right and back left to return to the origin while still mid-walk.
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(10));
   await page.keyboard.up("ArrowRight");
   await page.keyboard.down("ArrowLeft");
   await page.evaluate(() => window.testHook!.advance(10));
-  expect(await objectPosition(page)).toEqual({
+  expect(await androidPosition(page)).toEqual({
     x: expect.closeTo(0, 5),
     y: 0,
     z: expect.closeTo(0, 5),
@@ -1123,38 +1491,34 @@ test("walking animates the figure, stopping restores a still pose, and turning c
   expect(await playingClip(page)).toBe("walk");
   const walkingLeftAtOrigin = await readCanvasPixels(page);
 
-  // Releasing movement keeps the same position and facing, and restores the still rest pose.
   await page.keyboard.up("ArrowLeft");
   await page.evaluate(() => window.testHook!.advance(1));
   expect(await playingClip(page)).toBeNull();
   const standingLeftAtOrigin = await readCanvasPixels(page);
 
   expect(
-    countDifferentPixels(walkingLeftAtOrigin, standingLeftAtOrigin),
+    countDifferentPixels(walkingLeftAtOrigin.data, standingLeftAtOrigin.data),
   ).toBeGreaterThan(20);
   expect(
-    countDifferentPixels(startFacingZ, standingLeftAtOrigin),
+    countDifferentPixels(startFacingZ.data, standingLeftAtOrigin.data),
   ).toBeGreaterThan(20);
 });
 
 test("animations freeze while paused and the same Simulation Step gives the same picture", async ({
   page,
 }) => {
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(15));
   expect(await playingClip(page)).toBe("walk");
   const pausedFirst = await readCanvasPixels(page);
 
-  // While paused, real time passing must not advance the animation.
   await page.waitForTimeout(250);
   const pausedSecond = await readCanvasPixels(page);
-  expect(countDifferentPixels(pausedFirst, pausedSecond)).toBe(0);
+  expect(countDifferentPixels(pausedFirst.data, pausedSecond.data)).toBe(0);
 
-  // Resetting and stepping one Simulation Step at a time reaches the exact same picture.
   await page.keyboard.up("ArrowRight");
-  await page.keyboard.press("KeyR");
-  await page.evaluate(() => window.testHook!.advance(1));
+  await page.getByRole("button", { name: "Restart" }).click();
 
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => {
@@ -1162,27 +1526,25 @@ test("animations freeze while paused and the same Simulation Step gives the same
   });
   await page.keyboard.up("ArrowRight");
   const stepByStep = await readCanvasPixels(page);
-  expect(countDifferentPixels(pausedFirst, stepByStep)).toBe(0);
+  expect(countDifferentPixels(pausedFirst.data, stepByStep.data)).toBe(0);
 });
 
 test("playback speed follows movement speed along the ground edge", async ({
   page,
 }) => {
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
 
-  // Walk straight along +X (ArrowDown + ArrowRight) to the edge at x = 10.
   async function reachRightEdge() {
     await page.keyboard.down("ArrowDown");
     await page.keyboard.down("ArrowRight");
     await page.evaluate(() => window.testHook!.advance(305));
     await page.keyboard.up("ArrowDown");
     await page.keyboard.up("ArrowRight");
-    expect(await objectPosition(page)).toEqual({ x: 10, y: 0, z: 0 });
+    expect(await androidPosition(page)).toEqual({ x: 10, y: 0, z: 0 });
   }
 
   await reachRightEdge();
 
-  // Pushing straight into the edge stops movement so the feet do not slide in place.
   await page.keyboard.down("ArrowDown");
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(1));
@@ -1190,7 +1552,6 @@ test("playback speed follows movement speed along the ground edge", async ({
   await page.keyboard.up("ArrowRight");
   expect(await playingClip(page)).toBeNull();
 
-  // 27 steps straight -Z then 27 steps straight +Z: 54 steps at 2 m/s (1.8 m).
   await page.keyboard.down("ArrowUp");
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(27));
@@ -1203,16 +1564,14 @@ test("playback speed follows movement speed along the ground edge", async ({
   await page.keyboard.up("ArrowDown");
   await page.keyboard.up("ArrowLeft");
   expect(await playingClip(page)).toBe("walk");
-  expect(await objectPosition(page)).toEqual({
+  expect(await androidPosition(page)).toEqual({
     x: 10,
     y: 0,
     z: expect.closeTo(0, 5),
   });
   const fullSpeedFrame = await readCanvasPixels(page);
 
-  // Reset, return to the exact same edge position, and slide diagonally along the edge at ~1.41 m/s for 54 steps.
-  await page.keyboard.press("KeyR");
-  await page.evaluate(() => window.testHook!.advance(1));
+  await page.getByRole("button", { name: "Restart" }).click();
   await reachRightEdge();
 
   await page.keyboard.down("ArrowRight");
@@ -1223,16 +1582,15 @@ test("playback speed follows movement speed along the ground edge", async ({
   await page.evaluate(() => window.testHook!.advance(27));
   await page.keyboard.up("ArrowDown");
   expect(await playingClip(page)).toBe("walk");
-  expect(await objectPosition(page)).toEqual({
+  expect(await androidPosition(page)).toEqual({
     x: 10,
     y: 0,
     z: expect.closeTo(0, 5),
   });
   const reducedSpeedFrame = await readCanvasPixels(page);
 
-  // Same position, facing, clip and step count, but slower movement advanced less of the walk cycle.
   expect(
-    countDifferentPixels(fullSpeedFrame, reducedSpeedFrame),
+    countDifferentPixels(fullSpeedFrame.data, reducedSpeedFrame.data),
   ).toBeGreaterThan(20);
 });
 
@@ -1288,7 +1646,7 @@ test("plays an idle clip on game time when present, and holds still when a movem
   page,
 }) => {
   const idleOnlyGlb = await createIdleOnlyModelGlb();
-  await page.route("**/*.glb", (route) =>
+  await page.route("**/android*.glb", (route) =>
     route.fulfill({
       status: 200,
       contentType: "model/gltf-binary",
@@ -1296,21 +1654,22 @@ test("plays an idle clip on game time when present, and holds still when a movem
     }),
   );
 
-  await openApp(page, "/?paused");
+  await openMission(page, "/?paused");
   expect(await playingClip(page)).toBe("idle");
   const idleStart = await readCanvasPixels(page);
 
-  // While paused, the idle clip freezes.
   await page.waitForTimeout(250);
-  expect(countDifferentPixels(idleStart, await readCanvasPixels(page))).toBe(0);
+  expect(
+    countDifferentPixels(idleStart.data, (await readCanvasPixels(page)).data),
+  ).toBe(0);
 
-  // Advancing 30 Simulation Steps (0.5 s) animates the idle clip.
   await page.evaluate(() => window.testHook!.advance(30));
   expect(await playingClip(page)).toBe("idle");
   const idleMid = await readCanvasPixels(page);
-  expect(countDifferentPixels(idleStart, idleMid)).toBeGreaterThan(20);
+  expect(countDifferentPixels(idleStart.data, idleMid.data)).toBeGreaterThan(
+    20,
+  );
 
-  // Walking and running without matching clips report no clip and hold a still pose.
   await page.keyboard.down("ArrowRight");
   await page.evaluate(() => window.testHook!.advance(10));
   expect(await playingClip(page)).toBeNull();

@@ -1,9 +1,9 @@
-import landingSoundUrl from "../../assets/landing/landing.mp3?url&no-inline";
-import stationHumSoundUrl from "../../assets/station-hum/station-hum.mp3?url&no-inline";
+import type { AssetEntry } from "../asset-catalog/index.ts";
+import type { LogEntry } from "../simulation/index.ts";
 
-export interface LoadedSounds {
-  readonly landing: AudioBuffer | undefined;
-  readonly stationHum: AudioBuffer | undefined;
+export interface LoadedMissionSounds {
+  readonly sounds: ReadonlyMap<string, AudioBuffer>;
+  readonly log: readonly LogEntry[];
 }
 
 const DECODE_SAMPLE_RATE = 44_100;
@@ -12,6 +12,7 @@ const DECODE_SAMPLE_RATE = 44_100;
 export async function loadSound(
   url: string,
   name: string,
+  onError?: (message: string) => void,
 ): Promise<AudioBuffer | undefined> {
   // OfflineAudioContext decodes sounds before the first user gesture without an autoplay warning.
   const decoder = new OfflineAudioContext(1, 1, DECODE_SAMPLE_RATE);
@@ -23,15 +24,37 @@ export async function loadSound(
     const data = await response.arrayBuffer();
     return await decoder.decodeAudioData(data);
   } catch (error) {
-    console.error(`Failed to load sound "${name}" from ${url}:`, error);
+    const message = `Failed to load sound "${name}" from ${url}`;
+    console.error(`${message}:`, error);
+    onError?.(message);
     return undefined;
   }
 }
 
-export async function loadSounds(): Promise<LoadedSounds> {
-  const [landing, stationHum] = await Promise.all([
-    loadSound(landingSoundUrl, "landing"),
-    loadSound(stationHumSoundUrl, "station-hum"),
-  ]);
-  return { landing, stationHum };
+/** Loads only the sound Assets used by a Mission from the Asset catalog. */
+export async function loadMissionSounds(
+  names: Iterable<string>,
+  catalog: ReadonlyMap<string, AssetEntry>,
+): Promise<LoadedMissionSounds> {
+  const uniqueNames = [...new Set(names)];
+  const sounds = new Map<string, AudioBuffer>();
+  const log: LogEntry[] = [];
+
+  await Promise.all(
+    uniqueNames.map(async (name) => {
+      const asset = catalog.get(name);
+      if (asset?.kind !== "sound") {
+        const message = `Failed to load sound "${name}": not found in asset catalog`;
+        console.error(message);
+        log.push({ step: 0, kind: "error", text: message });
+        return;
+      }
+      const buffer = await loadSound(asset.url, name, (message) => {
+        log.push({ step: 0, kind: "error", text: message });
+      });
+      if (buffer) sounds.set(name, buffer);
+    }),
+  );
+
+  return { sounds, log };
 }
