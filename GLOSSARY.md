@@ -62,6 +62,10 @@ _Avoid_: Attribute, setting, option, parameter
 Code that belongs to an **Object Definition** and decides how all its **Object Instances** behave. It is part of the **Mission**, not of the game.
 _Avoid_: Script, plugin, mod
 
+**Routine**:
+What an object is currently busy with, such as patrolling: a piece of its **Object Code** that may wait in the middle. An object has at most one, and a new Routine replaces the old one.
+_Avoid_: Behaviour, process, task, coroutine
+
 **Object Event**:
 Something that happened to an object or that its **Object Code** announces, such as "accepted" or "alarm". It reaches the Object Code of every object interested in its name, but not **Rendering** or **Sound**, which get **Simulation Events**.
 _Avoid_: Trigger, signal, message, bare "event"
