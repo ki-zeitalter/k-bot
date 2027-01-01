@@ -506,6 +506,7 @@ export const SANDBOX_BOOTSTRAP = `
   // 5. Private per-Mission state & bridge (never reachable from globalThis).
   const reservedEventSet = new origSet(RESERVED_EVENTS);
   const objects = new origMap();
+  const disabledObjectSet = new origSet();
   const handles = new origMap();
   const pendingWaits = new origMap();
   const pendingRoutines = [];
@@ -549,9 +550,19 @@ export const SANDBOX_BOOTSTRAP = `
     const info = formatError(err);
     charge(info.text.length + info.stack.length);
     host.reportError(objectId, info.text, info.stack);
+    return info.text;
   }
 
   function trackWait(objectId, waitId) {
+    // Once an Object Action handler waits for the first time, it is performed and can no longer refuse.
+    if (
+      activeAction &&
+      !activeAction.settled &&
+      activeAction.objectId === objectId &&
+      activeRoutineId === null
+    ) {
+      activeAction.settled = true;
+    }
     return new origPromise((resolve) => {
       mapSet.call(pendingWaits, waitId, { objectId, resolve });
     });
@@ -586,7 +597,9 @@ export const SANDBOX_BOOTSTRAP = `
   function serializeValues(values) {
     if (values === undefined) return "{}";
     if (values === null || typeof values !== "object" || origIsArray(values)) {
-      throw new origTypeError("Event and action values must be a plain object");
+      throw new origTypeError(
+        "Object Event and Object Action values must be a plain object",
+      );
     }
     const json = stringify(values);
     return typeof json === "string" ? json : "{}";
@@ -775,7 +788,6 @@ export const SANDBOX_BOOTSTRAP = `
       }
       if (entry.disabled || activeHasEnded) return;
       mapSet.call(entry.actionHandlers, name, handler);
-      host.registerAction(objectId, name);
     });
 
     const refuse = origFreeze(function refuse(reason) {
@@ -854,6 +866,17 @@ export const SANDBOX_BOOTSTRAP = `
     enterRoutine(routineId);
   }
 
+  function failActionCall(callState, targetId, err) {
+    if (!callState.settled) {
+      callState.settled = true;
+      if (err !== refusalSentinel) {
+        callState.failed = reportGuestError(targetId, err);
+      }
+    } else if (err !== refusalSentinel) {
+      reportGuestError(targetId, err);
+    }
+  }
+
   return origFreeze({
     registerObject(objectId, partNames) {
       createObjectHandle(objectId, partNames);
@@ -882,8 +905,7 @@ export const SANDBOX_BOOTSTRAP = `
     },
 
     startActionCall(targetId, actionName, callerId, values) {
-      const entry = mapGet.call(objects, targetId);
-      if (!entry || entry.disabled) {
+      if (setHas.call(disabledObjectSet, targetId)) {
         activeAction = {
           objectId: targetId,
           settled: true,
@@ -892,7 +914,11 @@ export const SANDBOX_BOOTSTRAP = `
         };
         return;
       }
-      const handler = mapGet.call(entry.actionHandlers, actionName);
+      const entry = mapGet.call(objects, targetId);
+      const handler =
+        entry && !entry.disabled
+          ? mapGet.call(entry.actionHandlers, actionName)
+          : undefined;
       if (!handler) {
         activeAction = {
           objectId: targetId,
@@ -919,18 +945,12 @@ export const SANDBOX_BOOTSTRAP = `
       try {
         returned = handler(actionArg);
       } catch (err) {
-        callState.settled = true;
-        if (err !== refusalSentinel) {
-          const info = formatError(err);
-          reportGuestError(targetId, err);
-          callState.failed = info.text;
-        }
+        failActionCall(callState, targetId, err);
         return;
       }
 
       if (callState.refused !== null) {
         callState.settled = true;
-        return;
       }
 
       if (
@@ -941,10 +961,7 @@ export const SANDBOX_BOOTSTRAP = `
         try {
           thenFn = returned.then;
         } catch (err) {
-          callState.settled = true;
-          const info = formatError(err);
-          reportGuestError(targetId, err);
-          callState.failed = info.text;
+          failActionCall(callState, targetId, err);
           return;
         }
         if (typeof thenFn === "function") {
@@ -952,24 +969,12 @@ export const SANDBOX_BOOTSTRAP = `
             if (!callState.settled) callState.settled = true;
           };
           const onRejected = (err) => {
-            if (!callState.settled) {
-              callState.settled = true;
-              if (err !== refusalSentinel) {
-                const info = formatError(err);
-                reportGuestError(targetId, err);
-                callState.failed = info.text;
-              }
-            } else if (err !== refusalSentinel) {
-              reportGuestError(targetId, err);
-            }
+            failActionCall(callState, targetId, err);
           };
           try {
             withOwnRead(thenFn, returned, [onFulfilled, onRejected]);
           } catch (err) {
-            callState.settled = true;
-            const info = formatError(err);
-            reportGuestError(targetId, err);
-            callState.failed = info.text;
+            failActionCall(callState, targetId, err);
           }
           return;
         }
@@ -1013,6 +1018,7 @@ export const SANDBOX_BOOTSTRAP = `
     },
 
     reportRejection(objectId, reason) {
+      if (reason === refusalSentinel) return;
       reportGuestError(objectId, reason);
     },
 
@@ -1055,6 +1061,7 @@ export const SANDBOX_BOOTSTRAP = `
     },
 
     disableObject(objectId) {
+      setAdd.call(disabledObjectSet, objectId);
       const entry = mapGet.call(objects, objectId);
       if (entry) {
         entry.disabled = true;

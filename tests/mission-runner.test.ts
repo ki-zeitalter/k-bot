@@ -2312,3 +2312,154 @@ test("an action handler that hits the interrupt limit switches off its object an
   ).toEqual(["refused loop-1 hang InternalError: interrupted"]);
   expect(runner.log.filter((e) => e.kind === "refusal")).toHaveLength(1);
 });
+
+test("async action handlers can refuse before waiting without spurious errors, and cannot refuse via microtask after waiting", async () => {
+  const mission = makeMission({
+    definitions: {
+      gate: {
+        ...doorDefinition([
+          'action("earlyRefuse", async ({ code }) => {',
+          '  if (code !== 99) refuse("Wrong code");',
+          "  await wait(0.5);",
+          '  log("should-not-open");',
+          "});",
+          'action("microtaskAfterWait", async () => {',
+          '  Promise.resolve().then(() => refuse("late-microtask"));',
+          "  await wait(0.1);",
+          "});",
+        ]),
+        actions: {
+          earlyRefuse: actionDecl(true, {
+            code: { type: "number", default: 0 },
+            label: { type: "text", default: "main" },
+          }),
+          microtaskAfterWait: actionDecl(true),
+        },
+      },
+      observer: doorDefinition([
+        "on(ACTION_PERFORMED, ({ sender, caller, action }) => {",
+        '  log("perf", sender.id, caller.id, action);',
+        "});",
+        "on(ACTION_REFUSED, ({ sender, caller, action, values, reason }) => {",
+        '  log("refused", sender.id, caller.id, action, values.code, values.label, reason);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "gate-1", definition: "gate", position: { x: 0, y: 0, z: 0 } },
+      { id: "obs-1", definition: "observer", position: { x: 1, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+
+  // External action call with values + explicit undefined preserves declared default ("main").
+  runner.step({
+    ...IDLE,
+    actionCalls: [
+      {
+        caller: "android-1",
+        target: "gate-1",
+        action: "earlyRefuse",
+        values: { code: 7, label: undefined },
+      },
+    ],
+  });
+  runner.step(IDLE);
+
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => e.text),
+  ).toEqual(["refused gate-1 android-1 earlyRefuse 7 main Wrong code"]);
+  // Early refuse in an async handler must NOT log any error!
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+
+  // Now call microtaskAfterWait: once wait() starts, the action is performed and a queued microtask
+  // calling refuse() is logged as a TypeError instead of refusing the action.
+  runner.step({
+    ...IDLE,
+    actionCalls: [
+      { caller: "android-1", target: "gate-1", action: "microtaskAfterWait" },
+    ],
+  });
+  runner.step(IDLE);
+
+  expect(
+    runner.log
+      .filter((e) => e.kind === "code" && e.text.startsWith("perf "))
+      .map((e) => e.text),
+  ).toEqual(["perf gate-1 android-1 microtaskAfterWait"]);
+  const errors = runner.log.filter((e) => e.kind === "error");
+  expect(errors).toHaveLength(1);
+  expect(errors[0]!.text).toContain("TypeError");
+});
+
+test("self.setAvailable re-enables actions, logs a mistake for undeclared actions, and calls to missing targets are refused with caller and values", async () => {
+  const mission = makeMission({
+    definitions: {
+      panel: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  self.setAvailable("activate", true);',
+          '  log("now-avail", self.isAvailable("activate"));',
+          '  self.setAvailable("nonexistent", true);',
+          "});",
+          'action("activate", ({ caller, level }) => {',
+          '  log("activated", caller.id, level);',
+          "});",
+          "on(ACTION_REFUSED, ({ sender, caller, action, values, reason }) => {",
+          '  log("missing-refused", sender.id, caller.id, action, values.code, reason);',
+          "});",
+        ]),
+        actions: {
+          activate: actionDecl(false, {
+            level: { type: "number", default: 5 },
+          }),
+        },
+      },
+    },
+    extraObjects: [
+      { id: "panel-1", definition: "panel", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  // Step 1: MISSION_STARTED enables "activate", then fails on undeclared "nonexistent".
+  runner.step(IDLE);
+  expect(
+    runner.state.objects.find((o) => o.id === "panel-1")!.available["activate"],
+  ).toBe(true);
+  expect(runner.log.filter((e) => e.kind === "error")).toMatchObject([
+    { object: "panel-1", line: 4 },
+  ]);
+
+  // Step 2: external action calls pass values to the re-enabled action and to a non-existent target.
+  runner.step({
+    ...IDLE,
+    actionCalls: [
+      {
+        caller: "android-1",
+        target: "panel-1",
+        action: "activate",
+        values: { level: 9 },
+      },
+      {
+        caller: "android-1",
+        target: "ghost-99",
+        action: "open",
+        values: { code: 42 },
+      },
+    ],
+  });
+  runner.step(IDLE);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+  expect(codeLogs).toContain("now-avail true");
+  expect(codeLogs).toContain("activated android-1 9");
+  expect(
+    codeLogs.some((t) =>
+      t.startsWith("missing-refused ghost-99 android-1 open 42 "),
+    ),
+  ).toBe(true);
+});

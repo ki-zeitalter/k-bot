@@ -66,6 +66,7 @@ export {
   type ActionCallOutcome,
   type ActivePartMovement,
   type ActiveWait,
+  type ObjectActionCall,
   type ObjectCodeErrorOptions,
   type ObjectCodeHost,
   type ObjectCodeRunner,
@@ -88,7 +89,7 @@ const SPEED = 2;
 const RUN_SPEED = 5;
 const JUMP_HEIGHT = 1.5;
 const JUMP_STEPS = Math.round(0.6 * STEPS_PER_SECOND);
-/** Maximum events and action calls one Object Instance may enqueue in a single Simulation Step (ADR 0012). */
+/** Maximum Object Events and Object Action calls one Object Instance may enqueue in a single Simulation Step (ADR 0012). */
 const MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP = 100;
 
 export type Movement = "standing" | "walking" | "running";
@@ -332,11 +333,7 @@ function initialBaseState(mission: Mission): {
 function clonePlainValue(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map(clonePlainValue);
-  const copy: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    copy[key] = clonePlainValue(entry);
-  }
-  return copy;
+  return clonePlainRecord(Object.fromEntries(Object.entries(value)));
 }
 
 function clonePlainRecord(
@@ -344,21 +341,17 @@ function clonePlainRecord(
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(record)) {
-    copy[key] = clonePlainValue(entry);
+    if (entry !== undefined) copy[key] = clonePlainValue(entry);
   }
   return copy;
 }
 
 function cloneQueue(items: readonly QueueItem[]): QueueItem[] {
-  return items.map((item) => {
-    if (item.kind === "event") {
-      return { ...item, values: clonePlainRecord(item.values) };
-    }
-    if (item.kind === "action") {
-      return { ...item, values: clonePlainRecord(item.values) };
-    }
-    return { ...item };
-  });
+  return items.map((item) =>
+    item.kind === "event" || item.kind === "action"
+      ? { ...item, values: clonePlainRecord(item.values) }
+      : { ...item },
+  );
 }
 
 function cloneMovements(
@@ -412,7 +405,6 @@ export function createSimulation(
   const routines: Record<string, number> = {};
   const disabledObjects = new Set<string>();
   const listeners: ListenerRegistration[] = [];
-  const actionHandlers = new Map<string, Set<string>>();
   const sentCountByObject = new Map<string, number>();
   const limitLoggedObjects = new Set<string>();
   let nextWaitId = 1;
@@ -463,7 +455,6 @@ export function createSimulation(
     if (disabledObjects.has(objectId)) return;
     disabledObjects.add(objectId);
     delete routines[objectId];
-    actionHandlers.delete(objectId);
     for (let i = listeners.length - 1; i >= 0; i--) {
       if (listeners[i]!.objectId === objectId) listeners.splice(i, 1);
     }
@@ -483,7 +474,7 @@ export function createSimulation(
         activeLog.push({
           step: stepNumber,
           kind: "warning",
-          text: `Object "${objectId}" exceeded the limit of ${MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP} events and action calls in one Simulation Step; dropping the rest`,
+          text: `Object "${objectId}" exceeded the limit of ${MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP} Object Events and Object Action calls in one Simulation Step; dropping the rest`,
           object: objectId,
           ...(def ? { definition: def } : {}),
         });
@@ -492,6 +483,17 @@ export function createSimulation(
     }
     sentCountByObject.set(objectId, count + 1);
     return true;
+  }
+
+  function findDeclaredAction(objectId: string, action: string) {
+    const index = objectIndexById.get(objectId);
+    if (index === undefined) return undefined;
+    const obj = currentObjects[index]!;
+    const definition = definitionFor(mission, obj.definition);
+    if (!definition || !Object.hasOwn(definition.actions, action)) {
+      return undefined;
+    }
+    return { index, obj, declaration: definition.actions[action]! };
   }
 
   function setPartPosition(
@@ -525,16 +527,6 @@ export function createSimulation(
       listeners.push({ objectId, objectEvent, selfOnly });
     },
 
-    registerAction(objectId, actionName) {
-      if (disabledObjects.has(objectId)) return;
-      let registered = actionHandlers.get(objectId);
-      if (!registered) {
-        registered = new Set();
-        actionHandlers.set(objectId, registered);
-      }
-      registered.add(actionName);
-    },
-
     sendObjectEvent(senderId, name, values) {
       if (disabledObjects.has(senderId)) return;
       if (PREDEFINED_OBJECT_EVENTS.has(name)) {
@@ -553,33 +545,28 @@ export function createSimulation(
       });
     },
 
-    callObjectAction(callerId, targetId, action, values) {
-      if (disabledObjects.has(callerId)) return;
-      if (!consumeObjectSendBudget(callerId)) return;
+    callObjectAction(call) {
+      if (disabledObjects.has(call.caller)) return;
+      if (!consumeObjectSendBudget(call.caller)) return;
       queue.push({
         kind: "action",
-        caller: callerId,
-        target: targetId,
-        action,
-        values: clonePlainRecord(values),
+        caller: call.caller,
+        target: call.target,
+        action: call.action,
+        values: clonePlainRecord(call.values),
       });
     },
 
     setActionAvailable(objectId, action, available) {
       if (disabledObjects.has(objectId)) return true;
-      const index = objectIndexById.get(objectId);
-      if (index === undefined) return false;
-      const obj = currentObjects[index]!;
-      const definition = definitionFor(mission, obj.definition);
-      if (!definition || !Object.hasOwn(definition.actions, action)) {
-        return false;
-      }
-      if (obj.available[action] === available) return true;
+      const found = findDeclaredAction(objectId, action);
+      if (!found) return false;
+      if (found.obj.available[action] === available) return true;
       currentObjects = currentObjects.slice();
-      currentObjects[index] = {
-        ...obj,
+      currentObjects[found.index] = {
+        ...found.obj,
         available: {
-          ...obj.available,
+          ...found.obj.available,
           [action]: available,
         },
       };
@@ -587,14 +574,8 @@ export function createSimulation(
     },
 
     isActionAvailable(objectId, action) {
-      const index = objectIndexById.get(objectId);
-      if (index === undefined) return false;
-      const obj = currentObjects[index]!;
-      const definition = definitionFor(mission, obj.definition);
-      if (!definition || !Object.hasOwn(definition.actions, action)) {
-        return false;
-      }
-      return obj.available[action] === true;
+      const found = findDeclaredAction(objectId, action);
+      return found !== undefined && found.obj.available[action] === true;
     },
 
     startWait(objectId, routineId, seconds) {
@@ -775,8 +756,8 @@ export function createSimulation(
     item: QueuedActionCall,
     values: Record<string, unknown>,
     reason: string,
-    targetDef: string | undefined,
   ): void {
+    const targetDef = definitionById.get(item.target);
     activeLog.push({
       step: stepNumber,
       kind: "refusal",
@@ -807,83 +788,64 @@ export function createSimulation(
       ...(targetDef ? { definition: targetDef } : {}),
     });
 
-    const targetIndex = objectIndexById.get(item.target);
-    const targetObj =
-      targetIndex !== undefined ? currentObjects[targetIndex] : undefined;
-    const definition = targetObj
-      ? definitionFor(mission, targetObj.definition)
-      : undefined;
-
-    if (!targetObj || !definition) {
+    if (!objectIndexById.has(item.target)) {
       refuseActionCall(
         item,
         clonePlainRecord(item.values),
         `Object "${item.target}" does not exist`,
-        targetDef,
       );
       return;
     }
 
-    const actionDecl = Object.hasOwn(definition.actions, item.action)
-      ? definition.actions[item.action]
-      : undefined;
-    if (!actionDecl) {
+    const found = findDeclaredAction(item.target, item.action);
+    if (!found) {
       refuseActionCall(
         item,
         clonePlainRecord(item.values),
         `Object Action "${item.action}" is not declared`,
-        targetDef,
       );
       return;
     }
 
     const resolvedValues: Record<string, unknown> = {};
-    for (const [key, decl] of Object.entries(actionDecl.values)) {
+    for (const [key, decl] of Object.entries(found.declaration.values)) {
       resolvedValues[key] = Array.isArray(decl.default)
         ? [...decl.default]
         : decl.default;
     }
     for (const [key, value] of Object.entries(item.values)) {
-      resolvedValues[key] = clonePlainValue(value);
+      if (value !== undefined) resolvedValues[key] = clonePlainValue(value);
     }
 
-    if (targetObj.available[item.action] !== true) {
+    if (found.obj.available[item.action] !== true) {
       refuseActionCall(
         item,
         resolvedValues,
         `Object Action "${item.action}" is not available`,
-        targetDef,
       );
       return;
     }
 
     if (disabledObjects.has(item.target)) {
-      refuseActionCall(
-        item,
-        resolvedValues,
-        "Object Code is switched off",
-        targetDef,
-      );
+      refuseActionCall(item, resolvedValues, "Object Code is switched off");
       return;
     }
 
-    const hasHandler =
-      actionHandlers.get(item.target)?.has(item.action) ?? false;
-    if (!hasHandler || !codeRunner) {
+    if (!codeRunner) {
       queueActionPerformed(item, resolvedValues);
       return;
     }
 
-    const result = codeRunner.dispatchActionCall(
-      item.target,
-      item.action,
-      item.caller,
-      resolvedValues,
-    );
+    const result = codeRunner.dispatchActionCall({
+      caller: item.caller,
+      target: item.target,
+      action: item.action,
+      values: resolvedValues,
+    });
     if (result.status === "performed") {
       queueActionPerformed(item, resolvedValues);
     } else {
-      refuseActionCall(item, resolvedValues, result.reason, targetDef);
+      refuseActionCall(item, resolvedValues, result.reason);
     }
   }
 

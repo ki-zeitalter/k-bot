@@ -40,12 +40,15 @@ export interface QueuedObjectEvent {
   readonly values: Readonly<Record<string, unknown>>;
 }
 
-export interface QueuedActionCall {
-  readonly kind: "action";
+export interface ObjectActionCall {
   readonly caller: string;
   readonly target: string;
   readonly action: string;
   readonly values: Readonly<Record<string, unknown>>;
+}
+
+export interface QueuedActionCall extends ObjectActionCall {
+  readonly kind: "action";
 }
 
 export interface QueuedResume extends Waiter {
@@ -92,18 +95,12 @@ export interface ObjectCodeHost {
     objectEvent: string,
     selfOnly: boolean,
   ): void;
-  registerAction(objectId: string, actionName: string): void;
   sendObjectEvent(
     senderId: string,
     name: string,
     values: Readonly<Record<string, unknown>>,
   ): void;
-  callObjectAction(
-    callerId: string,
-    targetId: string,
-    action: string,
-    values: Readonly<Record<string, unknown>>,
-  ): void;
+  callObjectAction(call: ObjectActionCall): void;
   setActionAvailable(
     objectId: string,
     action: string,
@@ -141,12 +138,7 @@ export interface ObjectCodeRunner {
     sender: string | null,
     values: Readonly<Record<string, unknown>>,
   ): void;
-  dispatchActionCall(
-    targetId: string,
-    action: string,
-    callerId: string,
-    values: Readonly<Record<string, unknown>>,
-  ): ActionCallOutcome;
+  dispatchActionCall(call: ObjectActionCall): ActionCallOutcome;
   resumeWait(waiter: Waiter, value: unknown): void;
   cancelWaits(waitIds: readonly number[]): void;
   disableObject(objectId: string): void;

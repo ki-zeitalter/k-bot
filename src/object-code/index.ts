@@ -129,11 +129,6 @@ function createHostBridgeObject(
     return vm.undefined;
   });
 
-  registerFn("registerAction", (objectId, actionName) => {
-    getHost().registerAction(objectId.toString(), actionName.toString());
-    return vm.undefined;
-  });
-
   registerFn("sendObjectEvent", (senderId, name, valuesJson) => {
     getHost().sendObjectEvent(
       senderId.toString(),
@@ -144,12 +139,12 @@ function createHostBridgeObject(
   });
 
   registerFn("callObjectAction", (callerId, targetId, action, valuesJson) => {
-    getHost().callObjectAction(
-      callerId.toString(),
-      targetId.toString(),
-      action.toString(),
-      parseValuesJson(valuesJson),
-    );
+    getHost().callObjectAction({
+      caller: callerId.toString(),
+      target: targetId.toString(),
+      action: action.toString(),
+      values: parseValuesJson(valuesJson),
+    });
     return vm.undefined;
   });
 
@@ -572,17 +567,17 @@ export async function createObjectCodeRunner(
       }
     },
 
-    dispatchActionCall(targetId, action, callerId, values): ActionCallOutcome {
+    dispatchActionCall(call): ActionCallOutcome {
       if (disposed) {
         return { status: "refused", reason: "Object Code is switched off" };
       }
-      const targetHandle = vm.newString(targetId);
-      const actionHandle = vm.newString(action);
-      const callerHandle = vm.newString(callerId);
-      const valuesHandle = vm.hostToHandle(values);
+      const targetHandle = vm.newString(call.target);
+      const actionHandle = vm.newString(call.action);
+      const callerHandle = vm.newString(call.caller);
+      const valuesHandle = vm.hostToHandle(call.values);
       let outcome: ActionCallOutcome;
       try {
-        const fatalError = runWithBudget(targetId, () => {
+        const fatalError = runWithBudget(call.target, () => {
           callBridge(
             "startActionCall",
             targetHandle,
