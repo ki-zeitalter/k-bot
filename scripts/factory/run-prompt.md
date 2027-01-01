@@ -7,18 +7,19 @@ You work alone. Nobody answers questions, and GitHub, `gh`, MCP servers and all 
 ## Steps
 
 1. Read the ticket, the parent spec, `GLOSSARY.md` and the ADRs in `docs/adr/` that touch the work. Then decide whether a reason to give up applies.
-2. Read `.agents/skills/implement/SKILL.md` and `.agents/skills/tdd/SKILL.md` and build the ticket test-first. Skills are plain files: when one refers to another, read `.agents/skills/<name>/SKILL.md`. Commit every working step: if the run is stopped, only commits survive.
+2. Read `.agents/skills/implement/SKILL.md` and `.agents/skills/tdd/SKILL.md` and build the ticket test-first. Skills are plain files: when one refers to another, read `.agents/skills/<name>/SKILL.md`. Commit every working step: if the run is stopped, only commits survive. Of the tests, run only the files you are working on until step 5, which is the full test run.
 3. Every few commits, run the first check below.
 4. When the ticket is complete, follow `.agents/skills/code-review/SKILL.md` once, with `{{startCommit}}` as the fixed point and the ticket as the spec. Two sub-agents do its two reviews, however small the change is, because you wrote the code and would overlook your own mistakes:
    - Start both at once, in this same repo, not in a copy of it. Give each what the skill lists, and tell it to change no files. Wait for both reports.
    - Only if a sub-agent cannot be started or ends without a report, even at a second try, do its review yourself. Then the error message is an open finding.
    - Fix what is right and commit it; the rest are open findings.
-5. Commit, then run all checks. Fix every finding and repeat until all pass on the same commit:
+5. Commit, then run the checks one at a time, in this order. The slowest comes last. When one fails, fix it, rerunning only what failed until it passes. Then commit and start again from the top. You are done when all pass on the same commit:
 
    ```bash
    node {{scripts}}/factory/agent-check.ts {{startCommit}}
    node {{scripts}}/repowise-gate.ts {{startCommit}} HEAD --no-left-out-code
-   npm run check:all
+   npm run check
+   npm run test:e2e
    ```
 
 6. Write the result file, then check it:
