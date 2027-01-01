@@ -578,6 +578,44 @@ export function createSimulation(
       return found !== undefined && found.obj.available[action] === true;
     },
 
+    getObjectPosition(objectId) {
+      const index = objectIndexById.get(objectId);
+      if (index === undefined) return undefined;
+      return currentObjects[index]?.position;
+    },
+
+    getObjectRotation(objectId) {
+      const index = objectIndexById.get(objectId);
+      if (index === undefined) return undefined;
+      return currentObjects[index]?.rotation;
+    },
+
+    getObjectVisible(objectId) {
+      const index = objectIndexById.get(objectId);
+      if (index === undefined) return undefined;
+      return currentObjects[index]?.visible;
+    },
+
+    getPartPosition(objectId, partName) {
+      const index = objectIndexById.get(objectId);
+      if (index === undefined) return undefined;
+      return currentObjects[index]?.parts[partName]?.position;
+    },
+
+    getPartRotation(objectId, partName) {
+      const index = objectIndexById.get(objectId);
+      if (index === undefined) return undefined;
+      return currentObjects[index]?.parts[partName]?.rotation;
+    },
+
+    findObjectsByTag(tag) {
+      const matched: string[] = [];
+      for (const obj of currentObjects) {
+        if (obj.tags.includes(tag)) matched.push(obj.id);
+      }
+      return matched;
+    },
+
     startWait(objectId, routineId, seconds) {
       const waitId = nextWaitId++;
       if (!disabledObjects.has(objectId)) {

@@ -2600,3 +2600,109 @@ test("own Properties of all types expose defaults and instance overrides, resolv
   expect(codeLogs()).toContain("opened-by door-b btn-2 false");
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
+
+test("Object Code looks around with id, name, tags, position, rotation, visible, parts, distanceTo, hasTag, and find, and cannot mutate read-only fields", async () => {
+  const mission = makeMission({
+    androidPosition: { x: 0, y: 0, z: 0 },
+    androidRotation: 0,
+    definitions: {
+      scanner: {
+        ...doorDefinition(
+          [
+            "on(MISSION_STARTED, async () => {",
+            '  log("self-info", self.id, self.name, self.tags.join(","), self.position.x, self.position.y, self.position.z, self.rotation, self.visible);',
+            '  log("self-part", self.parts.leaf.position.x, self.parts.leaf.position.y, self.parts.leaf.position.z, self.parts.leaf.rotation);',
+            '  log("self-tags", self.hasTag("sensor"), self.hasTag("missing"));',
+            '  const beacons = find("beacon");',
+            '  log("found", beacons.map((b) => b.id).join(","), beacons[0] === self.target, beacons[0].name, beacons[0].code);',
+            '  log("dist-beacon", self.distanceTo(beacons[0]).toFixed(2), self.distanceTo(self));',
+            '  log("dist-android-0", self.distanceTo(self.player).toFixed(2), self.player.position.x.toFixed(2), self.player.rotation);',
+            "  let blocked = 0;",
+            "  const attempts = [",
+            '    () => { self.id = "hack"; },',
+            '    () => { self.name = "hack"; },',
+            "    () => { self.tags = []; },",
+            '    () => { self.tags.push("hack"); },',
+            "    () => { self.position = { x: 9, y: 0, z: 0 }; },",
+            "    () => { self.position.x = 9; },",
+            "    () => { self.rotation = 180; },",
+            "    () => { self.parts = {}; },",
+            "    () => { self.parts.leaf.position.x = 9; },",
+            "    () => { self.parts.leaf.rotation = 45; },",
+            "    () => { self.distanceTo(null); },",
+            "    () => { self.hasTag(123); },",
+            "    () => { find(123); },",
+            "  ];",
+            "  for (const fn of attempts) {",
+            "    try { fn(); } catch { blocked += 1; }",
+            "  }",
+            '  log("blocked", blocked, attempts.length);',
+            "  await wait(1);",
+            '  log("dist-android-1", self.distanceTo(self.player).toFixed(2), self.player.position.x.toFixed(2), self.player.rotation);',
+            "});",
+          ],
+          { x: 1, y: 2, z: 3 },
+        ),
+        properties: {
+          target: { type: "reference", default: null },
+          player: { type: "reference", default: null },
+        },
+      },
+      beacon: {
+        ...doorDefinition([]),
+        properties: {
+          code: { type: "text", default: "alpha" },
+        },
+      },
+    },
+    extraObjects: [
+      {
+        id: "scan-1",
+        definition: "scanner",
+        name: "North scanner",
+        tags: ["sensor", "east"],
+        position: { x: 3, y: 0, z: 4 },
+        rotation: 45,
+        visible: false,
+        properties: { target: "beacon-1", player: "android-1" },
+      },
+      {
+        id: "beacon-1",
+        definition: "beacon",
+        name: "First beacon",
+        tags: ["beacon"],
+        position: { x: 6, y: 4, z: 4 },
+        properties: { code: "bravo" },
+      },
+      {
+        id: "beacon-2",
+        definition: "beacon",
+        tags: ["beacon"],
+        position: { x: 0, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  // Step 1: MISSION_STARTED runs while android is at (0,0,0), then android walks right for 60 steps.
+  advance(runner, 62, RIGHT);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => e.text);
+
+  expect(codeLogs).toContain("self-info scan-1 North scanner sensor,east 3 0 4 45 false");
+  expect(codeLogs).toContain("self-part 1 2 3 0");
+  expect(codeLogs).toContain("self-tags true false");
+  expect(codeLogs).toContain("found beacon-1,beacon-2 true First beacon bravo");
+  // Distance from (3,0,4) to (6,4,4) is sqrt(3^2 + 4^2 + 0^2) = 5.00
+  expect(codeLogs).toContain("dist-beacon 5.00 0");
+  // At step 1 (before step 1's android phase), android is at (0,0,0), distance = sqrt(3^2+4^2) = 5.00
+  expect(codeLogs).toContain("dist-android-0 5.00 0.00 0");
+  expect(codeLogs).toContain("blocked 13 13");
+  // After 61 steps of walking right (61 * 2/60 = 2.0333...): android x ≈ 2.03, facing +X (rotation 90).
+  // Wait: at step 61 wait(1) finishes (step 1..60 = 60 steps), resume runs on step 61 BEFORE step 61's android phase -> android walked 60 steps = x = 2.00!
+  // Distance from (3,0,4) to (2,0,0) = sqrt(1^2 + 4^2) = sqrt(17) ≈ 4.12
+  expect(codeLogs).toContain("dist-android-1 4.12 2.00 90");
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
