@@ -87,6 +87,8 @@ export function runFiles() {
     relay: join(dir, "relay"),
     /** The same for the asset relay. */
     assetRelay: join(dir, "asset-relay"),
+    /** Empty. Is there if publish found a credential and held back the whole result. */
+    blocked: join(dir, "blocked"),
     /** Publish's own clone. */
     publishRepo: join(dir, "publish.git"),
     /** What the agent did, without cost figures; missing if there is none. May hold a credential. */

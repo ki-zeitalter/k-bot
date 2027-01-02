@@ -175,6 +175,12 @@ const ENDS: Record<Exclude<RunEnd, "published">, Status> = {
     tone: "bad",
     reason: "The result could not be published. The log says why.",
   },
+  blocked: {
+    status: "Blocked",
+    tone: "bad",
+    reason:
+      "A credential was in the result, so nothing of it was published. The log says which one and what to do.",
+  },
 };
 
 /** For a run that has published a comment and no PR. */
@@ -311,7 +317,7 @@ function hasFailed(name: StageName, facts: Facts): boolean {
     Prepare: end === "refused" || end === "not started",
     Agent: FAILED_AGENT.has(outcome),
     Checks: outcome === "failed checks",
-    Publish: end === "not published",
+    Publish: end === "not published" || end === "blocked",
   };
   return failures[name];
 }

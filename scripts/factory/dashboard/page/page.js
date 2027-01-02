@@ -177,7 +177,7 @@ function showService(state) {
             el(
               "span",
               { class: "cut" },
-              `${problem.text} Next try at ${formatTime(problem.retryAt)}.`,
+              `${problem.text}${problem.retryAt ? ` Next try at ${formatTime(problem.retryAt)}.` : ""}`,
             ),
           ),
           problemLog ? el("pre", {}, problemLog) : undefined,

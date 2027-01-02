@@ -23,6 +23,16 @@ vi.setConfig({ testTimeout: 60_000 });
 /** Looks like an access token of a Google login. */
 const TOKEN = `ya29.${"a".repeat(40)}`;
 
+/** Asks the dashboard of the program on the Mac. */
+async function askDashboard(
+  { output }: { output: () => string },
+  path: string,
+): Promise<ReturnType<typeof JSON.parse>> {
+  const port = /http:\/\/localhost:(\d+)/.exec(output())?.[1];
+  const response = await fetch(`http://127.0.0.1:${port}/api/${path}`);
+  return JSON.parse(await response.text());
+}
+
 test("a labelled ticket with an instruction leads to findings, a comment and a closed ticket", async () => {
   const { factory, filed, comments, closedAs, agentDir, program } = await scan({
     scan: {
@@ -156,19 +166,46 @@ test.each<[string, Partial<ScanResult>]>([
   ],
   ["what was left out", { leftOut: [{ title: "x", reason: TOKEN }] }],
 ])("a credential in %s blocks the whole result", async (_, result) => {
-  const { filed, comments, closedAs } = await scan({ scan: result });
+  const { filed, comments, closedAs, program, runDir } = await scan({
+    scan: result,
+  });
 
   expect(filed).toEqual([]);
   expect(comments).toEqual([
     "The factory run was blocked.\n\nWritten by the factory task `scan` in a run on the code owner's Mac.\n",
   ]);
   expect(closedAs).toBeUndefined();
+
+  expect(program.notifications()).toBe(
+    "Ticket #30 is done. Look at the architecture: Blocked.\n",
+  );
+  const state: State = await askDashboard(program, "state");
+  expect(state.runs).toHaveLength(1);
+  expect(state.runs[0]).toMatchObject({ status: "Blocked", tone: "bad" });
+  const view: RunView = await askDashboard(
+    program,
+    `runs/${state.runs[0]?.id}`,
+  );
+  expect(view.stages.at(-1)).toMatchObject({
+    name: "Publish",
+    state: "failed",
+  });
+  // What the run writes down about itself.
+  for (const shown of [
+    JSON.stringify(state),
+    JSON.stringify(view),
+    readFileSync(join(runDir, "record.json"), "utf8"),
+    readFileSync(join(runDir, "log.jsonl"), "utf8"),
+  ])
+    expect(shown).not.toContain(TOKEN);
 });
 
 test("if GitHub refuses a finding, the comment names those already filed", async () => {
-  const { factory, filed, comments, closedAs } = await scan({
+  const { factory, filed, comments, closedAs, program } = await scan({
     scan: { findings: [finding("One"), finding("Two"), finding("Three")] },
     prepare: ({ github }) => (github.ticketsLeft = 1),
+    // The dashboard shows the problem for 30 times as long.
+    variables: { FACTORY_TEST_POLL_MS: "1000" },
   });
 
   expect(filed.map(({ title }) => title)).toEqual(["One"]);
@@ -178,6 +215,15 @@ test("if GitHub refuses a finding, the comment names those already filed", async
   expect(comments[0]).toContain("Outcome: **error**");
   expect(closedAs).toBeUndefined();
   expect(factory.github.labels.get(30)).toEqual(["ready-for-human"]);
+
+  // Without its label, the ticket does not wait for another try.
+  expect(program.notifications()).toContain(
+    "The Architecture Scan for ticket #30 failed.",
+  );
+  expect(program.notifications()).not.toContain("tries again");
+  const state: State = await askDashboard(program, "state");
+  expect(state.service.problem?.text).toContain("ticket #30 failed");
+  expect(state.service.problem?.retryAt).toBeUndefined();
 });
 
 test.each<[string, Options, string]>([
@@ -338,13 +384,8 @@ test("builds and scans that wait run one after the other, the oldest ticket firs
 
 test("the dashboard shows a scan and the findings it has filed", async () => {
   const { program } = await scan({ scan: { findings: [finding("One")] } });
-  const port = /http:\/\/localhost:(\d+)/.exec(program.output())?.[1];
-  const ask = async (path: string) =>
-    JSON.parse(
-      await (await fetch(`http://127.0.0.1:${port}/api/${path}`)).text(),
-    );
 
-  const state: State = await ask("state");
+  const state: State = await askDashboard(program, "state");
   expect(state.runs).toHaveLength(1);
   expect(state.runs[0]).toMatchObject({
     kind: "scan",
@@ -353,7 +394,10 @@ test("the dashboard shows a scan and the findings it has filed", async () => {
     tone: "good",
     findings: ["https://github.com/ki-zeitalter/k-bot/issues/31"],
   });
-  const { stages }: RunView = await ask(`runs/${state.runs[0]?.id}`);
+  const { stages }: RunView = await askDashboard(
+    program,
+    `runs/${state.runs[0]?.id}`,
+  );
   expect(stages.map(({ name, state: how }) => `${name}: ${how}`)).toEqual([
     "Prepare: done",
     "Agent: done",

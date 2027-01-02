@@ -152,6 +152,24 @@ async function findLabelled(
   return undefined;
 }
 
+/**
+ * Whether a ticket whose run failed waits for another try. After the agent has started, publish removes
+ * the label, also if it fails.
+ */
+async function isStillLabelled(
+  connect: () => Promise<GitHub>,
+  ticket: number,
+): Promise<boolean> {
+  try {
+    return (
+      (await findLabelled(await connect(), [{ number: ticket }])) !== undefined
+    );
+  } catch {
+    // Better no promise than a wrong one.
+    return false;
+  }
+}
+
 /** Says how the run of a ticket ended, so that the code owner knows when there is a PR to review. */
 function reportEnd(ticket: number): void {
   const run = listRuns().runs.find((other) => other.ticket === ticket);
@@ -269,17 +287,20 @@ async function work(): Promise<void> {
             kind === "scan"
               ? `The Architecture Scan for ticket #${ticket} failed.`
               : `Ticket #${ticket} could not be built.`;
-          report(
-            `${failure} The reason is at ${DASHBOARD_URL}. The factory tries again every half hour.`,
-          );
           waitMs = RETRY_MS;
+          const triesAgain = await isStillLabelled(connect, ticket);
           setStatus({
             problem: {
               text: failure,
               log: name,
-              retryAt: new Date(Date.now() + waitMs).toISOString(),
+              ...(triesAgain && {
+                retryAt: new Date(Date.now() + waitMs).toISOString(),
+              }),
             },
           });
+          report(
+            `${failure} The reason is at ${DASHBOARD_URL}.${triesAgain ? " The factory tries again every half hour." : ""}`,
+          );
         }
       }
     } catch (error) {

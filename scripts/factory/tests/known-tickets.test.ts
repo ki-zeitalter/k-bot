@@ -324,23 +324,37 @@ test("a finding that came back links to the old ticket, which has to be done", a
   expect(comment).toMatch(/Is no finding: .*#30.* no Architecture Finding/);
 });
 
-test("the comment suggests an ADR for rejections that share a reason", async () => {
+/** An ADR that the agent suggests because of these findings. */
+const adr = (title: string, ...rejected: string[]) => ({
+  title,
+  reason: "All were rejected to keep Missions apart.",
+  rejected,
+});
+
+test("the comment suggests an ADR only for three findings that were really rejected", async () => {
   const { comment, closedAs } = await scan({
     scan: {
       adrSuggestions: [
-        {
-          title: "Each Mission owns its rules",
-          reason: "All three were rejected to keep Missions apart.",
-          rejected: ["#11", "#12", "#13"],
-        },
+        adr("Each Mission owns its rules", "#11", "#14", "#12", "#11", "#13"),
+        adr("Names one twice", "#11", "#12", "#12"),
+        adr("Names others", "#11", "#12", "#14", "#15", "#30", "#99"),
       ],
+    },
+    prepare(factory) {
+      addFinding(factory, 11, { closedAs: "not_planned" });
+      addFinding(factory, 12, { closedAs: "duplicate" });
+      addFinding(factory, 13, { closedAs: "not_planned" });
+      addFinding(factory, 14);
+      addFinding(factory, 15, { closedAs: "completed" });
     },
   });
 
   expect(comment).toContain("### Suggested ADRs");
   expect(comment).toContain(
-    "- Each Mission owns its rules: All three were rejected to keep Missions apart. Rejected: #11, #12, #13",
+    "- Each Mission owns its rules: All were rejected to keep Missions apart. Rejected: #11, #12, #13\n",
   );
+  expect(comment).not.toContain("Names one twice");
+  expect(comment).not.toContain("Names others");
   expect(closedAs).toBe("completed");
 });
 

@@ -14,7 +14,7 @@ import {
 } from "../trusted-text.ts";
 import { visibleBody, visibleTitle } from "../visible-text.ts";
 import { readFiles } from "./report.ts";
-import type { Finding } from "./result.ts";
+import { MIN_REJECTED, type AdrSuggestion, type Finding } from "./result.ts";
 
 export type FindingState = "open" | "done" | "rejected";
 
@@ -84,6 +84,23 @@ export function findRepeat(
     ? `The agent says that it is ${oldFinding} again, but that one is ${state}.`
     : `The agent says that it is ${oldFinding} again, but that is no Architecture Finding.`;
 }
+
+/**
+ * The suggested ADRs with only the findings that were really rejected, each once. If too few remain, there
+ * is no shared reason to settle, whatever the agent says.
+ */
+export const keepRejected = (
+  suggestions: AdrSuggestion[],
+  states: FindingStates,
+): AdrSuggestion[] =>
+  suggestions
+    .map((suggestion) => ({
+      ...suggestion,
+      rejected: [...new Set(suggestion.rejected)].filter(
+        (number) => states.get(Number(number.slice(1))) === "rejected",
+      ),
+    }))
+    .filter(({ rejected }) => rejected.length >= MIN_REJECTED);
 
 const asLine = (text: string) => text.replaceAll(/\s+/g, " ").trim();
 

@@ -2,6 +2,7 @@
 // ticket.
 // Starts after the container has stopped, with the App's token. Runs nothing the agent wrote and takes
 // nothing from the agent's folder.
+import { writeFileSync } from "node:fs";
 import { architectureScan } from "./architecture-scan/publish-part.ts";
 import { connectToGitHub } from "./github.ts";
 import { forLog } from "./log.ts";
@@ -12,7 +13,7 @@ import {
   type Outgoing,
 } from "./outgoing.ts";
 import { describeBlockedRun, describeRefusal } from "./report.ts";
-import { readAgentRun, readRun } from "./run-files.ts";
+import { readAgentRun, readRun, runFiles } from "./run-files.ts";
 import type { Work } from "./run-kind.ts";
 import { runSource } from "./run-source.ts";
 import {
@@ -34,6 +35,7 @@ function block(found: Credential[]): Outgoing {
     `Blocked: the ${found.join(" and the ")} is in what this run would have published.`,
   );
   warnAboutLeak(found);
+  writeFileSync(runFiles().blocked, "");
   return {
     comment: describeBlockedRun(runSource(), run.kind),
     attachments: [],

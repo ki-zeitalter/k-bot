@@ -88,21 +88,23 @@ An [Architecture Scan](../GLOSSARY.md) looks for places where the architecture o
 Some findings also have the label `interactive-only`. It means that the factory cannot build this finding, and a run would refuse it. The ticket says why:
 
 - **It contradicts an ADR**, which the ticket names. Decide first whether to change the decision. If you do, change the ADR in a PR of your own, then remove the label to have the finding built.
-- **It needs a file from [What agents may not change](#what-agents-may-not-change).** Build it in an interactive session. The factory adds the label by itself if the finding lists such a file, even if the agent did not ask for it. If the finding only mentions the file and does not have to change it, remove the label.
+- **It needs a file from [What agents may not change](#what-agents-may-not-change).** Build it in an interactive session. The factory adds the label by itself if the finding lists such a file, or names its path in backticks in the solution or the acceptance criteria, even if the agent did not ask for it. If the finding only mentions the file and does not have to change it, remove the label.
 
 If a finding is too big for one run, its ticket describes only a first step that is useful by itself, and lists the later steps.
 
 The ticket of a scan follows the same rules as one that the Mac builds: you wrote and last edited it, you applied the label, and its text has not changed since. [The reasons to refuse a ticket](#tickets-that-are-not-ready) apply, too, except those about assets: a scan makes none, and ignores a line `Assets:`. An Architecture Finding cannot itself start a scan.
 
-| What happened                                                                    | Findings filed         | The scan's ticket                                              |
-| -------------------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------- |
-| The scan finished                                                                | up to three, or none   | A comment; closed as completed                                 |
-| It was refused                                                                   | none                   | A comment with the reason; stays open                          |
-| The quota or the time was used up, the agent failed, or its result was not valid | none                   | A comment with the reason; stays open                          |
-| A credential was in the result                                                   | none                   | Only [that the run was blocked](#rules-for-humans); stays open |
-| GitHub refused something while the findings were filed                           | those before the error | A comment that names them; stays open                          |
+| What happened                                                                                       | Findings filed         | The scan's ticket                                              |
+| --------------------------------------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------- |
+| The scan finished                                                                                   | up to three, or none   | A comment; closed as completed                                 |
+| It was refused                                                                                      | none                   | A comment with the reason; stays open                          |
+| The quota or the time ran out while the agent worked, the agent failed, or its result was not valid | none                   | A comment with the reason; stays open                          |
+| A credential was in the result                                                                      | none                   | Only [that the run was blocked](#rules-for-humans); stays open |
+| GitHub refused something while the findings were filed                                              | those before the error | A comment that names them; stays open                          |
 
-The label is removed in all cases, and a scan never tries again by itself. To repeat it, apply the label again.
+In all these cases, the label is removed, and the scan never tries again by itself. To repeat it, apply the label again.
+
+If the agent could not start, for example because the quota was already used up, there is no comment and the label stays: the scan waits, and [the Mac tries again every half hour](software-factory/operation.md#runs-on-the-mac).
 
 The factory leaves out some findings, whatever the agent says. They do not count towards the three, and the comment names each with the reason:
 
@@ -127,7 +129,7 @@ The tickets are the only memory of the scans. Each scan gets all earlier finding
 
 - **To reject a finding**, close it as "not planned". The label `wontfix` alone does not count.
 - **A reason is optional, but useful**: write it as a comment when you close the ticket. The last comment by a trusted author before it was closed is the reason. Scans then also leave out variations of the same idea. Without a reason, they only recognise the finding itself.
-- **If three or more rejections share a reason**, the comment of a scan can suggest an ADR, which would settle the question for good. The scan never writes one.
+- **If three or more rejections share a reason**, the comment of a scan can suggest an ADR, which would settle the question for good. The factory checks that at least three of the findings it names were really rejected. The scan never writes an ADR.
 - **To get a rejected finding back**, reopen its ticket. It is then open again and counts towards the ten. Scans do not file a second one.
 
 Whether two findings are the same is the agent's judgement. If one comes back in other words, reject it with a reason.

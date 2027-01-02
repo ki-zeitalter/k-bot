@@ -24,7 +24,7 @@ A service of macOS looks for open tickets with the label `factory:implement-mac`
 
 While the service is installed, <http://localhost:4747> shows what it is doing. The page follows a run by itself; there is nothing to reload.
 
-- **At the top**: what the service is working on, when it last got an answer from GitHub, and how much quota was left when a run last checked it. If a ticket cannot be built, the reason and the time of the next try are here, too.
+- **At the top**: what the service is working on, when it last got an answer from GitHub, and how much quota was left when a run last checked it. If a run could not start or its result could not be published, the reason is here, too, with the time of the next try if the ticket still has its label.
 - **On the left**: tickets that wait with their label, and all runs whose folder still exists, also those started by command.
 - **On the right**: the stages of the selected run and what the agent does: its messages, the commands with their output, and the files that it reads and writes. An Architecture Scan is marked as "Scan", has no stage "Checks", and links to the findings that it has filed. `agy` does not report what it thinks, nor what it writes into a file. **Raw log** has everything as text.
 

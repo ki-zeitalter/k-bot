@@ -36,6 +36,9 @@ const finding = object({
   laterSteps: texts,
 });
 
+/** So many rejections have to share a reason before an ADR is worth it. */
+export const MIN_REJECTED = 3;
+
 /** An ADR that the code owner could write, because several rejections share a reason. */
 const adrSuggestion = object({
   title,
@@ -43,7 +46,7 @@ const adrSuggestion = object({
   rejected: {
     type: "array",
     items: { type: "string", pattern: `^${FINDING_NUMBER}$` },
-    minItems: 3,
+    minItems: MIN_REJECTED,
   },
 });
 

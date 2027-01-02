@@ -387,6 +387,9 @@ function rememberStart(ticket: number, time: string) {
   };
 }
 
+/** Whether publish held back the result, because a credential is in it. */
+const isBlocked = () => existsSync(runFiles().blocked);
+
 /** Publishes the run, or the reasons why it was refused. */
 async function publish(
   { kind }: Run,
@@ -404,6 +407,7 @@ async function publish(
       ),
     },
   });
+  if (isBlocked()) runLog?.end("blocked");
   if (isPublished) return;
   runLog?.end("not published");
   throw new Stop("Publishing failed. The reason is above.");
@@ -437,7 +441,9 @@ async function work(
     runLog?.end("published");
   } finally {
     if (existsSync(runFiles().agentRun))
-      runLog?.say(`Ticket #${run.ticket}: ${readAgentRun().outcome}.`);
+      runLog?.say(
+        `Ticket #${run.ticket}: ${isBlocked() ? "blocked" : readAgentRun().outcome}.`,
+      );
     if (existsSync(runFiles().attachments))
       runLog?.say(`The transcript is in ${runFiles().attachments}`);
   }

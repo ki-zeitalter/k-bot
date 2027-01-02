@@ -111,3 +111,40 @@ test("a finding that is only a first step mentions the rest", async () => {
   );
   expect(filed[1]?.body).not.toContain("first step");
 });
+
+test("a protected file that only the solution or the acceptance criteria name counts, too", async () => {
+  const { factory, filed } = await scan({
+    scan: {
+      findings: [
+        finding("In the solution", {
+          files: ["src/main.ts", "./vite.config.ts"],
+          solution:
+            "Change `vite.config.ts` and ``.github/workflows/check.yml:12``, not `src/main.ts`.",
+        }),
+        finding("In the criteria", {
+          acceptanceCriteria: [
+            "The game behaves as before.",
+            "`src/CLAUDE.md` names the module.",
+          ],
+        }),
+        finding("Names none", {
+          problem: "`vite.config.ts` is fine.",
+          solution: "Run `npx tsc -p src/tsconfig.json`, and see CLAUDE.md.",
+        }),
+      ],
+    },
+  });
+
+  expect(
+    filed.map(({ number }) =>
+      factory.github.labels.get(number)?.includes("interactive-only"),
+    ),
+  ).toEqual([true, true, false]);
+  const [solution, criteria] = filed.map(({ body }) => body ?? "");
+  // Each file once, as the finding names it first.
+  expect(solution?.match(/may not change .*/g)).toEqual([
+    "may not change `./vite.config.ts` (check settings).",
+    "may not change `.github/workflows/check.yml:12` (protected path).",
+  ]);
+  expect(criteria).toMatch(/may not change .*CLAUDE\.md/);
+});

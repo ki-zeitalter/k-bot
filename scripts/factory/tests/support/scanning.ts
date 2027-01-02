@@ -92,6 +92,8 @@ export async function scan(options: Options = {}) {
   return {
     factory,
     program,
+    /** The folder of the run on the Mac. */
+    runDir: join(runs, run),
     agentDir: join(runs, run, "run", "agent"),
     comments: github.comments.map(({ body }) => body),
     comment: github.comments.at(-1)?.body ?? "",

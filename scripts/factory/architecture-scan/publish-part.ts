@@ -10,6 +10,7 @@ import { findProtectedFiles, findTextObstacle } from "./buildable.ts";
 import {
   countOpen,
   findRepeat,
+  keepRejected,
   MAX_OPEN_FINDINGS,
   readFindingStates,
   type FindingStates,
@@ -54,7 +55,7 @@ function select(
   const open = countOpen(states);
   const selection: Selection = { newTickets: [], leftOut: [] };
   for (const finding of findings) {
-    const protectedFiles = findProtectedFiles(finding.files);
+    const protectedFiles = findProtectedFiles(finding);
     const isInteractive =
       protectedFiles.length > 0 || finding.interactiveOnly.length > 0;
     const ticket = describeFinding(finding, {
@@ -101,7 +102,7 @@ function compose(
     scan: run.ticket,
     states,
   });
-  const { adrSuggestions } = scanRun.result;
+  const adrSuggestions = keepRejected(scanRun.result.adrSuggestions, states);
   return {
     newTickets,
     comment: (filed) =>

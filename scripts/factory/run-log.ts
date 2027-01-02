@@ -22,6 +22,8 @@ export type RunEnd =
   | "cancelled"
   | "broke off"
   | "not published"
+  /** A credential was in the result, so nothing of it was published. */
+  | "blocked"
   | "published";
 
 export type RunRecord = {

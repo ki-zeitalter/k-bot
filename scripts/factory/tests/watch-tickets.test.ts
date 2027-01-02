@@ -211,6 +211,7 @@ test("a ticket that cannot be started keeps its label, and the Mac says so once"
   expect(hasLabel(factory, 30)).toBe(true);
   expect(notifications().trim().split("\n")).toHaveLength(1);
   expect(notifications()).toContain("Ticket #30 could not be built");
+  expect(notifications()).toContain("tries again every half hour");
   expect(factory.github.comments).toEqual([]);
 });
 
