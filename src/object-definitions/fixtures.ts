@@ -78,7 +78,7 @@ export const LIGHT_DEFINITION: ObjectDefinition = {
   builtIn: {},
   properties: {
     color: { type: "color", default: "#ffdca8" },
-    strength: { type: "number", default: 1.5 },
+    strength: { type: "number", default: 1 },
     range: { type: "number", default: 6 },
     startsOn: { type: "yes/no", default: true },
   },
