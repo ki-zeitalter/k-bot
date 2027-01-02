@@ -42,23 +42,21 @@ export interface PlaybackRendering<TModel = unknown> {
   toScreen(position: Position): { x: number; y: number };
 }
 
-export interface PlaybackSoundOptions<TSound = unknown> {
+export interface PlaybackSoundMountOptions<TSound = unknown> {
   readonly sounds: ReadonlyMap<string, TSound>;
   readonly backgroundSound?: string;
-  readonly muted: boolean;
-  readonly unlocked: boolean;
   readonly failedSounds?: ReadonlySet<string>;
   readonly onLog: (entry: LogEntry) => void;
 }
 
-export interface PlaybackSound {
+export interface PlaybackSound<TSound = unknown> {
   readonly muted: boolean;
-  readonly unlocked: boolean;
   readonly started: readonly StartedSound[];
   readonly active: readonly StartedSound[];
+  mount(options: PlaybackSoundMountOptions<TSound>): void;
+  unmount(): void;
   update(state: SimulationState, events: readonly SimulationEvent[]): void;
   toggleMute(): void;
-  dispose(): void;
 }
 
 export interface PlaybackInput {
@@ -84,9 +82,7 @@ export interface StartPlaybackOptions {
 export interface PlaybackSessionOptions<TModel = unknown, TSound = unknown> {
   readonly runner: MissionRunner;
   readonly createRendering: () => PlaybackRendering<TModel>;
-  readonly createSound: (
-    options: PlaybackSoundOptions<TSound>,
-  ) => PlaybackSound;
+  readonly createSound: () => PlaybackSound<TSound>;
   readonly createInput: (onToggleMute: () => void) => PlaybackInput;
   readonly scheduler: FrameScheduler;
   readonly logger?: PlaybackLogger;
@@ -151,8 +147,8 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
   } = options;
 
   const clock = createStepClock();
+  const sound = createSound();
   let rendering: PlaybackRendering<TModel> | undefined;
-  let sound: PlaybackSound | undefined;
   let activeMission: LoadedMission<TModel, TSound> | undefined;
   let sessionToken = 0;
   let startedToken = 0;
@@ -161,16 +157,10 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
   let previousState: SimulationState | undefined;
   let paused = false;
   let inputBlocked = false;
-  let persistedMuted = false;
-  let persistedUnlocked = false;
   let runtimeLog: LogEntry[] = [];
   let reportedFinished = false;
 
-  const input = createInput(() => {
-    if (!sound) return;
-    sound.toggleMute();
-    persistedMuted = sound.muted;
-  });
+  const input = createInput(() => sound.toggleMute());
 
   function isReady(): boolean {
     return runner.running && startedToken === sessionToken;
@@ -200,14 +190,6 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
       frameId = undefined;
     }
     previousTimestamp = undefined;
-  }
-
-  function disposeSound(): void {
-    if (!sound) return;
-    persistedMuted = sound.muted;
-    if (sound.unlocked) persistedUnlocked = true;
-    sound.dispose();
-    sound = undefined;
   }
 
   function syncOutcome(): void {
@@ -248,7 +230,7 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
   function frame(now: number): void {
     frameId = undefined;
     const token = sessionToken;
-    if (!isReady() || !rendering || !sound) return;
+    if (!isReady() || !rendering) return;
     if (paused || runner.state.outcome.status !== "running") {
       previousTimestamp = now;
       rendering.draw(runner.state);
@@ -279,7 +261,7 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
   ): Promise<boolean> {
     const token = ++sessionToken;
     stopLoop();
-    disposeSound();
+    sound.unmount();
     syncInput();
 
     const initialLog = loaded.loadLog ?? loaded.warnings ?? [];
@@ -307,13 +289,11 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
     rendering ??= createRendering();
     rendering.mount(runner.state, loaded.models);
 
-    sound = createSound({
+    sound.mount({
       sounds: loaded.sounds,
       ...(loaded.mission.backgroundSound !== undefined
         ? { backgroundSound: loaded.mission.backgroundSound }
         : {}),
-      muted: persistedMuted,
-      unlocked: persistedUnlocked,
       ...(loaded.failedSounds !== undefined
         ? { failedSounds: loaded.failedSounds }
         : {}),
@@ -348,7 +328,7 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
     previousState = undefined;
     reportedFinished = false;
     rendering?.unmount();
-    disposeSound();
+    sound.unmount();
     syncInput();
   }
 
@@ -368,13 +348,13 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
       return runner.seed;
     },
     get muted() {
-      return sound?.muted ?? persistedMuted;
+      return sound.muted;
     },
     get startedSounds() {
-      return sound?.started ?? [];
+      return sound.started;
     },
     get activeSounds() {
-      return sound?.active ?? [];
+      return sound.active;
     },
     get clip() {
       return rendering?.clip ?? null;
@@ -395,7 +375,7 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
       syncInput();
     },
     advance(steps) {
-      if (!isReady() || !rendering || !sound) {
+      if (!isReady() || !rendering) {
         throw new Error("No Mission is currently playing");
       }
       const events: SimulationEvent[] = [];

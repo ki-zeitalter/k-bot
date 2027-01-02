@@ -247,7 +247,9 @@ function makeState(
 function makeCatalog(
   entries: readonly [string, AssetEntry["kind"], string][],
 ): ReadonlyMap<string, AssetEntry> {
-  return new Map(entries.map(([name, kind, url]) => [name, { name, kind, url }]));
+  return new Map(
+    entries.map(([name, kind, url]) => [name, { name, kind, url }]),
+  );
 }
 
 test("stays quiet until unlocked by a non-shortcut gesture, then starts background sound once", () => {
@@ -274,9 +276,27 @@ test("stays quiet until unlocked by a non-shortcut gesture, then starts backgrou
 
   // Shortcut keys and bare modifier keys must not unlock sound.
   const shortcuts: SoundGesture[] = [
-    { type: "keydown", key: "Control", ctrlKey: false, metaKey: false, altKey: false },
-    { type: "keydown", key: "Alt", ctrlKey: false, metaKey: false, altKey: false },
-    { type: "keydown", key: "Meta", ctrlKey: false, metaKey: false, altKey: false },
+    {
+      type: "keydown",
+      key: "Control",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+    },
+    {
+      type: "keydown",
+      key: "Alt",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+    },
+    {
+      type: "keydown",
+      key: "Meta",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+    },
     { type: "keydown", key: "m", ctrlKey: true, metaKey: false, altKey: false },
     { type: "keydown", key: "m", ctrlKey: false, metaKey: true, altKey: false },
     { type: "keydown", key: "m", ctrlKey: false, metaKey: false, altKey: true },
@@ -399,7 +419,10 @@ test("plays landing and sound Simulation Events at their world positions and upd
   });
 
   // Listener position recorded before unlock is passed when output is created.
-  sound.update(makeState({ step: 1, androidPosition: { x: 4, y: 0, z: -2 } }), []);
+  sound.update(
+    makeState({ step: 1, androidPosition: { x: 4, y: 0, z: -2 } }),
+    [],
+  );
   fake.triggerGesture({ type: "pointer" });
   const output = fake.outputs[0]!;
   expect(output.listenerPosition).toEqual({ x: 4, y: 0, z: -2 });
@@ -962,8 +985,3 @@ test("suspends and resumes output on visibility changes and retries resume when 
   fake.setHidden(true);
   expect(output.suspendCount).toBe(1);
 });
-
-
-
-
-
