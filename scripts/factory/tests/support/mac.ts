@@ -82,7 +82,8 @@ done
 case "$action" in
   -i) echo "\${words[-1]}" > "$item" ;;
   delete-generic-password) rm "$item" ;;
-  *) cat "$item" ;;
+  # As on macOS, if there is no such item.
+  *) [[ -e "$item" ]] || exit 44; cat "$item" ;;
 esac`,
   );
   const env = {

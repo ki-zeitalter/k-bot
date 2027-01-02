@@ -20,7 +20,7 @@ import { createGit } from "./git.ts";
 import { createAppToken } from "./github-app.ts";
 import type { GitHub } from "./github.ts";
 import { CONTAINER_LABEL, ENGINE } from "./image.ts";
-import { LEAK_MARKER, MAC_HOME, takeLock } from "./mac-lock.ts";
+import { LEAK_MARKER, startedFile, takeLock } from "./mac-lock.ts";
 import {
   connectAsApp,
   LOCAL_REPO,
@@ -372,7 +372,7 @@ async function prepareByLabel(
 
 /** Remembers for which label the agent has started, so that no label can start it twice. */
 function rememberStart(ticket: number, time: string) {
-  const file = join(MAC_HOME, "started", String(ticket));
+  const file = startedFile(ticket);
   return {
     wasStarted: existsSync(file) && readFileSync(file, "utf8") === time,
     onStart: (): void => {

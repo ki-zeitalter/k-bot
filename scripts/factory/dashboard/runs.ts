@@ -19,7 +19,8 @@ import {
 import { LOGS } from "../service-status.ts";
 import type { Quota, RunSummary, RunView, Stage, Step } from "./view.ts";
 
-const REPO_URL = "https://github.com/ki-zeitalter/k-bot";
+export const ticketUrl = (ticket: number) =>
+  `https://github.com/ki-zeitalter/k-bot/issues/${ticket}`;
 
 /** Of a ticket's number and a time such as `2026-12-30T07-40-59-371Z`. */
 const NAME =
@@ -237,11 +238,12 @@ function describeStatus(facts: Facts): Status {
     const stage = STAGES.findLast((name) => hasStage(facts, name)) ?? "Prepare";
     return { status: RUNNING[stage], tone: "running" };
   }
-  if (end !== "published") return ENDS[end];
+  // Also if something failed after that, such as removing the label.
   const [pullRequest] = findPublished(facts, "Opened");
-  return pullRequest
-    ? { status: "PR ready", tone: "good", pullRequest }
-    : describeOutcome(facts.agentRun, findPublished(facts, "Filed"));
+  if (pullRequest) return { status: "PR ready", tone: "good", pullRequest };
+  return end === "published"
+    ? describeOutcome(facts.agentRun, findPublished(facts, "Filed"))
+    : ENDS[end];
 }
 
 function summarize(facts: Facts): RunSummary {
@@ -253,7 +255,7 @@ function summarize(facts: Facts): RunSummary {
     kind: kindOf(facts),
     ticket,
     title: title ?? `Ticket #${ticket}`,
-    ticketUrl: `${REPO_URL}/issues/${ticket}`,
+    ticketUrl: ticketUrl(ticket),
     startedAt,
     ...(endedAt && { endedAt }),
     ...describeStatus(facts),

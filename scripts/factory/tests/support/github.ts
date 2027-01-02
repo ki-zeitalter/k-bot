@@ -228,6 +228,10 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     ticketsLeft: Infinity,
     /** Whether GitHub refuses to open PRs. */
     refusesPullRequests: false,
+    /** Whether nothing answers, as without a network. */
+    isDown: false,
+    /** Whether GitHub refuses to take labels off. */
+    keepsLabels: false,
     /** The key of the App, for its proof; and the permissions of the tokens it got. */
     appKey: undefined as KeyObject | undefined,
     appTokens: [] as Record<string, string>[],
@@ -359,6 +363,7 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       "DELETE",
       /^\/issues\/(\d+)\/labels\/([^/]+)$/,
       ([number, encodedLabel]) => {
+        if (state.keepsLabels) return { status: 422 };
         const label = decodeURIComponent(encodedLabel ?? "");
         const labels = state.labels.get(Number(number)) ?? [];
         if (!labels.includes(label)) return { status: 404 };
@@ -449,6 +454,10 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
   }
 
   const server = createServer((request, response) => {
+    if (state.isDown) {
+      request.socket.destroy();
+      return;
+    }
     let body = "";
     request.setEncoding("utf8");
     request.on("data", (chunk: string) => (body += chunk));
