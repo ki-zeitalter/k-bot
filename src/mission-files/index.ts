@@ -1,7 +1,9 @@
 import type { AssetKind } from "../asset-catalog/types.ts";
 import {
+  DEFAULT_MISSION_LIGHT,
   definitionFor,
   KNOWN_FLOOR_TYPES,
+  resolveFloorType,
   type AmbientLightSpec,
   type Bounds,
   type FloorTile,
@@ -71,6 +73,7 @@ export type ReadMissionResult =
 export interface UsedAssets {
   readonly models: ReadonlySet<string>;
   readonly sounds: ReadonlySet<string>;
+  readonly textures: ReadonlySet<string>;
 }
 
 function isTileRotation(value: unknown): value is TileRotation {
@@ -167,6 +170,7 @@ function readMainLight(
 }
 
 function readLight(value: unknown, errors: string[]): MissionLight | undefined {
+  if (value === undefined) return DEFAULT_MISSION_LIGHT;
   if (!isPlainObject(value)) {
     errors.push("light: must be an object");
     return undefined;
@@ -458,10 +462,12 @@ function addKnownAsset(
   catalog: AssetCatalogLookup,
   models: Set<string>,
   sounds: Set<string>,
+  textures: Set<string>,
 ): void {
   const entry = catalog.get(name);
   if (entry?.kind === "model") models.add(name);
   else if (entry?.kind === "sound") sounds.add(name);
+  else if (entry?.kind === "image") textures.add(name);
 }
 
 function collectDefinitionAssets(
@@ -469,6 +475,7 @@ function collectDefinitionAssets(
   knownAssets: AssetCatalogLookup | undefined,
   models: Set<string>,
   sounds: Set<string>,
+  textures: Set<string>,
 ): void {
   for (const part of Object.values(def.parts)) {
     if (part.model) models.add(part.model);
@@ -477,13 +484,13 @@ function collectDefinitionAssets(
   for (const action of Object.values(def.actions)) {
     for (const decl of Object.values(action.values)) {
       if (decl.type === "asset" && decl.default) {
-        addKnownAsset(decl.default, knownAssets, models, sounds);
+        addKnownAsset(decl.default, knownAssets, models, sounds, textures);
       }
     }
   }
   if (def.code.length > 0) {
     for (const literal of extractStringLiterals(def.code.join("\n"))) {
-      addKnownAsset(literal, knownAssets, models, sounds);
+      addKnownAsset(literal, knownAssets, models, sounds, textures);
     }
   }
 }
@@ -493,6 +500,7 @@ function collectInstancePropertyAssets(
   knownAssets: AssetCatalogLookup,
   models: Set<string>,
   sounds: Set<string>,
+  textures: Set<string>,
 ): void {
   for (const instance of mission.objects) {
     const def = definitionFor(mission, instance.definition);
@@ -501,9 +509,25 @@ function collectInstancePropertyAssets(
       if (decl.type !== "asset") continue;
       const value = instance.properties[propName];
       if (typeof value === "string" && value.length > 0) {
-        addKnownAsset(value, knownAssets, models, sounds);
+        addKnownAsset(value, knownAssets, models, sounds, textures);
       }
     }
+  }
+}
+
+function collectFloorTextures(mission: Mission, textures: Set<string>): void {
+  const { bounds, floor } = mission;
+  textures.add(resolveFloorType(floor.type).texture);
+  for (const tile of floor.tiles) {
+    if (
+      tile.x < bounds.minX ||
+      tile.x >= bounds.maxX ||
+      tile.z < bounds.minZ ||
+      tile.z >= bounds.maxZ
+    ) {
+      continue;
+    }
+    textures.add(resolveFloorType(tile.type, floor.type).texture);
   }
 }
 
@@ -514,19 +538,28 @@ export function collectUsedAssets(
 ): UsedAssets {
   const models = new Set<string>();
   const sounds = new Set<string>(["landing"]);
+  const textures = new Set<string>();
 
   if (mission.backgroundSound) sounds.add(mission.backgroundSound);
+  collectFloorTextures(mission, textures);
 
   const usedDefinitions = new Set(
     mission.objects.map((instance) => instance.definition),
   );
   for (const defId of usedDefinitions) {
     const def = definitionFor(mission, defId);
-    if (def) collectDefinitionAssets(def, knownAssets, models, sounds);
+    if (def)
+      collectDefinitionAssets(def, knownAssets, models, sounds, textures);
   }
   if (knownAssets) {
-    collectInstancePropertyAssets(mission, knownAssets, models, sounds);
+    collectInstancePropertyAssets(
+      mission,
+      knownAssets,
+      models,
+      sounds,
+      textures,
+    );
   }
 
-  return { models, sounds };
+  return { models, sounds, textures };
 }

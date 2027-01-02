@@ -7,7 +7,13 @@ import {
   readMission,
   writeMission,
 } from "../src/mission-files/index.ts";
-import { ANDROID_DEFINITION_ID } from "../src/simulation/index.ts";
+import {
+  ANDROID_DEFINITION_ID,
+  DEFAULT_FLOOR_TYPE_ID,
+  DEFAULT_MISSION_LIGHT,
+  FLOOR_TYPES,
+  resolveFloorType,
+} from "../src/simulation/index.ts";
 
 function toRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -1043,6 +1049,98 @@ describe("collectUsedAssets", () => {
       "landing",
       "siren",
     ]);
+    expect([...used.textures].toSorted()).toEqual(["floor-metal-plate"]);
+  });
+
+  test("collects Floor Type textures used within Mission bounds and resolves missing types to basic or metal-plate", () => {
+    const knownTiles = readMission(
+      minimalMissionJson({
+        bounds: { minX: 0, minZ: 0, maxX: 4, maxZ: 4 },
+        floor: {
+          type: "carpet",
+          tiles: [
+            { x: 1, z: 1, type: "grating", rotation: 90 },
+            // Out of bounds: must not trigger downloading metal-plate texture.
+            { x: 4, z: 0, type: "metal-plate", rotation: 0 },
+            { x: -1, z: 2, type: "metal-plate", rotation: 0 },
+          ],
+        },
+      }),
+    );
+    expect(knownTiles.ok).toBe(true);
+    if (!knownTiles.ok) return;
+    expect(
+      [...collectUsedAssets(knownTiles.mission).textures].toSorted(),
+    ).toEqual(["floor-carpet", "floor-grating"]);
+
+    // Unknown basic Floor Type falls back to metal-plate; unknown tile falls back to that too.
+    const unknownBase = readMission(
+      minimalMissionJson({
+        bounds: { minX: 0, minZ: 0, maxX: 4, maxZ: 4 },
+        floor: {
+          type: "obsidian",
+          tiles: [{ x: 0, z: 0, type: "marble", rotation: 180 }],
+        },
+      }),
+    );
+    expect(unknownBase.ok).toBe(true);
+    if (!unknownBase.ok) return;
+    expect(
+      [...collectUsedAssets(unknownBase.mission).textures].toSorted(),
+    ).toEqual(["floor-metal-plate"]);
+  });
+});
+
+describe("FLOOR_TYPES and DEFAULT_MISSION_LIGHT", () => {
+  test("defines metal-plate, carpet and grating with texture, step sounds and step carry distances", () => {
+    expect(DEFAULT_FLOOR_TYPE_ID).toBe("metal-plate");
+    expect(FLOOR_TYPES).toEqual([
+      {
+        id: "metal-plate",
+        name: "Metal plate",
+        texture: "floor-metal-plate",
+        stepSounds: [],
+        stepCarry: 1,
+      },
+      {
+        id: "carpet",
+        name: "Carpet",
+        texture: "floor-carpet",
+        stepSounds: [],
+        stepCarry: 0.35,
+      },
+      {
+        id: "grating",
+        name: "Grating",
+        texture: "floor-grating",
+        stepSounds: [],
+        stepCarry: 1.6,
+      },
+    ]);
+
+    expect(resolveFloorType("carpet").id).toBe("carpet");
+    expect(resolveFloorType("missing-tile", "carpet").id).toBe("carpet");
+    expect(resolveFloorType("missing-tile", "missing-base").id).toBe(
+      "metal-plate",
+    );
+    expect(resolveFloorType("missing-base").id).toBe("metal-plate");
+  });
+
+  test("readMission defaults omitted light to today's night look", () => {
+    const raw = toRecord(JSON.parse(minimalMissionJson()));
+    delete raw["light"];
+    const result = readMission(raw);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.mission.light).toEqual(DEFAULT_MISSION_LIGHT);
+    expect(DEFAULT_MISSION_LIGHT).toEqual({
+      surroundings: { color: "#5f7f9f", strength: 0.5 },
+      main: {
+        direction: { x: 12, y: -20, z: -6 },
+        color: "#8fb4e0",
+        strength: 0.9,
+      },
+    });
   });
 });
 
