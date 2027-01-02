@@ -3674,12 +3674,12 @@ test("two Missions with different light and background sound differ, also when s
     title: "Warm bay",
     backgroundSound: "station-hum",
     light: {
-      surroundings: { color: "#ff3300", strength: 0.8 },
+      surroundings: { color: "#ff2200", strength: 0.45 },
       main: {
         // Light travels toward +X, so the crate casts its shadow onto +X.
         direction: { x: 2, y: -1, z: 0 },
-        color: "#ff4400",
-        strength: 2.2,
+        color: "#ff3300",
+        strength: 2.8,
       },
     },
     definitions: crateDef,
