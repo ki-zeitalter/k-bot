@@ -1,8 +1,14 @@
 import {
   BoxGeometry,
+  BufferGeometry,
   Group,
+  Line,
+  Material,
   Mesh,
   MeshStandardMaterial,
+  Points,
+  SkinnedMesh,
+  Texture,
   type AnimationClip,
   type Object3D,
 } from "three";
@@ -23,6 +29,49 @@ export interface LoadedModel {
 export interface LoadedMissionModels {
   readonly models: ReadonlyMap<string, LoadedModel>;
   readonly log: readonly LogEntry[];
+  /** Releases geometries, materials, textures, and skeletons uploaded for these models. */
+  dispose(): void;
+}
+
+/** Disposes geometries, materials, textures, and skeleton bone textures across one or more Object3D trees. */
+export function disposeObjectResources(
+  roots: Object3D | Iterable<Object3D>,
+): void {
+  const geometries = new Set<BufferGeometry>();
+  const materials = new Set<Material>();
+  const textures = new Set<Texture>();
+
+  const rootList = Symbol.iterator in roots ? roots : [roots];
+  for (const root of rootList) {
+    root.traverse((node) => {
+      if (node instanceof SkinnedMesh) {
+        node.skeleton.dispose();
+      }
+      if (
+        node instanceof Mesh ||
+        node instanceof Line ||
+        node instanceof Points
+      ) {
+        if (node.geometry instanceof BufferGeometry) {
+          geometries.add(node.geometry);
+        }
+        const nodeMaterials: readonly unknown[] = Array.isArray(node.material)
+          ? node.material
+          : [node.material];
+        for (const material of nodeMaterials) {
+          if (!(material instanceof Material)) continue;
+          materials.add(material);
+          for (const value of Object.values(material)) {
+            if (value instanceof Texture) textures.add(value);
+          }
+        }
+      }
+    });
+  }
+
+  for (const texture of textures) texture.dispose();
+  for (const material of materials) material.dispose();
+  for (const geometry of geometries) geometry.dispose();
 }
 
 export function createPlaceholderBox(): Object3D {
@@ -102,5 +151,16 @@ export async function loadMissionModels(
       if (model) models.set(name, model);
     }),
   );
-  return { models, log };
+  let disposed = false;
+  return {
+    models,
+    log,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      disposeObjectResources(
+        [...models.values()].map((loaded) => loaded.object),
+      );
+    },
+  };
 }
