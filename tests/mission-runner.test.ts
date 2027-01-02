@@ -7,6 +7,7 @@ import {
 } from "../src/mission-runner/index.ts";
 import {
   createStepClock,
+  OBJECT_INTERFACE_NAMES,
   type Bounds,
   type Mission,
   type SimulationInput,
@@ -5223,5 +5224,48 @@ test("prior SimulationState snapshots stay unmutated when multiple Parts, visibi
   expect(beacon2.visible).toBe(true);
   expect(beacon2.sound).toBeNull();
 
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
+
+test("Object.keys(self) on an Object Instance with no own Properties matches OBJECT_INTERFACE_NAMES", async () => {
+  const mission = makeMission({
+    definitions: {
+      probe: {
+        name: "Probe",
+        parts: {},
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          '  send("interface-keys", { keys: Object.keys(self) });',
+          "});",
+        ],
+      },
+    },
+    extraObjects: [
+      { id: "probe-1", definition: "probe", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  runner.step(IDLE);
+
+  const keysEvent = runner.state.queue.find(
+    (item) => item.kind === "event" && item.name === "interface-keys",
+  );
+  expect(keysEvent).toBeDefined();
+  const rawKeys =
+    keysEvent?.kind === "event" ? keysEvent.values["keys"] : undefined;
+  expect(Array.isArray(rawKeys)).toBe(true);
+  const reportedKeys = Array.isArray(rawKeys)
+    ? rawKeys.filter((k): k is string => typeof k === "string")
+    : [];
+  expect(reportedKeys).toHaveLength(
+    Array.isArray(rawKeys) ? rawKeys.length : -1,
+  );
+  expect(reportedKeys.toSorted()).toEqual(
+    [...OBJECT_INTERFACE_NAMES].toSorted(),
+  );
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });

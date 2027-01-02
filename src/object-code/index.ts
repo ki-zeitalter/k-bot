@@ -23,7 +23,8 @@ import {
   type PartLight,
   type Waiter,
 } from "../simulation/index.ts";
-import { SANDBOX_BOOTSTRAP } from "./sandbox-bootstrap.ts";
+import { GUEST_RUNTIME, type GuestBridgeMethod } from "./guest-runtime.ts";
+import { VM_HARDENING } from "./vm-hardening.ts";
 
 /** Starting memory limit for the whole Mission interpreter (ADR 0013 / Spec: Game core). */
 const MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
@@ -80,16 +81,14 @@ async function resolveWasm(source: WasmSource): Promise<WasmBinary> {
 }
 
 function readPartialPosition(handle: JSValueHandle): PartialPosition {
-  const result: { x?: number; y?: number; z?: number } = {};
-  for (const axis of ["x", "y", "z"] as const) {
-    const prop = handle.getProp(axis);
-    try {
+  return withHandles((own) => {
+    const result: { x?: number; y?: number; z?: number } = {};
+    for (const axis of ["x", "y", "z"] as const) {
+      const prop = own(handle.getProp(axis));
       if (prop.isNumber) result[axis] = prop.toNumber();
-    } finally {
-      prop.dispose();
     }
-  }
-  return result;
+    return result;
+  });
 }
 
 function readOptionalNumber(handle: JSValueHandle): number | null {
@@ -105,16 +104,16 @@ function readPartLight(handle: JSValueHandle): PartLight | null {
   return { color, strength, range, flashing };
 }
 
-function withHandles(
-  fn: (own: <T extends JSValueHandle>(handle: T) => T) => void,
-): void {
+function withHandles<R>(
+  fn: (own: <T extends JSValueHandle>(handle: T) => T) => R,
+): R {
   const owned: JSValueHandle[] = [];
   const own = <T extends JSValueHandle>(handle: T): T => {
     owned.push(handle);
     return handle;
   };
   try {
-    fn(own);
+    return fn(own);
   } finally {
     for (let i = owned.length - 1; i >= 0; i--) {
       owned[i]!.dispose();
@@ -142,9 +141,9 @@ function createHostBridgeObject(
     name: string,
     fn: (...args: JSValueHandle[]) => JSValueHandle,
   ) => {
-    const handle = vm.newFunction(`__kbot_${name}`, fn);
-    vm.setProp(hostObj, name, handle);
-    handle.dispose();
+    withHandles((own) => {
+      vm.setProp(hostObj, name, own(vm.newFunction(`__kbot_${name}`, fn)));
+    });
   };
 
   registerFn("registerListener", (objectId, objectEvent, selfOnly) => {
@@ -446,44 +445,39 @@ export async function createObjectCodeRunner(
     return interruptCount > INTERRUPT_LIMIT;
   };
 
-  let bridge: JSValueHandle;
-  {
-    const bootstrapFn = vm.evalCode(SANDBOX_BOOTSTRAP, "<bootstrap>");
-    const hostObj = createHostBridgeObject(
-      vm,
-      requireHost,
-      getFilename,
-      chargeWork,
+  const bridge = withHandles((own) => {
+    const hardenFn = own(vm.evalCode(VM_HARDENING, "<vm-hardening>"));
+    const hostObj = own(
+      createHostBridgeObject(vm, requireHost, getFilename, chargeWork),
     );
-    const eventConstants = vm.hostToHandle({
-      MISSION_STARTED,
-      ACTION_PERFORMED,
-      ACTION_REFUSED,
-    });
-    const reservedEvents = vm.hostToHandle([...PREDEFINED_OBJECT_EVENTS]);
-    try {
-      bridge = vm.callFunction(
-        bootstrapFn,
-        vm.undefined,
-        hostObj,
-        eventConstants,
-        reservedEvents,
-      );
-    } finally {
-      reservedEvents.dispose();
-      eventConstants.dispose();
-      hostObj.dispose();
-      bootstrapFn.dispose();
-    }
-  }
+    const sandbox = own(vm.callFunction(hardenFn, vm.undefined, hostObj));
+    const runtimeFn = own(vm.evalCode(GUEST_RUNTIME, "<guest-runtime>"));
+    const eventConstants = own(
+      vm.hostToHandle({
+        MISSION_STARTED,
+        ACTION_PERFORMED,
+        ACTION_REFUSED,
+      }),
+    );
+    const reservedEvents = own(vm.hostToHandle([...PREDEFINED_OBJECT_EVENTS]));
+    return vm.callFunction(
+      runtimeFn,
+      vm.undefined,
+      hostObj,
+      sandbox,
+      eventConstants,
+      reservedEvents,
+    );
+  });
 
-  function callBridge(method: string, ...args: JSValueHandle[]): JSValueHandle {
-    const fn = bridge.getProp(method);
-    try {
+  function callBridge(
+    method: GuestBridgeMethod,
+    ...args: JSValueHandle[]
+  ): JSValueHandle {
+    return withHandles((own) => {
+      const fn = own(bridge.getProp(method));
       return vm.callFunction(fn, bridge, ...args);
-    } finally {
-      fn.dispose();
-    }
+    });
   }
 
   function withoutMemoryLimit<T>(fn: () => T): T {
@@ -525,12 +519,9 @@ export async function createObjectCodeRunner(
     if (disposed) return;
     interruptBudgetEnabled = false;
     withoutMemoryLimit(() => {
-      const idHandle = vm.newString(objectId);
-      try {
-        callBridge("disableObject", idHandle).dispose();
-      } finally {
-        idHandle.dispose();
-      }
+      withHandles((own) => {
+        callBridge("disableObject", own(vm.newString(objectId))).dispose();
+      });
       vm.runGC();
     });
   }
@@ -566,11 +557,15 @@ export async function createObjectCodeRunner(
   /** Reports failed promises that nobody handled, such as of an async function called without await. */
   function reportRejections(objectId: string): void {
     for (const [identity, { reason }] of rejections) {
-      const idHandle = vm.newString(objectId);
       try {
-        callBridge("reportRejection", idHandle, reason).dispose();
+        withHandles((own) => {
+          callBridge(
+            "reportRejection",
+            own(vm.newString(objectId)),
+            reason,
+          ).dispose();
+        });
       } finally {
-        idHandle.dispose();
         dropRejection(identity);
       }
     }
@@ -622,13 +617,12 @@ export async function createObjectCodeRunner(
         return { next, objectId };
       });
       if (!entry) return;
-      try {
+      withHandles((own) => {
+        own(entry.next);
         runWithBudget(entry.objectId, () => {
           callBridge("runPendingRoutine", entry.next).dispose();
         });
-      } finally {
-        entry.next.dispose();
-      }
+      });
     }
   }
 
@@ -668,12 +662,6 @@ export async function createObjectCodeRunner(
       for (const instance of mission.objects) {
         objectDefinitions.set(instance.id, instance.definition);
         const definition = definitionFor(mission, instance.definition);
-        const idHandle = vm.newString(instance.id);
-        const nameHandle = vm.newString(instance.name);
-        const tagsHandle = vm.hostToHandle(instance.tags);
-        const partsHandle = vm.hostToHandle(
-          definition ? Object.keys(definition.parts) : [],
-        );
         const ownProperties = definition
           ? Object.entries(definition.properties).map(([name, decl]) => ({
               name,
@@ -683,23 +671,18 @@ export async function createObjectCodeRunner(
                 : decl.default,
             }))
           : [];
-        const propsHandle = vm.hostToHandle(ownProperties);
-        try {
+        withHandles((own) => {
           callBridge(
             "registerObject",
-            idHandle,
-            nameHandle,
-            tagsHandle,
-            partsHandle,
-            propsHandle,
+            own(vm.newString(instance.id)),
+            own(vm.newString(instance.name)),
+            own(vm.hostToHandle(instance.tags)),
+            own(
+              vm.hostToHandle(definition ? Object.keys(definition.parts) : []),
+            ),
+            own(vm.hostToHandle(ownProperties)),
           ).dispose();
-        } finally {
-          idHandle.dispose();
-          nameHandle.dispose();
-          tagsHandle.dispose();
-          partsHandle.dispose();
-          propsHandle.dispose();
-        }
+        });
       }
 
       for (const instance of mission.objects) {
@@ -762,9 +745,9 @@ export async function createObjectCodeRunner(
           ).dispose();
         });
       });
-      const outcome = withoutMemoryLimit((): ActionCallOutcome => {
-        const resultHandle = callBridge("finishActionCall");
-        try {
+      const outcome = withoutMemoryLimit((): ActionCallOutcome =>
+        withHandles((own) => {
+          const resultHandle = own(callBridge("finishActionCall"));
           if (fatalError !== null) {
             return { status: "refused", reason: fatalError };
           }
@@ -778,10 +761,8 @@ export async function createObjectCodeRunner(
             return { status: "refused", reason };
           }
           return { status: "performed" };
-        } finally {
-          resultHandle.dispose();
-        }
-      });
+        }),
+      );
       drainPendingRoutines();
       return outcome;
     },
@@ -810,12 +791,9 @@ export async function createObjectCodeRunner(
     cancelWaits(waitIds) {
       if (disposed || waitIds.length === 0) return;
       withoutMemoryLimit(() => {
-        const handle = vm.hostToHandle(waitIds);
-        try {
-          callBridge("cancelWaits", handle).dispose();
-        } finally {
-          handle.dispose();
-        }
+        withHandles((own) => {
+          callBridge("cancelWaits", own(vm.hostToHandle(waitIds))).dispose();
+        });
       });
     },
 

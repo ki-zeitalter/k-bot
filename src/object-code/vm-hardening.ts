@@ -1,0 +1,583 @@
+/**
+ * QuickJS VM security and determinism hardening evaluated first inside a fresh VM.
+ *
+ * It wires Math.random to the Simulation's PRNG, makes built-in functions count the length of what
+ * they go through (ADR 0013), propagates the active Routine across promises and microtasks through
+ * a narrow Routine-context tracker, applies the override-mistake accessor fix so subclasses such
+ * as custom Errors still work after freezing, deep-freezes globalThis and hidden intrinsics, and
+ * returns a frozen internal `sandbox` handle for the guest runtime.
+ *
+ * Operators and syntax cannot be made to count: a loop around `+text`, `a === b`, `{ ...list }` or
+ * `for (const key in list)` with very long texts or lists counts only its own rounds.
+ */
+export const VM_HARDENING = `
+(function hardenVm(host) {
+  "use strict";
+
+  const origFreeze = Object.freeze;
+  const origDefineProperty = Object.defineProperty;
+  const origGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const origGetPrototypeOf = Object.getPrototypeOf;
+  const origOwnKeys = Reflect.ownKeys;
+  const origApply = Reflect.apply;
+  const origConstruct = Reflect.construct;
+  const origNumber = Number;
+  const origString = String;
+  const origBoolean = Boolean;
+  const origProxy = Proxy;
+  const origIsArray = Array.isArray;
+  const origIsFinite = Number.isFinite;
+  const origArraySlice = Array.prototype.slice;
+  const origMap = Map;
+  const origSet = Set;
+  const origPromise = Promise;
+  const origError = Error;
+  const origTypeError = TypeError;
+  const origJsonStringify = JSON.stringify;
+  const origHasOwn = Object.hasOwn;
+  const origHypot = Math.hypot;
+
+  const mapGet = origMap.prototype.get;
+  const mapSet = origMap.prototype.set;
+  const mapDelete = origMap.prototype.delete;
+  const mapClear = origMap.prototype.clear;
+  const mapForEach = origMap.prototype.forEach;
+  const setHas = origSet.prototype.has;
+  const setAdd = origSet.prototype.add;
+
+  // 1. Replace Math.random with the Simulation's repeatable PRNG.
+  origDefineProperty(Math, "random", {
+    value: {
+      random() {
+        return host.random();
+      },
+    }.random,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
+
+  // 2. Charge work proportional to length on built-in functions and iterators (ADR 0013).
+  // Every built-in function counts unless it is listed as constant-time, so that one that is
+  // forgotten, or new in an update of the interpreter, counts too much instead of not at all.
+  const { charge } = {
+    charge(amount) {
+      if (typeof amount === "number" && amount > 0 && host.chargeWork(amount)) {
+        // Trigger QuickJS's native uncatchable interrupt immediately before running the built-in.
+        while (true) {}
+      }
+    },
+  };
+
+  function positive(value) {
+    const number = typeof value === "number" ? value : origNumber(value);
+    return number > 0 ? number : 0;
+  }
+
+  /** Length of a text, list, Map, Set or buffer. 0 for anything else. */
+  function lengthOf(value) {
+    if (typeof value === "string") return value.length;
+    if (value === null || typeof value !== "object") return 0;
+    if (value.length !== undefined) return positive(value.length);
+    if (value.size !== undefined) return positive(value.size);
+    return positive(value.byteLength);
+  }
+
+  function keyCount(value) {
+    return value !== null && typeof value === "object" ? origOwnKeys(value).length : 0;
+  }
+
+  function argumentLengths(args) {
+    let total = args.length;
+    for (let i = 0; i < args.length; i++) total += lengthOf(args[i]);
+    return total;
+  }
+
+  function measureAll(self, args) {
+    return lengthOf(self) + argumentLengths(args);
+  }
+
+  /** Lists inside the list, down to the depth that flat() goes. */
+  function nestedLength(list, depth) {
+    const length = lengthOf(list);
+    charge(length);
+    if (!(depth > 0)) return;
+    for (let i = 0; i < length; i++) {
+      if (origIsArray(list[i])) nestedLength(list[i], depth - 1);
+    }
+  }
+
+  // Moving the elements of a list by one place is so fast that one element counts as one round of a
+  // loop. Everywhere else it counts as about ten.
+  const measureShift = (self, args) => lengthOf(self) / 10 + args.length;
+  const measureFirstKeys = (_self, args) => keyCount(args[0]);
+  const measureSecondKeys = (_self, args) => keyCount(args[1]);
+  const measureFirst = (_self, args) => lengthOf(args[0]);
+  const measurePad = (self, args) => Math.max(lengthOf(self), positive(args[0]));
+
+  const wrappers = new origMap();
+  function wrapFunction(orig, measure) {
+    const known = mapGet.call(wrappers, orig);
+    if (known) return known;
+    // A method, unlike a function, cannot be called with "new".
+    const { wrapped } = {
+      wrapped() {
+        const before = measure(this, arguments);
+        charge(before);
+        const result = origApply(orig, this, arguments);
+        // The result can be longer than what went in, as with flat() or join().
+        if (typeof result === "string" || origIsArray(result)) {
+          charge(result.length - (before || 0));
+        }
+        return result;
+      },
+    };
+    mapSet.call(wrappers, orig, wrapped);
+    return wrapped;
+  }
+
+  function replaceValue(target, key, value) {
+    const desc = origGetOwnPropertyDescriptor(target, key);
+    origDefineProperty(target, key, {
+      writable: desc.writable,
+      enumerable: desc.enumerable,
+      configurable: desc.configurable,
+      value,
+    });
+  }
+
+  /** Makes all functions of an object count, except constructors and those named as constant-time. */
+  function wrapAll(target, constantTime, special) {
+    const keys = origOwnKeys(target);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (key === "constructor" || constantTime.includes(key)) continue;
+      const desc = origGetOwnPropertyDescriptor(target, key);
+      if (typeof desc.value !== "function" || !desc.configurable) continue;
+      if (origHasOwn(desc.value, "prototype")) continue;
+      const measure =
+        special && origHasOwn(special, key) ? special[key] : measureAll;
+      replaceValue(target, key, wrapFunction(desc.value, measure));
+    }
+  }
+
+  const typedArray = origGetPrototypeOf(Uint8Array);
+  const typedArrayProto = typedArray.prototype;
+  const typedArrays = [
+    Uint8ClampedArray, Int8Array, Uint8Array, Int16Array, Uint16Array,
+    Int32Array, Uint32Array, BigInt64Array, BigUint64Array, Float16Array,
+    Float32Array, Float64Array,
+  ];
+  // Looked up before anything is wrapped, because they are built with wrapped functions.
+  const functionConstructors = [
+    Function,
+    origGetPrototypeOf(async function () {}).constructor,
+    origGetPrototypeOf(function* () {}).constructor,
+    origGetPrototypeOf(async function* () {}).constructor,
+  ];
+
+  /** Counts each value it visits, because some leave no trace in the result. */
+  const { stringify } = {
+    stringify(value, replacer, space) {
+      const replace =
+        typeof replacer === "function" || origIsArray(replacer)
+          ? replacer
+          : (_key, entry) => entry;
+      const result = origJsonStringify(value, replace, space);
+      const perObject = origIsArray(replacer) ? 1 + replacer.length : 1;
+      if (typeof result === "string") charge(result.length * perObject);
+      return result;
+    },
+  };
+
+  const origExec = RegExp.prototype.exec;
+  /** Counts only the piece of text searched, because replace() and others call it for each match. */
+  const { exec } = {
+    exec(text) {
+      const from = this.global || this.sticky ? positive(this.lastIndex) : 0;
+      const match = origApply(origExec, this, [text]);
+      const to = match ? match.index + match[0].length : lengthOf(text);
+      charge(Math.max(1, to - from));
+      return match;
+    },
+  };
+
+  // The functions of Math, Promise, WeakMap, WeakSet, DataView and the like take constant time, or go
+  // through a list with its iterator, which counts. Endless calculations with BigInt cannot be
+  // counted anyway (ADR 0013).
+  wrapAll(globalThis, []);
+  wrapAll(Array, ["isArray"]);
+  wrapAll(Array.prototype, ["at", "push", "pop"], {
+    shift: measureShift,
+    unshift: measureShift,
+    flat(self, args) {
+      nestedLength(self, args[0] === undefined ? 1 : positive(args[0]));
+      return 0;
+    },
+  });
+  wrapAll(typedArray, []);
+  wrapAll(typedArrayProto, ["at", "subarray"]);
+  for (let i = 0; i < typedArrays.length; i++) {
+    wrapAll(typedArrays[i], []);
+    wrapAll(typedArrays[i].prototype, []);
+  }
+  wrapAll(ArrayBuffer, ["isView"]);
+  wrapAll(ArrayBuffer.prototype, []);
+  wrapAll(SharedArrayBuffer.prototype, []);
+  wrapAll(String, []);
+  wrapAll(
+    String.prototype,
+    ["at", "charAt", "charCodeAt", "codePointAt", "toString", "valueOf"],
+    {
+      startsWith: measureFirst,
+      endsWith: measureFirst,
+      repeat: (self, args) => Math.max(1, lengthOf(self)) * positive(args[0]),
+      padStart: measurePad,
+      padEnd: measurePad,
+    },
+  );
+  wrapAll(Symbol, []);
+  wrapAll(origNumber, ["isNaN", "isFinite", "isInteger", "isSafeInteger"]);
+  wrapAll(RegExp, []);
+  replaceValue(RegExp.prototype, "exec", exec);
+  // test() calls exec(), which counts.
+  wrapAll(RegExp.prototype, ["exec", "test"]);
+  const mapConstantTime = [
+    "get", "set", "has", "add", "delete", "getOrInsert", "getOrInsertComputed",
+  ];
+  wrapAll(origMap, []);
+  wrapAll(origMap.prototype, mapConstantTime);
+  wrapAll(origSet.prototype, mapConstantTime);
+  wrapAll(Iterator.prototype, [Symbol.iterator]);
+  wrapAll(Function.prototype, ["call", "bind"]);
+  wrapAll(Reflect, [
+    "defineProperty", "deleteProperty", "get", "getOwnPropertyDescriptor",
+    "getPrototypeOf", "has", "isExtensible", "preventExtensions", "set",
+    "setPrototypeOf",
+  ], { ownKeys: measureFirstKeys });
+  wrapAll(
+    Object,
+    [
+      "is", "hasOwn", "getPrototypeOf", "setPrototypeOf", "defineProperty",
+      "getOwnPropertyDescriptor", "isExtensible", "preventExtensions",
+    ],
+    {
+      keys: measureFirstKeys,
+      values: measureFirstKeys,
+      entries: measureFirstKeys,
+      getOwnPropertyNames: measureFirstKeys,
+      getOwnPropertySymbols: measureFirstKeys,
+      getOwnPropertyDescriptors: measureFirstKeys,
+      seal: measureFirstKeys,
+      freeze: measureFirstKeys,
+      isSealed: measureFirstKeys,
+      isFrozen: measureFirstKeys,
+      create: measureSecondKeys,
+      defineProperties: measureSecondKeys,
+      assign(_self, args) {
+        let total = args.length;
+        for (let i = 1; i < args.length; i++) total += keyCount(args[i]);
+        return total;
+      },
+    },
+  );
+  replaceValue(JSON, "stringify", stringify);
+  wrapAll(JSON, ["stringify", "isRawJSON"]);
+
+  // Constructors that fill memory or read a text. Map, Set and others use the iterator of the list.
+  function measureConstructor(args) {
+    const first = args[0];
+    return typeof first === "number" ? positive(first) : argumentLengths(args);
+  }
+  function countConstructor(orig, measure) {
+    const counting = new origProxy(orig, {
+      apply(target, self, args) {
+        charge(measure(args));
+        return origApply(target, self, args);
+      },
+      construct(target, args, newTarget) {
+        charge(measure(args));
+        return origConstruct(target, args, newTarget);
+      },
+    });
+    replaceValue(orig.prototype, "constructor", counting);
+    if (origHasOwn(globalThis, orig.name)) {
+      replaceValue(globalThis, orig.name, counting);
+    }
+    return counting;
+  }
+  const counted = [Array, ArrayBuffer, SharedArrayBuffer].concat(typedArrays);
+  const countedConstructors = new origSet();
+  for (let i = 0; i < counted.length; i++) {
+    setAdd.call(countedConstructors, countConstructor(counted[i], measureConstructor));
+  }
+  const readers = [origNumber, BigInt, RegExp].concat(functionConstructors);
+  for (let i = 0; i < readers.length; i++) {
+    countConstructor(readers[i], argumentLengths);
+  }
+  // Functions such as map() create their result with the constructor of the list. They have counted
+  // already, so they get the original one, which "undefined" stands for.
+  const withSpecies = [counted[0], ArrayBuffer, typedArray];
+  for (let i = 0; i < withSpecies.length; i++) {
+    origDefineProperty(withSpecies[i], Symbol.species, {
+      configurable: true,
+      get() {
+        return setHas.call(countedConstructors, this) ? undefined : this;
+      },
+    });
+  }
+
+  // 2b. Waiting code goes on in the Routine in which it began to wait, whoever ends the waiting.
+  // The interpreter reads "constructor" of a promise exactly once when code awaits it, just before it
+  // registers the code to go on. A reaction registered there runs right before that code.
+  // Code that awaits something other than a promise stays in the Routine that ran last, which
+  // differs only if code of several Routines runs in the same turn.
+  const promiseProto = origPromise.prototype;
+  const origThen = promiseProto.then;
+  const origResolve = origPromise.resolve;
+  let activeRoutineId = null;
+  /** Whether the running code went on although its Routine has ended. */
+  let activeHasEnded = false;
+  let isOwnRead = false;
+  let isRoutineCurrent = null;
+
+  function isReplaced(routineId) {
+    return (
+      routineId !== null &&
+      isRoutineCurrent !== null &&
+      !isRoutineCurrent(routineId)
+    );
+  }
+
+  function enterRoutine(routineId) {
+    activeRoutineId = routineId;
+    activeHasEnded = isReplaced(routineId);
+  }
+
+  const { withOwnRead } = {
+    withOwnRead(fn, self, args) {
+      isOwnRead = true;
+      try {
+        return origApply(fn, self, args);
+      } finally {
+        isOwnRead = false;
+      }
+    },
+  };
+
+  function inSameRoutine(callback) {
+    if (typeof callback !== "function") return callback;
+    const routineId = activeRoutineId;
+    return (value) => {
+      enterRoutine(routineId);
+      return callback(value);
+    };
+  }
+
+  replaceValue(promiseProto, "then", {
+    then(onFulfilled, onRejected) {
+      return withOwnRead(origThen, this, [
+        inSameRoutine(onFulfilled),
+        inSameRoutine(onRejected),
+      ]);
+    },
+  }.then);
+  replaceValue(origPromise, "resolve", {
+    resolve(value) {
+      return withOwnRead(origResolve, this, [value]);
+    },
+  }.resolve);
+  const origQueueMicrotask = queueMicrotask;
+  replaceValue(globalThis, "queueMicrotask", {
+    queueMicrotask(callback) {
+      return origQueueMicrotask(inSameRoutine(callback));
+    },
+  }.queueMicrotask);
+
+  function beforeAwait(promise) {
+    if (isOwnRead || promise === promiseProto) return;
+    const routineId = activeRoutineId;
+    const restore = () => enterRoutine(routineId);
+    try {
+      withOwnRead(origThen, promise, [restore, restore]);
+    } catch {
+      // Not a promise, only an object that inherits from one.
+    }
+  }
+
+  // 3. Apply override-mistake accessors before freezing (ADR 0013).
+  const overrideNames = [
+    "constructor", "toString", "valueOf", "toLocaleString",
+    "name", "message", "stack", "cause", "toJSON",
+  ];
+  function enableOverrides(proto, beforeRead) {
+    if (!proto) return;
+    for (let i = 0; i < overrideNames.length; i++) {
+      const key = overrideNames[i];
+      const desc = origGetOwnPropertyDescriptor(proto, key);
+      if (!desc || !desc.configurable || !("value" in desc)) continue;
+      const originalValue = desc.value;
+      origDefineProperty(proto, key, {
+        enumerable: desc.enumerable,
+        configurable: false,
+        get() {
+          if (key === "constructor") beforeRead?.(this);
+          return originalValue;
+        },
+        set(value) {
+          if (this === proto) {
+            throw new origTypeError(
+              "Cannot assign to read only property '" + key + "'",
+            );
+          }
+          origDefineProperty(this, key, {
+            value,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        },
+      });
+    }
+  }
+
+  const overridePrototypes = [
+    Object.prototype,
+    Function.prototype,
+    Array.prototype,
+    String.prototype,
+    Number.prototype,
+    Boolean.prototype,
+    RegExp.prototype,
+    origMap.prototype,
+    origSet.prototype,
+    origError.prototype,
+    origTypeError.prototype,
+    RangeError.prototype,
+    ReferenceError.prototype,
+    SyntaxError.prototype,
+    URIError.prototype,
+    EvalError.prototype,
+    AggregateError.prototype,
+    typeof InternalError === "function" ? InternalError.prototype : null,
+    typeof SuppressedError === "function" ? SuppressedError.prototype : null,
+  ];
+  for (let i = 0; i < overridePrototypes.length; i++) {
+    enableOverrides(overridePrototypes[i]);
+  }
+  enableOverrides(promiseProto, beforeAwait);
+
+  // 4. Deep-freeze globalThis and all reachable built-ins & hidden intrinsics.
+  const visited = new origSet();
+  function deepFreeze(value) {
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+      return;
+    }
+    if (setHas.call(visited, value)) return;
+    setAdd.call(visited, value);
+
+    const proto = origGetPrototypeOf(value);
+    if (proto !== null) deepFreeze(proto);
+
+    const keys = origOwnKeys(value);
+    for (let i = 0; i < keys.length; i++) {
+      const desc = origGetOwnPropertyDescriptor(value, keys[i]);
+      if (!desc) continue;
+      if ("value" in desc) {
+        deepFreeze(desc.value);
+      } else {
+        deepFreeze(desc.get);
+        deepFreeze(desc.set);
+      }
+    }
+    origFreeze(value);
+  }
+
+  const hiddenIntrinsics = [
+    globalThis,
+    origGetPrototypeOf(async function () {}),
+    origGetPrototypeOf(function* () {}),
+    origGetPrototypeOf(async function* () {}),
+    origGetPrototypeOf((function* () {})()),
+    origGetPrototypeOf((async function* () {})()),
+    origGetPrototypeOf(Uint8Array),
+    typedArrayProto,
+    origGetPrototypeOf([][Symbol.iterator]()),
+    origGetPrototypeOf(""[Symbol.iterator]()),
+    origGetPrototypeOf(new origMap()[Symbol.iterator]()),
+    origGetPrototypeOf(new origSet()[Symbol.iterator]()),
+    origGetPrototypeOf("".matchAll(/a/g)),
+    origGetPrototypeOf([].values().map((value) => value)),
+    origGetPrototypeOf(Iterator.from({ next() {} })),
+    origGetPrototypeOf(Iterator.concat([])),
+    origGetPrototypeOf(Iterator.zip([])),
+  ];
+  for (let i = 0; i < hiddenIntrinsics.length; i++) {
+    deepFreeze(hiddenIntrinsics[i]);
+  }
+
+  // Narrow Routine-context tracker shared with the guest runtime:
+  // - enteredEnded() reflects whether the Routine had already been replaced when this turn or
+  //   reaction started, so a Routine calling behave() can still finish synchronous cleanup.
+  // - isReplaced() checks the predicate live so any subsequent wait() or Part movement stalls.
+  const routines = {
+    setIsCurrent(predicate) {
+      if (isRoutineCurrent !== null) {
+        throw new origTypeError("Routine predicate is already registered");
+      }
+      if (typeof predicate !== "function") {
+        throw new origTypeError("Routine predicate must be a function");
+      }
+      isRoutineCurrent = predicate;
+    },
+    enter(routineId) {
+      enterRoutine(routineId);
+    },
+    currentId() {
+      return activeRoutineId;
+    },
+    enteredEnded() {
+      return activeHasEnded;
+    },
+    isReplaced() {
+      return isReplaced(activeRoutineId);
+    },
+    withOwnRead,
+  };
+  const routineKeys = origOwnKeys(routines);
+  for (let i = 0; i < routineKeys.length; i++) {
+    origFreeze(routines[routineKeys[i]]);
+  }
+  origFreeze(charge);
+
+  return origFreeze({
+    primordials: origFreeze({
+      freeze: origFreeze,
+      defineProperty: origDefineProperty,
+      ownKeys: origOwnKeys,
+      isArray: origIsArray,
+      isFinite: origIsFinite,
+      arraySlice: origArraySlice,
+      String: origString,
+      Boolean: origBoolean,
+      Map: origMap,
+      Set: origSet,
+      Promise: origPromise,
+      Error: origError,
+      TypeError: origTypeError,
+      hasOwn: origHasOwn,
+      hypot: origHypot,
+      mapGet,
+      mapSet,
+      mapDelete,
+      mapClear,
+      mapForEach,
+      setHas,
+      setAdd,
+      stringify,
+    }),
+    charge,
+    routines: origFreeze(routines),
+  });
+})
+`;
