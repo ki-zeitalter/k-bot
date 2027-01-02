@@ -1,4 +1,3 @@
-import type { LogEntry, LogKind } from "./mission.ts";
 import {
   ACTION_PERFORMED,
   ACTION_REFUSED,
@@ -12,6 +11,7 @@ import {
   type Waiter,
 } from "./object-code.ts";
 import type { ObjectStore } from "./object-store.ts";
+import type { LogCollector } from "./step-log.ts";
 
 /** Maximum Object Events and Object Action calls one Object Instance may enqueue in a single Simulation Step (ADR 0012). */
 const MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP = 100;
@@ -23,42 +23,6 @@ export interface ActionCallInput {
   readonly values?: Readonly<Record<string, unknown>>;
 }
 
-export interface LogMeta {
-  readonly object?: string;
-  readonly line?: number;
-}
-
-export interface LogCollector {
-  record(step: number, kind: LogKind, text: string, meta?: LogMeta): void;
-  drain(): readonly LogEntry[];
-}
-
-export function createLogCollector(
-  definitionOf: (objectId: string) => string | undefined,
-): LogCollector {
-  let entries: LogEntry[] = [];
-  return {
-    record(step, kind, text, meta) {
-      const object = meta?.object;
-      const definition =
-        object !== undefined ? definitionOf(object) : undefined;
-      entries.push({
-        step,
-        kind,
-        text,
-        ...(object !== undefined ? { object } : {}),
-        ...(definition ? { definition } : {}),
-        ...(meta?.line !== undefined ? { line: meta.line } : {}),
-      });
-    },
-    drain() {
-      const drained = entries;
-      entries = [];
-      return drained;
-    },
-  };
-}
-
 export interface Scheduler {
   readonly nextRoutineId: number;
   registerListener(
@@ -66,7 +30,7 @@ export interface Scheduler {
     objectEvent: string,
     selfOnly: boolean,
   ): void;
-  enqueueSystemEvent(
+  enqueuePredefinedObjectEvent(
     name: string,
     sender: string | null,
     values: Readonly<Record<string, unknown>>,
@@ -91,7 +55,7 @@ export interface Scheduler {
     readonly previousRoutineId: number | undefined;
   };
   cancelMatchingResumes(predicate: (entry: Waiter) => boolean): number[];
-  clearObject(objectId: string): number[];
+  clearObjectAndCancelResumes(objectId: string): number[];
   resetStepLimits(): void;
   processQueue(stepNumber: number, log: LogCollector): void;
   snapshotQueue(): readonly QueueItem[];
@@ -277,11 +241,12 @@ export function createScheduler(
       { object: item.target },
     );
 
-    if (!objects.hasActive(item.target)) {
+    const target = objects.inspectActionTarget(item.target, item.action);
+    if (target.status === "removed" || target.status === "missing") {
       refuseActionCall(
         item,
         clonePlainRecord(item.values),
-        objects.isRemoved(item.target)
+        target.status === "removed"
           ? `Object "${item.target}" has been removed`
           : `Object "${item.target}" does not exist`,
         stepNumber,
@@ -290,8 +255,7 @@ export function createScheduler(
       return;
     }
 
-    const found = objects.findDeclaredAction(item.target, item.action);
-    if (!found) {
+    if (target.status === "undeclared") {
       refuseActionCall(
         item,
         clonePlainRecord(item.values),
@@ -303,7 +267,7 @@ export function createScheduler(
     }
 
     const resolvedValues: Record<string, unknown> = {};
-    for (const [key, decl] of Object.entries(found.declaration.values)) {
+    for (const [key, decl] of Object.entries(target.declaration.values)) {
       resolvedValues[key] = Array.isArray(decl.default)
         ? [...decl.default]
         : decl.default;
@@ -312,7 +276,7 @@ export function createScheduler(
       if (value !== undefined) resolvedValues[key] = clonePlainValue(value);
     }
 
-    if (found.obj.available[item.action] !== true) {
+    if (!target.available) {
       refuseActionCall(
         item,
         resolvedValues,
@@ -323,7 +287,7 @@ export function createScheduler(
       return;
     }
 
-    if (objects.isDisabled(item.target)) {
+    if (target.disabled) {
       refuseActionCall(
         item,
         resolvedValues,
@@ -370,7 +334,7 @@ export function createScheduler(
       listeners.push({ objectId, objectEvent, selfOnly });
     },
 
-    enqueueSystemEvent(name, sender, values) {
+    enqueuePredefinedObjectEvent(name, sender, values) {
       queue.push({
         kind: "event",
         name,
@@ -438,7 +402,7 @@ export function createScheduler(
 
     cancelMatchingResumes,
 
-    clearObject(objectId) {
+    clearObjectAndCancelResumes(objectId) {
       delete routines[objectId];
       for (let i = listeners.length - 1; i >= 0; i--) {
         if (listeners[i]!.objectId === objectId) listeners.splice(i, 1);

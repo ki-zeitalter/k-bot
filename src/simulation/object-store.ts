@@ -33,25 +33,25 @@ export interface ObjectState {
   readonly available: Readonly<Record<string, boolean>>;
 }
 
-export interface DeclaredActionMatch {
-  readonly index: number;
-  readonly obj: ObjectState;
-  readonly declaration: ActionDeclaration;
-}
+export type ActionTargetInspection =
+  | { readonly status: "removed" }
+  | { readonly status: "missing" }
+  | { readonly status: "undeclared" }
+  | {
+      readonly status: "declared";
+      readonly declaration: ActionDeclaration;
+      readonly available: boolean;
+      readonly disabled: boolean;
+    };
 
 export interface ObjectStore {
   readonly objectOrder: readonly string[];
   isInactive(objectId: string): boolean;
-  isDisabled(objectId: string): boolean;
-  isRemoved(objectId: string): boolean;
-  hasActive(objectId: string): boolean;
   definitionOf(objectId: string): string | undefined;
   lookup(objectId: string): ObjectState | undefined;
-  lookupActive(objectId: string): ObjectState | undefined;
-  findDeclaredAction(
-    objectId: string,
-    action: string,
-  ): DeclaredActionMatch | undefined;
+  /** Returns the ObjectState only if the object is still present in the Mission (not removed). */
+  lookupPresent(objectId: string): ObjectState | undefined;
+  inspectActionTarget(objectId: string, action: string): ActionTargetInspection;
   isActionAvailable(objectId: string, action: string): boolean;
   findByTag(tag: string): string[];
   updateObject(
@@ -160,10 +160,7 @@ export function createObjectStore(
     return disabledObjects.has(objectId) || removedObjects.has(objectId);
   }
 
-  function findDeclaredAction(
-    objectId: string,
-    action: string,
-  ): DeclaredActionMatch | undefined {
+  function findDeclaredAction(objectId: string, action: string) {
     const index = objectIndexById.get(objectId);
     if (index === undefined) return undefined;
     const obj = currentObjects[index]!;
@@ -179,18 +176,6 @@ export function createObjectStore(
 
     isInactive,
 
-    isDisabled(objectId) {
-      return disabledObjects.has(objectId);
-    },
-
-    isRemoved(objectId) {
-      return removedObjects.has(objectId);
-    },
-
-    hasActive(objectId) {
-      return objectIndexById.has(objectId);
-    },
-
     definitionOf(objectId) {
       return definitionById.get(objectId);
     },
@@ -201,12 +186,26 @@ export function createObjectStore(
       return removedObjects.get(objectId);
     },
 
-    lookupActive(objectId) {
+    lookupPresent(objectId) {
       const index = objectIndexById.get(objectId);
       return index !== undefined ? currentObjects[index] : undefined;
     },
 
-    findDeclaredAction,
+    inspectActionTarget(objectId, action) {
+      if (!objectIndexById.has(objectId)) {
+        return removedObjects.has(objectId)
+          ? { status: "removed" }
+          : { status: "missing" };
+      }
+      const found = findDeclaredAction(objectId, action);
+      if (!found) return { status: "undeclared" };
+      return {
+        status: "declared",
+        declaration: found.declaration,
+        available: found.obj.available[action] === true,
+        disabled: disabledObjects.has(objectId),
+      };
+    },
 
     isActionAvailable(objectId, action) {
       const found = findDeclaredAction(objectId, action);

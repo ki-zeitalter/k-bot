@@ -102,7 +102,7 @@ export function createMovementTracker(objects: ObjectStore): MovementTracker {
     const waitId = nextWaitId++;
     if (objects.isInactive(objectId)) return { waitId };
 
-    const part = objects.lookupActive(objectId)?.parts[partName];
+    const part = objects.lookupPresent(objectId)?.parts[partName];
     if (!part) return { waitId };
 
     // A new movement on the same Part replaces the old one, resolving the old waiter with false.

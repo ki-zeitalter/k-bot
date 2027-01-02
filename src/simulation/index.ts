@@ -1,5 +1,6 @@
 import {
   createAndroidMovement,
+  type AndroidMoveInput,
   type AndroidState,
   type LandingEvent,
 } from "./android.ts";
@@ -21,13 +22,9 @@ import {
 } from "./object-code.ts";
 import { createObjectStore, type ObjectState } from "./object-store.ts";
 import { createRandom } from "./random.ts";
-import {
-  createLogCollector,
-  createScheduler,
-  type ActionCallInput,
-  type LogCollector,
-} from "./scheduler.ts";
+import { createScheduler, type ActionCallInput } from "./scheduler.ts";
 import { STEPS_PER_SECOND } from "./step-clock.ts";
+import { createLogCollector } from "./step-log.ts";
 
 export {
   type AndroidState,
@@ -142,11 +139,7 @@ export interface AnimationEvent {
 export type SimulationEvent = LandingEvent | SoundEvent | AnimationEvent;
 
 /** Plain-data inputs for one Simulation Step: player movement and external action calls. */
-export interface SimulationInput {
-  readonly x: number;
-  readonly z: number;
-  readonly run: boolean;
-  readonly jump: boolean;
+export interface SimulationInput extends AndroidMoveInput {
   readonly actionCalls?: readonly ActionCallInput[];
 }
 
@@ -200,7 +193,7 @@ export function createSimulation(
   function cleanupObjectActivity(objectId: string): void {
     const cancelled = [
       ...movements.cancelMatching((entry) => entry.objectId === objectId),
-      ...scheduler.clearObject(objectId),
+      ...scheduler.clearObjectAndCancelResumes(objectId),
     ];
     if (cancelled.length > 0) codeRunner?.cancelWaits(cancelled);
   }
@@ -215,11 +208,10 @@ export function createSimulation(
     objectId: string,
     nextOutcome: Exclude<MissionOutcome, { status: "running" }>,
     text: string,
-    log: LogCollector,
   ): void {
     if (objects.isInactive(objectId) || outcome.status !== "running") return;
     outcome = nextOutcome;
-    log.record(stepNumber, "info", text, { object: objectId });
+    stepLog.record(stepNumber, "info", text, { object: objectId });
   }
 
   const host: ObjectCodeHost = {
@@ -312,7 +304,7 @@ export function createSimulation(
     },
 
     solveMission(objectId) {
-      finishMission(objectId, { status: "solved" }, "Mission solved", stepLog);
+      finishMission(objectId, { status: "solved" }, "Mission solved");
     },
 
     failMission(objectId, reason) {
@@ -320,7 +312,6 @@ export function createSimulation(
         objectId,
         { status: "failed", reason },
         `Mission failed: ${reason}`,
-        stepLog,
       );
     },
 
@@ -422,7 +413,7 @@ export function createSimulation(
 
   // Run each instance's definition code once before "mission started".
   codeRunner?.initialize(mission, host);
-  scheduler.enqueueSystemEvent(MISSION_STARTED, null, {});
+  scheduler.enqueuePredefinedObjectEvent(MISSION_STARTED, null, {});
 
   const initialLog = stepLog.drain();
   pendingEvents.length = 0;
@@ -439,6 +430,8 @@ export function createSimulation(
       if (outcome.status !== "running") return { events: [], log: [] };
 
       stepNumber += 1;
+      stepLog.drain();
+      pendingEvents.length = 0;
       scheduler.resetStepLimits();
 
       // 1. Inputs: player movement (used in phase 4) and external action calls.
