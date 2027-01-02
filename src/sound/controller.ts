@@ -110,6 +110,7 @@ export function createSoundController<TSound>(
   const started: StartedSound[] = [];
 
   let unlocked = false;
+  let mounted = false;
   let disposed = false;
   let muted = false;
   let output: SoundOutput<TSound> | undefined;
@@ -119,6 +120,22 @@ export function createSoundController<TSound>(
 
   let removeUnlockListeners: (() => void) | undefined;
   let removeVisibilityListener: (() => void) | undefined;
+
+  function playPositional(
+    name: SoundName,
+    sound: TSound | undefined,
+    position: Position,
+    objectId?: string,
+  ): void {
+    if (!unlocked || !output || sound === undefined) return;
+    output.playOneShot(sound, position);
+    started.push({
+      name,
+      loop: false,
+      position: { ...position },
+      ...(objectId !== undefined ? { object: objectId } : {}),
+    });
+  }
 
   function startBackground(): void {
     if (!unlocked || !output || !backgroundSound || backgroundHandle) return;
@@ -153,6 +170,7 @@ export function createSoundController<TSound>(
   }
 
   function unmountMission(): void {
+    mounted = false;
     backgroundHandle?.handle.stop();
     backgroundHandle = undefined;
     started.length = 0;
@@ -183,6 +201,7 @@ export function createSoundController<TSound>(
     mount(options) {
       if (disposed) return;
       unmountMission();
+      mounted = true;
       for (const [name, sound] of options.sounds) {
         mountedSounds.set(name, sound);
       }
@@ -192,10 +211,27 @@ export function createSoundController<TSound>(
     unmount() {
       unmountMission();
     },
-    update(state, _events) {
-      if (disposed) return;
+    update(state, events) {
+      if (disposed || !mounted) return;
       listenerPosition = { ...state.android.position };
       output?.setListenerPosition(listenerPosition);
+
+      for (const event of events) {
+        if (event.type === "sound") {
+          playPositional(
+            event.asset,
+            mountedSounds.get(event.asset),
+            event.position,
+            event.object,
+          );
+        } else if (event.type === "landing") {
+          playPositional(
+            "landing",
+            mountedSounds.get("landing"),
+            event.position,
+          );
+        }
+      }
     },
     toggleMute() {
       if (disposed) return;

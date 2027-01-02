@@ -391,3 +391,58 @@ test("persists muted, unlocked, and output across unmount and mount with a diffe
   expect(sound.muted).toBe(false);
 });
 
+test("plays landing and sound Simulation Events at their world positions and updates listener position", () => {
+  const fake = createFakeSoundBackend();
+  const sound = createSoundController(fake.backend);
+  sound.mount({
+    sounds: new Map([
+      ["landing", "buf:landing"],
+      ["click", "buf:click"],
+    ]),
+  });
+
+  // Listener position recorded before unlock is passed when output is created.
+  sound.update(makeState({ step: 1, androidPosition: { x: 4, y: 0, z: -2 } }), []);
+  fake.triggerGesture({ type: "pointer" });
+  const output = fake.outputs[0]!;
+  expect(output.listenerPosition).toEqual({ x: 4, y: 0, z: -2 });
+
+  const events: SimulationEvent[] = [
+    { type: "landing", position: { x: 5, y: 0, z: -2 } },
+    {
+      type: "sound",
+      object: "switch-1",
+      asset: "click",
+      position: { x: -2.2, y: 0, z: -1.5 },
+    },
+  ];
+  sound.update(
+    makeState({ step: 2, androidPosition: { x: 5, y: 0, z: -2 } }),
+    events,
+  );
+
+  expect(output.listenerPosition).toEqual({ x: 5, y: 0, z: -2 });
+  expect(output.oneShots).toEqual([
+    { sound: "buf:landing", position: { x: 5, y: 0, z: -2 } },
+    { sound: "buf:click", position: { x: -2.2, y: 0, z: -1.5 } },
+  ]);
+  expect(sound.started).toEqual([
+    { name: "landing", loop: false, position: { x: 5, y: 0, z: -2 } },
+    {
+      name: "click",
+      loop: false,
+      position: { x: -2.2, y: 0, z: -1.5 },
+      object: "switch-1",
+    },
+  ]);
+
+  // Missing landing sound stays silent without logging an error.
+  sound.mount({ sounds: new Map() });
+  sound.update(makeState({ step: 3 }), [
+    { type: "landing", position: { x: 1, y: 0, z: 1 } },
+  ]);
+  expect(sound.started).toEqual([]);
+  expect(fake.loggedErrors).toEqual([]);
+});
+
+
