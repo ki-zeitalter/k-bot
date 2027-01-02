@@ -3487,3 +3487,499 @@ test("out of memory on a completely full cyclic heap with many pending waits sti
     }),
   ]);
 });
+
+test("mistakes at the start, in a handler, in an action and in a Routine are logged with object, definition and line, end only that piece of code, and let the object and others go on", async () => {
+  const mission = makeMission({
+    definitions: {
+      startFault: doorDefinition([
+        'on("ping", () => log("startFault-ping", self.id));',
+        'if (self.id === "start-1") throw new Error("start mistake");',
+        'on("after-start", () => log("after-start-ran", self.id));',
+      ]),
+      handlerFault: doorDefinition([
+        "let calls = 0;",
+        'on("step-event", async () => {',
+        "  calls += 1;",
+        '  if (calls === 1) { throw new Error("sync handler mistake"); log("never-1"); }',
+        '  if (calls === 2) { await wait(0); throw new Error("async handler mistake"); log("never-2"); }',
+        '  log("handler-recovered", calls);',
+        "});",
+      ]),
+      actionFault: {
+        ...doorDefinition([
+          'action("syncFail", () => {',
+          '  throw new Error("sync action mistake");',
+          '  log("never-sync-action");',
+          "});",
+          'action("asyncFailBeforeWait", async () => {',
+          "  await Promise.resolve();",
+          '  throw new Error("async action mistake");',
+          "});",
+          'action("asyncFailAfterWait", async () => {',
+          "  await wait(0);",
+          '  throw new Error("late action mistake");',
+          '  log("never-late-action");',
+          "});",
+          'action("ok", () => { log("action-recovered"); });',
+          'on("ping", () => log("actionFault-ping"));',
+        ]),
+        actions: {
+          syncFail: actionDecl(true),
+          asyncFailBeforeWait: actionDecl(true),
+          asyncFailAfterWait: actionDecl(true),
+          ok: actionDecl(true),
+        },
+      },
+      routineFault: doorDefinition([
+        'on("run-sync-routine", () => {',
+        "  behave(() => {",
+        '    throw new Error("sync routine mistake");',
+        '    log("never-sync-routine");',
+        "  });",
+        "});",
+        'on("run-async-routine", () => {',
+        "  behave(async () => {",
+        "    await wait(0);",
+        '    throw new Error("async routine mistake");',
+        '    log("never-async-routine");',
+        "  });",
+        "});",
+        'on("run-good-routine", () => {',
+        "  behave(async () => {",
+        "    await wait(0);",
+        '    log("routine-recovered");',
+        "  });",
+        "});",
+      ]),
+      bystander: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  send("ping");',
+          '  send("after-start");',
+          '  send("step-event");',
+          '  send("run-sync-routine");',
+          "});",
+          'action("wave2", () => {',
+          '  send("step-event");',
+          '  send("run-async-routine");',
+          "});",
+          'action("wave3", () => {',
+          '  send("step-event");',
+          '  send("run-good-routine");',
+          "});",
+          "on(ACTION_PERFORMED, ({ sender, action }) => {",
+          '  if (sender.id === "act-1") log("perf", action);',
+          "});",
+          "on(ACTION_REFUSED, ({ sender, action }) => {",
+          '  if (sender.id === "act-1") log("ref", action);',
+          "});",
+        ]),
+        actions: {
+          wave2: actionDecl(true),
+          wave3: actionDecl(true),
+        },
+      },
+    },
+    extraObjects: [
+      { id: "start-1", definition: "startFault", position: { x: 0, y: 0, z: 0 } },
+      { id: "start-2", definition: "startFault", position: { x: 1, y: 0, z: 0 } },
+      { id: "hdl-1", definition: "handlerFault", position: { x: 2, y: 0, z: 0 } },
+      { id: "act-1", definition: "actionFault", position: { x: 3, y: 0, z: 0 } },
+      { id: "rtn-1", definition: "routineFault", position: { x: 4, y: 0, z: 0 } },
+      { id: "bys-1", definition: "bystander", position: { x: 5, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  // Step 0 already logged start-1's runtime start mistake with exact definition and line.
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([
+    expect.objectContaining({
+      step: 0,
+      object: "start-1",
+      definition: "startFault",
+      line: 2,
+      text: "Error: start mistake",
+    }),
+  ]);
+
+  // Step 1: MISSION_STARTED + failing action calls on act-1.
+  runner.step({
+    ...IDLE,
+    actionCalls: [
+      { caller: "bys-1", target: "act-1", action: "syncFail" },
+      { caller: "bys-1", target: "act-1", action: "asyncFailBeforeWait" },
+      { caller: "bys-1", target: "act-1", action: "asyncFailAfterWait" },
+    ],
+  });
+  // Step 2..3: deliver step-1 events, sync routine, and resume asyncFailAfterWait.
+  advance(runner, 2, IDLE);
+
+  // Wave 2: async handler mistake + async routine mistake.
+  runner.step({
+    ...IDLE,
+    actionCalls: [{ caller: "android-1", target: "bys-1", action: "wave2" }],
+  });
+  advance(runner, 3, IDLE);
+
+  // Wave 3: every previously faulty object still reacts to events, actions, and new Routines.
+  runner.step({
+    ...IDLE,
+    actionCalls: [
+      { caller: "android-1", target: "bys-1", action: "wave3" },
+      { caller: "bys-1", target: "act-1", action: "ok" },
+    ],
+  });
+  advance(runner, 4, IDLE);
+
+  // None of these mistakes switched off any object.
+  expect(runner.state.disabledObjects).toEqual([]);
+
+  const errors = runner.log.filter((e) => e.kind === "error");
+  expect(errors).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        object: "start-1",
+        definition: "startFault",
+        line: 2,
+        text: "Error: start mistake",
+      }),
+      expect.objectContaining({
+        object: "hdl-1",
+        definition: "handlerFault",
+        line: 4,
+        text: "Error: sync handler mistake",
+      }),
+      expect.objectContaining({
+        object: "hdl-1",
+        definition: "handlerFault",
+        line: 5,
+        text: "Error: async handler mistake",
+      }),
+      expect.objectContaining({
+        object: "act-1",
+        definition: "actionFault",
+        line: 2,
+        text: "Error: sync action mistake",
+      }),
+      expect.objectContaining({
+        object: "act-1",
+        definition: "actionFault",
+        line: 7,
+        text: "Error: async action mistake",
+      }),
+      expect.objectContaining({
+        object: "act-1",
+        definition: "actionFault",
+        line: 11,
+        text: "Error: late action mistake",
+      }),
+      expect.objectContaining({
+        object: "rtn-1",
+        definition: "routineFault",
+        line: 3,
+        text: "Error: sync routine mistake",
+      }),
+      expect.objectContaining({
+        object: "rtn-1",
+        definition: "routineFault",
+        line: 10,
+        text: "Error: async routine mistake",
+      }),
+    ]),
+  );
+  expect(errors).toHaveLength(8);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e): readonly [string | undefined, string] => [e.object, e.text]);
+
+  // start-1 reacted to "ping" (registered before line 2) but never registered "after-start";
+  // start-2 ran cleanly through line 3.
+  expect(codeLogs).toContainEqual(["start-1", "startFault-ping start-1"]);
+  expect(codeLogs).not.toContainEqual(["start-1", "after-start-ran start-1"]);
+  expect(codeLogs).toContainEqual(["start-2", "startFault-ping start-2"]);
+  expect(codeLogs).toContainEqual(["start-2", "after-start-ran start-2"]);
+
+  // Every faulty object recovered and reacted again.
+  expect(codeLogs).toContainEqual(["hdl-1", "handler-recovered 3"]);
+  expect(codeLogs).toContainEqual(["act-1", "actionFault-ping"]);
+  expect(codeLogs).toContainEqual(["act-1", "action-recovered"]);
+  expect(codeLogs).toContainEqual(["rtn-1", "routine-recovered"]);
+
+  // Failing actions before waiting were refused; the one that waited first and ok() were performed.
+  expect(codeLogs).toContainEqual(["bys-1", "ref syncFail"]);
+  expect(codeLogs).toContainEqual(["bys-1", "ref asyncFailBeforeWait"]);
+  expect(codeLogs).toContainEqual(["bys-1", "perf asyncFailAfterWait"]);
+  expect(codeLogs).toContainEqual(["bys-1", "perf ok"]);
+
+  // Code after any mistake never ran.
+  expect(codeLogs.some(([, text]) => text.startsWith("never-"))).toBe(false);
+});
+
+test("actions are refused when an object is switched off at start, in a Routine, or during an action OOM, while healthy instances keep working", async () => {
+  const mission = makeMission({
+    definitions: {
+      initLooper: {
+        ...doorDefinition([
+          'action("use", () => log("should-not-use", self.id));',
+          'if (self.id === "init-bad") { while (true) {} }',
+        ]),
+        actions: { use: actionDecl(true) },
+      },
+      routineLooper: {
+        ...doorDefinition([
+          'action("use", () => log("routine-use-should-not-run"));',
+          "on(MISSION_STARTED, () => {",
+          "  behave(() => { while (true) {} });",
+          "});",
+        ]),
+        actions: { use: actionDecl(true) },
+      },
+      oomAction: {
+        ...doorDefinition([
+          'action("use", () => {',
+          "  const a = [];",
+          "  while (true) a.push([1, 2, 3]);",
+          "});",
+        ]),
+        actions: { use: actionDecl(true) },
+      },
+      observer: doorDefinition([
+        "on(ACTION_PERFORMED, ({ sender, action }) => {",
+        '  log("perf", sender.id, action);',
+        "});",
+        "on(ACTION_REFUSED, ({ sender, action }) => {",
+        '  log("ref", sender.id, action);',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "init-bad", definition: "initLooper", position: { x: 0, y: 0, z: 0 } },
+      { id: "init-ok", definition: "initLooper", position: { x: 1, y: 0, z: 0 } },
+      {
+        id: "rtn-bad",
+        definition: "routineLooper",
+        position: { x: 2, y: 0, z: 0 },
+      },
+      { id: "oom-act", definition: "oomAction", position: { x: 3, y: 0, z: 0 } },
+      { id: "obs-1", definition: "observer", position: { x: 4, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  // init-bad is already switched off at step 0, while init-ok (same definition!) is unaffected.
+  expect(runner.state.disabledObjects).toEqual(["init-bad"]);
+
+  // Step 1: MISSION_STARTED switches off rtn-bad in its Routine.
+  runner.step(IDLE);
+  expect(runner.state.disabledObjects).toEqual(["init-bad", "rtn-bad"]);
+
+  // Step 2: call "use" on all four; oom-act switches off during the action and refuses it.
+  runner.step({
+    ...IDLE,
+    actionCalls: [
+      { caller: "obs-1", target: "init-bad", action: "use" },
+      { caller: "obs-1", target: "init-ok", action: "use" },
+      { caller: "obs-1", target: "rtn-bad", action: "use" },
+      { caller: "obs-1", target: "oom-act", action: "use" },
+    ],
+  });
+  // Step 3: calling oom-act again is refused because it is now switched off.
+  runner.step({
+    ...IDLE,
+    actionCalls: [{ caller: "obs-1", target: "oom-act", action: "use" }],
+  });
+  runner.step(IDLE);
+
+  expect(runner.state.disabledObjects).toEqual([
+    "init-bad",
+    "rtn-bad",
+    "oom-act",
+  ]);
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e): readonly [string | undefined, string] => [e.object, e.text]);
+  expect(codeLogs).toContainEqual(["init-ok", "should-not-use init-ok"]);
+  expect(codeLogs).toContainEqual(["obs-1", "perf init-ok use"]);
+  expect(codeLogs).toContainEqual(["obs-1", "ref init-bad use"]);
+  expect(codeLogs).toContainEqual(["obs-1", "ref rtn-bad use"]);
+  expect(
+    codeLogs.filter(([obj, text]) => obj === "obs-1" && text === "ref oom-act use"),
+  ).toHaveLength(2);
+});
+
+test("uncaught attempts to change disallowed own or other object fields, built-ins, or reach page/network fail as logged mistakes without affecting others", async () => {
+  const mission = makeMission({
+    definitions: {
+      meddler: doorDefinition([
+        'on("m1", () => { self.id = "hack"; });',
+        'on("m2", () => { self.name = "hack"; });',
+        'on("m3", () => { self.tags.push("hack"); });',
+        'on("m4", () => { self.position.x = 99; });',
+        'on("m5", () => { self.rotation = 180; });',
+        'on("m6", () => { find("target")[0].label = "hijacked"; });',
+        'on("m7", () => { find("target")[0].parts.leaf.moveTo({ x: 9 }, 0.5); });',
+        'on("m8", () => { find("target")[0].visible = false; });',
+        'on("m9", () => { Array.prototype.push = () => 0; });',
+        'on("m10", async () => {',
+        '  const apis = ["window", "document", "fetch", "XMLHttpRequest", "WebSocket", "EventSource", "navigator", "location", "localStorage", "sessionStorage", "indexedDB", "Worker", "process", "require"];',
+        '  const allMissing = apis.every((name) => typeof globalThis[name] === "undefined");',
+        "  let importFailed = false;",
+        '  try { await import("https://example.com/blocked.js"); } catch { importFailed = true; }',
+        "  const globalViaFn = Function('return this')();",
+        "  let fnEscapeBlocked = false;",
+        "  try { globalViaFn.leaked = 1; } catch { fnEscapeBlocked = true; }",
+        '  log("net-and-escape", allMissing, importFailed, fnEscapeBlocked, "leaked" in globalThis);',
+        "});",
+      ]),
+      target: {
+        ...doorDefinition(
+          [
+            "on(MISSION_STARTED, () => {",
+            '  for (let i = 1; i <= 10; i++) send("m" + i);',
+            "});",
+            'on("m10", () => {',
+            "  const items = [1];",
+            "  items.push(2);",
+            '  log("target-intact", self.label, self.visible, self.parts.leaf.position.x, items.length);',
+            "});",
+          ],
+          { x: 0, y: 0, z: 0 },
+        ),
+        properties: {
+          label: { type: "text", default: "original" },
+        },
+      },
+    },
+    extraObjects: [
+      {
+        id: "med-1",
+        definition: "meddler",
+        name: "Meddler",
+        tags: ["med"],
+        position: { x: 1, y: 0, z: 2 },
+        rotation: 45,
+      },
+      {
+        id: "tgt-1",
+        definition: "target",
+        tags: ["target"],
+        position: { x: 3, y: 0, z: 4 },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  advance(runner, 4, IDLE);
+
+  // All 9 uncaught mutation attempts were logged with object, definition and exact line 1..9.
+  const errors = runner.log.filter((e) => e.kind === "error");
+  expect(errors.map((e) => [e.object, e.definition, e.line])).toEqual([
+    ["med-1", "meddler", 1],
+    ["med-1", "meddler", 2],
+    ["med-1", "meddler", 3],
+    ["med-1", "meddler", 4],
+    ["med-1", "meddler", 5],
+    ["med-1", "meddler", 6],
+    ["med-1", "meddler", 7],
+    ["med-1", "meddler", 8],
+    ["med-1", "meddler", 9],
+  ]);
+
+  // Meddler was not switched off (all mistakes were normal) and m10 still ran cleanly.
+  expect(runner.state.disabledObjects).toEqual([]);
+  const med = runner.state.objects.find((o) => o.id === "med-1")!;
+  expect(med).toMatchObject({
+    id: "med-1",
+    name: "Meddler",
+    tags: ["med"],
+    position: { x: 1, y: 0, z: 2 },
+    rotation: 45,
+  });
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e): readonly [string | undefined, string] => [e.object, e.text]);
+  expect(codeLogs).toContainEqual(["med-1", "net-and-escape true true true false"]);
+  expect(codeLogs).toContainEqual(["tgt-1", "target-intact original true 0 2"]);
+});
+
+test("with the same start value and inputs, interrupt and memory limits strike at the exact same Simulation Step", async () => {
+  const mission = makeMission({
+    definitions: {
+      loopLimit: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        "  let budget = 200000;",
+        "  for (let s = 1; s <= 40; s++) {",
+        "    budget += 150000 + Math.floor(Math.random() * 250000);",
+        "    let sum = 0;",
+        "    for (let i = 0; i < budget; i++) sum += i;",
+        '    log("loop-step", s, sum > 0);',
+        "    await wait(0);",
+        "  }",
+        "});",
+      ]),
+      memoryLimit: doorDefinition([
+        "const stash = [];",
+        "on(MISSION_STARTED, async () => {",
+        "  for (let s = 1; s <= 60; s++) {",
+        "    const count = 12000 + Math.floor(Math.random() * 15000);",
+        "    for (let i = 0; i < count; i++) stash.push([s, i, i + 1]);",
+        '    log("mem-step", s);',
+        "    await wait(0);",
+        "  }",
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "loop-1", definition: "loopLimit", position: { x: 0, y: 0, z: 0 } },
+      { id: "mem-1", definition: "memoryLimit", position: { x: 1, y: 0, z: 0 } },
+    ],
+  });
+
+  const runWithSeed = async (seed: number) => {
+    const runner = await startRunner(mission, seed);
+    const inputs: SimulationInput[] = Array.from({ length: 50 }, (_, i) =>
+      i % 2 === 0 ? RIGHT : IDLE,
+    );
+    for (const input of inputs) runner.step(input);
+    const loopErr = runner.log.find(
+      (e) => e.kind === "error" && e.object === "loop-1",
+    );
+    const memErr = runner.log.find(
+      (e) => e.kind === "error" && e.object === "mem-1",
+    );
+    return {
+      loopStep: loopErr?.step,
+      memStep: memErr?.step,
+      loopText: loopErr?.text,
+      memText: memErr?.text,
+      state: runner.state,
+      log: runner.log,
+    };
+  };
+
+  const first = await runWithSeed(314159);
+  const second = await runWithSeed(314159);
+  const otherSeed = await runWithSeed(271828);
+
+  // Both limits struck after running for several Simulation Steps (not trivially on step 1).
+  expect(first.loopStep).toBeGreaterThan(1);
+  expect(first.memStep).toBeGreaterThan(1);
+  expect(first.loopText).toMatch(/interrupted/);
+  expect(first.memText).toMatch(/out of memory/);
+
+  // Same seed and inputs: exact same Simulation Steps, state, and log.
+  expect(second.loopStep).toBe(first.loopStep);
+  expect(second.memStep).toBe(first.memStep);
+  expect(second.state).toEqual(first.state);
+  expect(second.log).toEqual(first.log);
+
+  // Different seed still enforces both limits deterministically on a different course.
+  expect(otherSeed.loopStep).toBeGreaterThan(1);
+  expect(otherSeed.memStep).toBeGreaterThan(1);
+  expect(
+    otherSeed.loopStep !== first.loopStep ||
+      otherSeed.memStep !== first.memStep,
+  ).toBe(true);
+});
