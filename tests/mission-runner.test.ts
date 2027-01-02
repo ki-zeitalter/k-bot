@@ -3226,3 +3226,85 @@ test("a multi-line syntax error is logged while loading with object and exact li
     runner.log.filter((e) => e.kind === "code").map((e) => [e.object, e.text]),
   ).toEqual([["good-1", "healthy-ran"]]);
 });
+
+test("interface functions and accessors cannot be mutated through .prototype or constructed, preventing cross-object leaks", async () => {
+  const mission = makeMission({
+    definitions: {
+      attacker: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  const other = find("target")[0];',
+          "  const timeGet = Object.getOwnPropertyDescriptor(mission, 'time').get;",
+          "  const visSet = Object.getOwnPropertyDescriptor(other, 'visible').set;",
+          "  const posGet = Object.getOwnPropertyDescriptor(other, 'position').get;",
+          "  const partPosGet = Object.getOwnPropertyDescriptor(other.parts.leaf, 'position').get;",
+          "  const refGet = Object.getOwnPropertyDescriptor(other, 'peer').get;",
+          "  const attempts = [",
+          '    () => { find.prototype.leaked = "x"; },',
+          '    () => { other.call.prototype.leaked = "x"; },',
+          '    () => { other.on.prototype.leaked = "x"; },',
+          '    () => { other.isAvailable.prototype.leaked = "x"; },',
+          '    () => { other.setAvailable.prototype.leaked = "x"; },',
+          '    () => { other.remove.prototype.leaked = "x"; },',
+          '    () => { other.hasTag.prototype.leaked = "x"; },',
+          '    () => { other.distanceTo.prototype.leaked = "x"; },',
+          '    () => { other.parts.leaf.moveTo.prototype.leaked = "x"; },',
+          '    () => { other.parts.leaf.turnTo.prototype.leaked = "x"; },',
+          '    () => { timeGet.prototype.leaked = "x"; },',
+          '    () => { visSet.prototype.leaked = "x"; },',
+          '    () => { posGet.prototype.leaked = "x"; },',
+          '    () => { partPosGet.prototype.leaked = "x"; },',
+          '    () => { refGet.prototype.leaked = "x"; },',
+          '    () => { on.prototype.leaked = "x"; },',
+          '    () => { send.prototype.leaked = "x"; },',
+          '    () => { action.prototype.leaked = "x"; },',
+          '    () => { refuse.prototype.leaked = "x"; },',
+          '    () => { wait.prototype.leaked = "x"; },',
+          '    () => { behave.prototype.leaked = "x"; },',
+          '    () => { log.prototype.leaked = "x"; },',
+          "    () => { new find('target'); },",
+          "    () => { new Math.random(); },",
+          "  ];",
+          "  let blocked = 0;",
+          "  for (const fn of attempts) {",
+          "    try { fn(); } catch { blocked += 1; }",
+          "  }",
+          '  log("proto-blocked", blocked, attempts.length);',
+          "});",
+        ]),
+      },
+      target: {
+        ...doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  log("target-clean", "prototype" in find, "prototype" in self.call);',
+          "});",
+        ]),
+        properties: {
+          peer: { type: "reference", default: null },
+        },
+      },
+    },
+    extraObjects: [
+      { id: "att-1", definition: "attacker", position: { x: 0, y: 0, z: 0 } },
+      {
+        id: "tgt-1",
+        definition: "target",
+        tags: ["target"],
+        position: { x: 2, y: 0, z: 0 },
+        properties: { peer: "att-1" },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  runner.step(IDLE);
+
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e) => [e.object, e.text]);
+  expect(codeLogs).toEqual([
+    ["att-1", "proto-blocked 24 24"],
+    ["tgt-1", "target-clean false false"],
+  ]);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
