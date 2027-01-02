@@ -6,4 +6,5 @@ export interface StartedSound {
   readonly name: SoundName;
   readonly loop: boolean;
   readonly position?: Position;
+  readonly object?: string;
 }

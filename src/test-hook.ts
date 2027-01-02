@@ -32,6 +32,8 @@ export interface TestHook {
   readonly muted: boolean;
   /** Sounds that Sound has started so far, in order. */
   readonly startedSounds: readonly StartedSound[];
+  /** Lasting sounds currently playing (background sound and active object sounds). */
+  readonly activeSounds: readonly StartedSound[];
   /** Name of the animation clip currently playing on the android, or null. */
   readonly clip: string | null;
   /**

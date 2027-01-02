@@ -3,6 +3,7 @@ import type { LogEntry } from "../simulation/index.ts";
 
 export interface LoadedMissionSounds {
   readonly sounds: ReadonlyMap<string, AudioBuffer>;
+  readonly failed: ReadonlySet<string>;
   readonly log: readonly LogEntry[];
 }
 
@@ -38,6 +39,7 @@ export async function loadMissionSounds(
 ): Promise<LoadedMissionSounds> {
   const uniqueNames = [...new Set(names)];
   const sounds = new Map<string, AudioBuffer>();
+  const failed = new Set<string>();
   const log: LogEntry[] = [];
 
   await Promise.all(
@@ -46,6 +48,7 @@ export async function loadMissionSounds(
       if (asset?.kind !== "sound") {
         const message = `Failed to load sound "${name}": not found in asset catalog`;
         console.error(message);
+        failed.add(name);
         log.push({ step: 0, kind: "error", text: message });
         return;
       }
@@ -53,8 +56,9 @@ export async function loadMissionSounds(
         log.push({ step: 0, kind: "error", text: message });
       });
       if (buffer) sounds.set(name, buffer);
+      else failed.add(name);
     }),
   );
 
-  return { sounds, log };
+  return { sounds, failed, log };
 }
