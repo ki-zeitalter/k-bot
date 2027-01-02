@@ -95,6 +95,12 @@ interface LastingObjectHandle {
   position: Position;
 }
 
+interface PendingOneShot {
+  readonly name: SoundName;
+  readonly position: Position;
+  readonly objectId?: string;
+}
+
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Meta"]);
 
 function isShortcutGesture(gesture: SoundGesture): boolean {
@@ -111,8 +117,13 @@ export function createSoundController<TSound>(
   backend: SoundBackend<TSound>,
   controllerOptions: SoundControllerOptions = {},
 ): Sound<TSound> {
-  void controllerOptions;
+  const defaultCatalog = controllerOptions.catalog;
   const mountedSounds = new Map<string, TSound>();
+  const lazyCache = new Map<string, TSound>();
+  const inFlightLoads = new Map<string, Promise<SoundLoadResult<TSound>>>();
+  const loggedMissing = new Set<string>();
+  const mountedPendingLoads = new Set<string>();
+  const pendingOneShots = new Map<string, PendingOneShot[]>();
   const started: StartedSound[] = [];
   const lastingHandles = new Map<string, LastingObjectHandle>();
 
@@ -120,8 +131,11 @@ export function createSoundController<TSound>(
   let mounted = false;
   let disposed = false;
   let muted = false;
+  let mountGeneration = 0;
   let output: SoundOutput<TSound> | undefined;
   let backgroundSound: string | undefined;
+  let mountCatalog: ReadonlyMap<string, AssetEntry> | undefined;
+  let onLog: ((entry: LogEntry) => void) | undefined;
   let backgroundHandle: BackgroundHandle | undefined;
   let listenerPosition: Position = { x: 0, y: 0, z: 0 };
   let lastState: SimulationState | undefined;
@@ -143,6 +157,97 @@ export function createSoundController<TSound>(
       position: { ...position },
       ...(objectId !== undefined ? { object: objectId } : {}),
     });
+  }
+
+  function recordSoundError(
+    step: number,
+    text: string,
+    objectId?: string,
+  ): void {
+    onLog?.({
+      step,
+      kind: "error",
+      text,
+      ...(objectId !== undefined ? { object: objectId } : {}),
+    });
+  }
+
+  function queueOneShot(name: string, pendingShot: PendingOneShot): void {
+    const queued = pendingOneShots.get(name);
+    if (queued) queued.push(pendingShot);
+    else pendingOneShots.set(name, [pendingShot]);
+  }
+
+  function startLazySoundLoad(
+    name: string,
+    url: string,
+    step: number,
+    objectId?: string,
+  ): void {
+    if (mountedPendingLoads.has(name)) return;
+    mountedPendingLoads.add(name);
+    const generation = mountGeneration;
+
+    let loadPromise = inFlightLoads.get(url);
+    if (!loadPromise) {
+      loadPromise = backend.loadSound(url, name);
+      inFlightLoads.set(url, loadPromise);
+    }
+    const activePromise = loadPromise;
+
+    void activePromise.then((result) => {
+      if (inFlightLoads.get(url) === activePromise) {
+        inFlightLoads.delete(url);
+      }
+      if (result.ok && !disposed) {
+        lazyCache.set(url, result.sound);
+      }
+      if (disposed || generation !== mountGeneration) return;
+
+      mountedPendingLoads.delete(name);
+      const queuedShots = pendingOneShots.get(name);
+      pendingOneShots.delete(name);
+      if (!result.ok) {
+        loggedMissing.add(name);
+        recordSoundError(step, result.error, objectId);
+        return;
+      }
+
+      mountedSounds.set(name, result.sound);
+      for (const shot of queuedShots ?? []) {
+        playPositional(shot.name, result.sound, shot.position, shot.objectId);
+      }
+      if (unlocked && lastState) syncLastingSounds(lastState);
+    });
+  }
+
+  function ensureSoundLoaded(
+    name: string,
+    step: number,
+    objectId?: string,
+    pendingShot?: PendingOneShot,
+  ): TSound | undefined {
+    const existing = mountedSounds.get(name);
+    if (existing !== undefined || loggedMissing.has(name)) return existing;
+
+    const catalog = mountCatalog ?? defaultCatalog;
+    const asset = catalog?.get(name);
+    if (asset?.kind === "sound") {
+      const cached = lazyCache.get(asset.url);
+      if (cached !== undefined) {
+        mountedSounds.set(name, cached);
+        return cached;
+      }
+      if (pendingShot && unlocked) queueOneShot(name, pendingShot);
+      startLazySoundLoad(name, asset.url, step, objectId);
+      return undefined;
+    }
+
+    loggedMissing.add(name);
+    const message = `Missing sound Asset "${name}"`;
+    (backend.logError ?? console.error)(message);
+    recordSoundError(step, message, objectId);
+    return undefined;
   }
 
   function startBackground(): void {
@@ -169,7 +274,7 @@ export function createSoundController<TSound>(
         continue;
       }
       activeIds.add(obj.id);
-      const sound = mountedSounds.get(obj.sound);
+      const sound = ensureSoundLoaded(obj.sound, state.step, obj.id);
       if (!unlocked || !output) continue;
 
       const existing = lastingHandles.get(obj.id);
@@ -223,14 +328,20 @@ export function createSoundController<TSound>(
 
   function unmountMission(): void {
     mounted = false;
+    mountGeneration += 1;
     backgroundHandle?.handle.stop();
     backgroundHandle = undefined;
     for (const objectId of lastingHandles.keys()) {
       stopLastingFor(objectId);
     }
     started.length = 0;
+    pendingOneShots.clear();
+    mountedPendingLoads.clear();
     mountedSounds.clear();
+    loggedMissing.clear();
     backgroundSound = undefined;
+    mountCatalog = undefined;
+    onLog = undefined;
     lastState = undefined;
   }
 
@@ -266,10 +377,18 @@ export function createSoundController<TSound>(
       if (disposed) return;
       unmountMission();
       mounted = true;
+      mountGeneration += 1;
       for (const [name, sound] of options.sounds) {
         mountedSounds.set(name, sound);
       }
+      if (options.failedSounds) {
+        for (const name of options.failedSounds) {
+          loggedMissing.add(name);
+        }
+      }
       backgroundSound = options.backgroundSound;
+      mountCatalog = options.catalog;
+      onLog = options.onLog;
       startBackground();
     },
     unmount() {
@@ -283,12 +402,17 @@ export function createSoundController<TSound>(
 
       for (const event of events) {
         if (event.type === "sound") {
-          playPositional(
+          const sound = ensureSoundLoaded(
             event.asset,
-            mountedSounds.get(event.asset),
-            event.position,
+            state.step,
             event.object,
+            {
+              name: event.asset,
+              position: { ...event.position },
+              objectId: event.object,
+            },
           );
+          playPositional(event.asset, sound, event.position, event.object);
         } else if (event.type === "landing") {
           playPositional(
             "landing",
@@ -309,6 +433,8 @@ export function createSoundController<TSound>(
       if (disposed) return;
       disposed = true;
       unmountMission();
+      lazyCache.clear();
+      inFlightLoads.clear();
       removeUnlockListeners?.();
       removeUnlockListeners = undefined;
       removeVisibilityListener?.();

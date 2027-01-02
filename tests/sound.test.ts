@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { AssetEntry } from "../src/asset-catalog/types.ts";
 import type {
+  LogEntry,
   ObjectState,
   Position,
   SimulationEvent,
@@ -308,10 +309,6 @@ test("stays quiet until unlocked by a non-shortcut gesture, then starts backgrou
   });
   expect(fake.outputs).toHaveLength(1);
   expect(sound.started).toEqual([{ name: "station-hum", loop: true }]);
-
-  // Ensure helper isn't unused before later slices.
-  expect(makeCatalog([])).toBeInstanceOf(Map);
-  expect(makeObject("a").id).toBe("a");
 });
 
 test("persists muted, unlocked, and output across unmount and mount with a different backgroundSound, until dispose", () => {
@@ -581,6 +578,355 @@ test("starts, moves, switches, and stops lasting object sounds as SimulationStat
   expect(output.lastings[3]!.stopped).toBe(true);
   expect(sound.active).toEqual([]);
 });
+
+test("logs missing sounds once without repeating and skips pre-failed sounds", () => {
+  const fake = createFakeSoundBackend();
+  const sound = createSoundController(fake.backend);
+  const log: LogEntry[] = [];
+
+  sound.mount({
+    sounds: new Map(),
+    catalog: makeCatalog([["crate", "model", "/assets/crate.glb"]]),
+    failedSounds: new Set(["already-failed"]),
+    onLog: (entry) => log.push(entry),
+  });
+  fake.triggerGesture({ type: "pointer" });
+
+  sound.update(
+    makeState({
+      step: 5,
+      objects: [
+        makeObject("speaker-1", { sound: "no-such-siren" }),
+        makeObject("speaker-2", { sound: "already-failed" }),
+      ],
+    }),
+    [
+      {
+        type: "sound",
+        object: "switch-1",
+        asset: "no-such-click",
+        position: { x: 1, y: 0, z: 0 },
+      },
+      {
+        type: "sound",
+        object: "switch-2",
+        asset: "crate",
+        position: { x: 2, y: 0, z: 0 },
+      },
+    ],
+  );
+
+  // Repeating the same missing sounds on a later step must not duplicate logs.
+  sound.update(
+    makeState({
+      step: 6,
+      objects: [makeObject("speaker-1", { sound: "no-such-siren" })],
+    }),
+    [
+      {
+        type: "sound",
+        object: "switch-1",
+        asset: "no-such-click",
+        position: { x: 1, y: 0, z: 0 },
+      },
+    ],
+  );
+
+  expect(log).toEqual([
+    {
+      step: 5,
+      kind: "error",
+      text: 'Missing sound Asset "no-such-click"',
+      object: "switch-1",
+    },
+    {
+      step: 5,
+      kind: "error",
+      text: 'Missing sound Asset "crate"',
+      object: "switch-2",
+    },
+    {
+      step: 5,
+      kind: "error",
+      text: 'Missing sound Asset "no-such-siren"',
+      object: "speaker-1",
+    },
+  ]);
+  expect(fake.loggedErrors).toEqual([
+    'Missing sound Asset "no-such-click"',
+    'Missing sound Asset "crate"',
+    'Missing sound Asset "no-such-siren"',
+  ]);
+  expect(sound.started).toEqual([]);
+  expect(sound.active).toEqual([]);
+});
+
+test("lazily loads sounds from catalog, replays queued one-shots and lasting sounds, and reuses cached sounds after restart", async () => {
+  const fake = createFakeSoundBackend();
+  const catalog = makeCatalog([
+    ["click", "sound", "/assets/click.mp3"],
+    ["siren", "sound", "/assets/siren.mp3"],
+    ["broken", "sound", "/assets/broken.mp3"],
+  ]);
+  const sound = createSoundController(fake.backend, { catalog });
+  const log: LogEntry[] = [];
+
+  sound.mount({
+    sounds: new Map(),
+    onLog: (entry) => log.push(entry),
+  });
+  fake.triggerGesture({ type: "pointer" });
+  const output = fake.outputs[0]!;
+
+  // Trigger two one-shots for the same lazy sound and one lasting lazy sound.
+  sound.update(
+    makeState({
+      step: 1,
+      objects: [
+        makeObject("beacon-1", {
+          position: { x: 3, y: 0, z: -1 },
+          sound: "siren",
+        }),
+      ],
+    }),
+    [
+      {
+        type: "sound",
+        object: "switch-1",
+        asset: "click",
+        position: { x: 1, y: 0, z: 0 },
+      },
+      {
+        type: "sound",
+        object: "switch-2",
+        asset: "click",
+        position: { x: 2, y: 0, z: 0 },
+      },
+      {
+        type: "sound",
+        object: "switch-3",
+        asset: "broken",
+        position: { x: 0, y: 0, z: 0 },
+      },
+    ],
+  );
+
+  // Deduplicated: one request per sound.
+  expect(fake.loadRequests.map((r) => r.name)).toEqual([
+    "click",
+    "broken",
+    "siren",
+  ]);
+  expect(sound.started).toEqual([]);
+
+  // Resolve click, broken (error), and siren.
+  fake.loadRequests[0]!.resolve({ ok: true, sound: "buf:click" });
+  fake.loadRequests[1]!.resolve({
+    ok: false,
+    error: 'Failed to load sound "broken" from /assets/broken.mp3',
+  });
+  fake.loadRequests[2]!.resolve({ ok: true, sound: "buf:siren" });
+  await Promise.resolve();
+
+  expect(output.oneShots).toEqual([
+    { sound: "buf:click", position: { x: 1, y: 0, z: 0 } },
+    { sound: "buf:click", position: { x: 2, y: 0, z: 0 } },
+  ]);
+  expect(sound.started).toEqual([
+    {
+      name: "click",
+      loop: false,
+      position: { x: 1, y: 0, z: 0 },
+      object: "switch-1",
+    },
+    {
+      name: "click",
+      loop: false,
+      position: { x: 2, y: 0, z: 0 },
+      object: "switch-2",
+    },
+    {
+      name: "siren",
+      loop: true,
+      position: { x: 3, y: 0, z: -1 },
+      object: "beacon-1",
+    },
+  ]);
+  expect(sound.active).toEqual([
+    {
+      name: "siren",
+      loop: true,
+      position: { x: 3, y: 0, z: -1 },
+      object: "beacon-1",
+    },
+  ]);
+  expect(log).toEqual([
+    {
+      step: 1,
+      kind: "error",
+      text: 'Failed to load sound "broken" from /assets/broken.mp3',
+      object: "switch-3",
+    },
+  ]);
+
+  // After unmount + remount (Restart), previously lazily loaded sound plays immediately without refetching.
+  sound.unmount();
+  sound.mount({ sounds: new Map() });
+  sound.update(makeState({ step: 1 }), [
+    {
+      type: "sound",
+      object: "switch-1",
+      asset: "click",
+      position: { x: 5, y: 0, z: 5 },
+    },
+  ]);
+  expect(fake.loadRequests).toHaveLength(3);
+  expect(sound.started).toEqual([
+    {
+      name: "click",
+      loop: false,
+      position: { x: 5, y: 0, z: 5 },
+      object: "switch-1",
+    },
+  ]);
+});
+
+test("lazy load resolving after unmount or dispose does not play or log into the wrong run", async () => {
+  const fake = createFakeSoundBackend();
+  const catalog = makeCatalog([
+    ["click", "sound", "/assets/click.mp3"],
+    ["siren", "sound", "/assets/siren.mp3"],
+    ["broken", "sound", "/assets/broken.mp3"],
+  ]);
+  const sound = createSoundController(fake.backend);
+  const run1Log: LogEntry[] = [];
+  const run2Log: LogEntry[] = [];
+
+  sound.mount({
+    sounds: new Map(),
+    catalog,
+    onLog: (entry) => run1Log.push(entry),
+  });
+  fake.triggerGesture({ type: "pointer" });
+  const output = fake.outputs[0]!;
+
+  sound.update(
+    makeState({
+      step: 1,
+      objects: [
+        makeObject("beacon-1", {
+          position: { x: 2, y: 0, z: 0 },
+          sound: "siren",
+        }),
+      ],
+    }),
+    [
+      {
+        type: "sound",
+        object: "switch-1",
+        asset: "click",
+        position: { x: 1, y: 0, z: 0 },
+      },
+      {
+        type: "sound",
+        object: "switch-2",
+        asset: "broken",
+        position: { x: 1, y: 0, z: 0 },
+      },
+    ],
+  );
+  expect(fake.loadRequests).toHaveLength(3);
+
+  // Unmount and mount a new run before any of run 1's lazy loads resolve.
+  sound.unmount();
+  sound.mount({
+    sounds: new Map(),
+    catalog,
+    onLog: (entry) => run2Log.push(entry),
+  });
+
+  fake.loadRequests[0]!.resolve({ ok: true, sound: "buf:click" });
+  fake.loadRequests[1]!.resolve({ ok: false, error: "load failed" });
+  fake.loadRequests[2]!.resolve({ ok: true, sound: "buf:siren" });
+  await Promise.resolve();
+
+  expect(output.oneShots).toEqual([]);
+  expect(output.lastings).toEqual([]);
+  expect(sound.started).toEqual([]);
+  expect(sound.active).toEqual([]);
+  expect(run1Log).toEqual([]);
+  expect(run2Log).toEqual([]);
+
+  // Lazy load resolving after dispose also does nothing.
+  sound.mount({
+    sounds: new Map(),
+    catalog: makeCatalog([["door", "sound", "/assets/door.mp3"]]),
+    onLog: (entry) => run2Log.push(entry),
+  });
+  sound.update(makeState({ step: 1 }), [
+    {
+      type: "sound",
+      object: "door-1",
+      asset: "door",
+      position: { x: 0, y: 0, z: 0 },
+    },
+  ]);
+  expect(fake.loadRequests).toHaveLength(4);
+
+  sound.dispose();
+  fake.loadRequests[3]!.resolve({ ok: true, sound: "buf:door" });
+  await Promise.resolve();
+
+  expect(output.oneShots).toEqual([]);
+  expect(sound.started).toEqual([]);
+  expect(run2Log).toEqual([]);
+});
+
+test("lazy load requested before unlock does not replay stale one-shots on unlock, and survives overlapping remount", async () => {
+  const fake = createFakeSoundBackend();
+  const catalog = makeCatalog([["click", "sound", "/assets/click.mp3"]]);
+  const sound = createSoundController(fake.backend);
+
+  // Run 1 requests click while locked: starts loading, does not queue one-shot.
+  sound.mount({ sounds: new Map(), catalog });
+  sound.update(makeState({ step: 1 }), [
+    {
+      type: "sound",
+      object: "switch-1",
+      asset: "click",
+      position: { x: 1, y: 0, z: 0 },
+    },
+  ]);
+  expect(fake.loadRequests).toHaveLength(1);
+
+  // Remount into Run 2, unlock, and request click again while the same load is still in flight.
+  sound.mount({ sounds: new Map(), catalog });
+  fake.triggerGesture({ type: "pointer" });
+  sound.update(makeState({ step: 2 }), [
+    {
+      type: "sound",
+      object: "switch-2",
+      asset: "click",
+      position: { x: 9, y: 0, z: 0 },
+    },
+  ]);
+  // Reuses the in-flight request rather than starting a duplicate fetch.
+  expect(fake.loadRequests).toHaveLength(1);
+
+  fake.loadRequests[0]!.resolve({ ok: true, sound: "buf:click" });
+  await Promise.resolve();
+
+  // Only Run 2's unlocked one-shot plays.
+  expect(sound.started).toEqual([
+    {
+      name: "click",
+      loop: false,
+      position: { x: 9, y: 0, z: 0 },
+      object: "switch-2",
+    },
+  ]);
+});
+
 
 
 
