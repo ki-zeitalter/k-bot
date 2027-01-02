@@ -19,7 +19,11 @@ export interface LoadedMission<TModel = unknown, TSound = unknown> {
   readonly mission: Mission;
   /** Warnings from opening or reading the Mission that have not been logged to the console yet. */
   readonly warnings?: readonly LogEntry[];
-  /** Full log entries collected while opening the Mission and loading its Assets. */
+  /**
+   * Full log entries collected while opening the Mission and loading its Assets (typically
+   * starting with `warnings` plus already-logged Asset load entries). Stored as the initial
+   * prefix of `session.log`; only `warnings` and subsequent Simulation entries are sent to `logger`.
+   */
   readonly loadLog?: readonly LogEntry[];
   readonly models: ReadonlyMap<string, TModel>;
   readonly sounds: ReadonlyMap<string, TSound>;
@@ -97,8 +101,6 @@ export interface PlaybackSessionOptions<TModel = unknown, TSound = unknown> {
 export interface PlaybackSession<TModel = unknown, TSound = unknown> {
   /** True while a Mission run is active and no newer start or restart is pending. */
   readonly ready: boolean;
-  readonly running: boolean;
-  readonly paused: boolean;
   readonly state: SimulationState | null;
   readonly log: readonly LogEntry[];
   readonly seed: number | null;
@@ -239,11 +241,13 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
   }
 
   function scheduleNextFrame(): void {
+    if (frameId !== undefined) return;
     frameId = scheduler.requestFrame(frame);
   }
 
   function frame(now: number): void {
     frameId = undefined;
+    const token = sessionToken;
     if (!isReady() || !rendering || !sound) return;
     if (paused || runner.state.outcome.status !== "running") {
       previousTimestamp = now;
@@ -264,7 +268,9 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
     );
     sound.update(runner.state, events);
     if (finished) syncOutcome();
-    scheduleNextFrame();
+    if (token === sessionToken && isReady()) {
+      scheduleNextFrame();
+    }
   }
 
   async function beginRun(
@@ -277,10 +283,16 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
     syncInput();
 
     const initialLog = loaded.loadLog ?? loaded.warnings ?? [];
-    const started = await runner.start(loaded.mission, {
-      seed,
-      initialLog,
-    });
+    let started: boolean;
+    try {
+      started = await runner.start(loaded.mission, {
+        seed,
+        initialLog,
+      });
+    } catch (error) {
+      if (token === sessionToken) stop();
+      throw error;
+    }
     if (!started || token !== sessionToken) {
       return false;
     }
@@ -295,7 +307,6 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
     rendering ??= createRendering();
     rendering.mount(runner.state, loaded.models);
 
-    disposeSound();
     sound = createSound({
       sounds: loaded.sounds,
       ...(loaded.mission.backgroundSound !== undefined
@@ -322,7 +333,9 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
     }
     syncInput();
     onOutcome?.(loaded.mission, outcome);
-    scheduleNextFrame();
+    if (token === sessionToken && isReady()) {
+      scheduleNextFrame();
+    }
     return true;
   }
 
@@ -344,12 +357,6 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
   return {
     get ready() {
       return isReady();
-    },
-    get running() {
-      return runner.running;
-    },
-    get paused() {
-      return paused;
     },
     get state() {
       return runner.running ? runner.state : null;

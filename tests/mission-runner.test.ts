@@ -5005,7 +5005,7 @@ test("MissionRunner.stop during an in-flight start cancels it without leaving st
   expect(runner.log).toEqual([]);
 });
 
-test("MissionRunner.start cleans up and leaves no stale state if createSimulation throws", async () => {
+test("MissionRunner.start rejects an invalid Mission without an android and leaves no stale state", async () => {
   const runner = createMissionRunner({ wasm: quickjsWasm });
   activeRunners.push(runner);
 

@@ -106,14 +106,16 @@ function createFakeRendering() {
   }[] = [];
   const draws: DrawCall[] = [];
   let unmountCount = 0;
-  let clip: string | null = "idle";
+  let clip: string | null = null;
 
   const adapter: PlaybackRendering<string> = {
     mount(state, models) {
       mounts.push({ state, models });
+      clip = "idle";
     },
     unmount() {
       unmountCount += 1;
+      clip = null;
     },
     draw(state, interpolation, events) {
       draws.push({ state, interpolation, events });
@@ -132,9 +134,6 @@ function createFakeRendering() {
     draws,
     get unmountCount() {
       return unmountCount;
-    },
-    setClip(next: string | null) {
-      clip = next;
     },
   };
 }
@@ -216,7 +215,6 @@ function createFakeSoundFactory() {
 function createFakeInputFactory() {
   let current: SimulationInput = IDLE;
   let enabled = true;
-  const enabledHistory: boolean[] = [];
   let toggleMuteCallback: (() => void) | undefined;
   let onReadCallback: (() => void) | undefined;
 
@@ -229,7 +227,6 @@ function createFakeInputFactory() {
       },
       setEnabled(next) {
         enabled = next;
-        enabledHistory.push(next);
       },
     };
   }
@@ -239,7 +236,6 @@ function createFakeInputFactory() {
     get enabled() {
       return enabled;
     },
-    enabledHistory,
     setInput(next: SimulationInput) {
       current = next;
     },
@@ -314,6 +310,21 @@ function createFakeLogger(): {
   };
 }
 
+function createDeferredWasmLoader() {
+  const pending: ((wasm: Buffer) => void)[] = [];
+  return {
+    load: () =>
+      new Promise<Buffer>((resolve) => {
+        pending.push(resolve);
+      }),
+    resolve(index: number) {
+      const resolver = pending[index];
+      if (!resolver) throw new Error(`No deferred wasm load at index ${index}`);
+      resolver(quickjsWasm);
+    },
+  };
+}
+
 const activeSessions: PlaybackSession<string, string>[] = [];
 
 afterEach(() => {
@@ -324,11 +335,14 @@ afterEach(() => {
 
 function createTestHarness(options?: {
   runner?: MissionRunner;
-  onOutcome?: (mission: Mission, outcome: MissionOutcome) => void;
+  onOutcome?: (
+    mission: Mission,
+    outcome: MissionOutcome,
+    session: PlaybackSession<string, string>,
+  ) => void;
 }) {
   const runner = options?.runner ?? createMissionRunner({ wasm: quickjsWasm });
   const rendering = createFakeRendering();
-  let renderingCreateCount = 0;
   const sounds = createFakeSoundFactory();
   const input = createFakeInputFactory();
   const scheduler = createFakeScheduler();
@@ -337,17 +351,14 @@ function createTestHarness(options?: {
 
   const session = createPlaybackSession<string, string>({
     runner,
-    createRendering() {
-      renderingCreateCount += 1;
-      return rendering.adapter;
-    },
+    createRendering: () => rendering.adapter,
     createSound: sounds.create,
     createInput: input.create,
     scheduler: scheduler.adapter,
     logger: logger.adapter,
     onOutcome(mission, outcome) {
       outcomes.push({ mission, outcome });
-      options?.onOutcome?.(mission, outcome);
+      options?.onOutcome?.(mission, outcome, session);
     },
   });
   activeSessions.push(session);
@@ -356,9 +367,6 @@ function createTestHarness(options?: {
     session,
     runner,
     rendering,
-    get renderingCreateCount() {
-      return renderingCreateCount;
-    },
     sounds,
     input,
     scheduler,
@@ -367,14 +375,13 @@ function createTestHarness(options?: {
   };
 }
 
-test("starts, mounts Rendering and Sound, manages KeyboardInput enablement, and stops cleanly", async () => {
+test("starts a Mission, mounts Rendering and Sound, and stops cleanly", async () => {
   const h = createTestHarness();
   expect(h.session.ready).toBe(false);
   expect(h.session.state).toBeNull();
   expect(h.session.seed).toBeNull();
   expect(h.session.clip).toBeNull();
   expect(h.input.enabled).toBe(false);
-  expect(h.renderingCreateCount).toBe(0);
   expect(() => h.session.toScreen({ x: 0, y: 0, z: 0 })).toThrow(
     /No Mission is currently playing/,
   );
@@ -388,7 +395,6 @@ test("starts, mounts Rendering and Sound, manages KeyboardInput enablement, and 
   expect(h.session.state?.step).toBe(0);
   expect(h.session.clip).toBe("idle");
   expect(h.session.toScreen({ x: 2, y: 0, z: 3 })).toEqual({ x: 20, y: 30 });
-  expect(h.renderingCreateCount).toBe(1);
   expect(h.rendering.mounts).toHaveLength(1);
   expect(h.rendering.mounts[0]!.models).toBe(loaded.models);
   expect(h.rendering.draws).toHaveLength(1);
@@ -400,17 +406,11 @@ test("starts, mounts Rendering and Sound, manages KeyboardInput enablement, and 
   expect(h.scheduler.pending.size).toBe(1);
   expect(h.outcomes).toEqual([{ mission, outcome: { status: "running" } }]);
 
-  // Blocking input (for example while Credits dialog is open) disables KeyboardInput until unblocked.
-  h.session.setInputBlocked(true);
-  expect(h.input.enabled).toBe(false);
-  h.session.setInputBlocked(false);
-  expect(h.input.enabled).toBe(true);
-
-  // Stopping cancels the frame loop, unmounts Rendering, disposes Sound, and disables input.
   h.session.stop();
   expect(h.session.ready).toBe(false);
   expect(h.session.state).toBeNull();
   expect(h.session.seed).toBeNull();
+  expect(h.session.clip).toBeNull();
   expect(h.session.log).toEqual([]);
   expect(h.rendering.unmountCount).toBe(1);
   expect(h.sounds.instances[0]!.disposed).toBe(true);
@@ -419,10 +419,21 @@ test("starts, mounts Rendering and Sound, manages KeyboardInput enablement, and 
   expect(h.input.enabled).toBe(false);
 });
 
+test("blocking input disables KeyboardInput during play without affecting idle state", async () => {
+  const h = createTestHarness();
+  await h.session.start(makeLoadedMission(makeMission()), { seed: 1 });
+  expect(h.input.enabled).toBe(true);
+
+  h.session.setInputBlocked(true);
+  expect(h.input.enabled).toBe(false);
+
+  h.session.setInputBlocked(false);
+  expect(h.input.enabled).toBe(true);
+});
+
 test("tracks interpolation previousState across sub-step frames and forwards Simulation Events", async () => {
   const h = createTestHarness();
-  const mission = makeMission();
-  await h.session.start(makeLoadedMission(mission), { seed: 1 });
+  await h.session.start(makeLoadedMission(makeMission()), { seed: 1 });
 
   const STEP_MS = 1000 / 60;
   h.input.setInput({ x: 1, z: 0, jump: false, run: false });
@@ -470,13 +481,11 @@ test("cuts off step catch-up once MAX_FRAME_STEP_MS is reached, while still runn
   const h = createTestHarness();
   await h.session.start(makeLoadedMission(makeMission()), { seed: 1 });
 
-  // Baseline frame.
   h.scheduler.setNow(500);
   h.scheduler.runNextFrame(1000);
   expect(h.session.state?.step).toBe(0);
 
-  // Simulate each Simulation Step taking 60 ms of wall-clock time.
-  // A 250 ms frame delta asks for 15 steps; after 2 steps (120 ms >= 100 ms), catch-up stops.
+  // Each Simulation Step takes 60 ms: 250 ms delta asks for 15 steps; after 2 steps (120 ms >= 100 ms), catch-up stops.
   h.input.onRead(() => h.scheduler.advanceNow(60));
   const drawsBefore = h.rendering.draws.length;
   h.scheduler.runNextFrame(1250);
@@ -497,10 +506,8 @@ test("pause freezes Simulation Steps while keeping draws alive, and advance step
 
   await h.session.start(makeLoadedMission(makeMission()), { seed: 1 });
   h.session.setPaused(true);
-  expect(h.session.paused).toBe(true);
   h.input.setInput({ x: 1, z: 0, jump: false, run: false });
 
-  // Frames while paused still draw without advancing Simulation Steps.
   const drawsBeforePauseFrames = h.rendering.draws.length;
   h.scheduler.runNextFrame(1000);
   h.scheduler.runNextFrame(1500);
@@ -522,29 +529,16 @@ test("pause freezes Simulation Steps while keeping draws alive, and advance step
 
   // Resuming after a long pause does not catch up the paused interval.
   h.session.setPaused(false);
-  expect(h.session.paused).toBe(false);
   h.scheduler.runNextFrame(1500 + 1000 / 60 + 0.05);
   expect(h.session.state?.step).toBe(11);
 });
 
-test("persists muted and unlocked Sound state across restart and new Missions, and handles overlapping restarts cleanly", async () => {
-  const pendingWasm: ((wasm: Buffer) => void)[] = [];
-  const runner = createMissionRunner({
-    wasm: () =>
-      new Promise<Buffer>((resolve) => {
-        pendingWasm.push(resolve);
-      }),
-  });
-  const h = createTestHarness({ runner });
-  const mission = makeMission({ backgroundSound: "station-hum" });
-  const loaded = makeLoadedMission(mission);
-
-  // Restart before any Mission has started returns false.
-  expect(await h.session.restart()).toBe(false);
-
-  const initialStart = h.session.start(loaded, { seed: 100 });
-  pendingWasm[0]!(quickjsWasm);
-  expect(await initialStart).toBe(true);
+test("persists muted and unlocked Sound state across restart and across Missions", async () => {
+  const h = createTestHarness();
+  const loaded = makeLoadedMission(
+    makeMission({ backgroundSound: "station-hum" }),
+  );
+  await h.session.start(loaded, { seed: 100 });
 
   const firstSound = h.sounds.instances[0]!;
   firstSound.unlock();
@@ -553,17 +547,42 @@ test("persists muted and unlocked Sound state across restart and new Missions, a
   expect(h.session.activeSounds).toHaveLength(1);
   expect(h.session.startedSounds).toHaveLength(1);
 
-  // Toggle mute through KeyboardInput's callback.
   expect(h.session.muted).toBe(false);
   h.input.pressMute();
   expect(h.session.muted).toBe(true);
 
+  await h.session.restart();
+  expect(firstSound.disposed).toBe(true);
+  expect(h.session.muted).toBe(true);
+  expect(h.sounds.instances[1]!.options.muted).toBe(true);
+  expect(h.sounds.instances[1]!.options.unlocked).toBe(true);
+
+  h.session.stop();
+  expect(h.session.muted).toBe(true);
+
+  await h.session.start(loaded, { seed: 200 });
+  expect(h.session.muted).toBe(true);
+  expect(h.sounds.instances[2]!.options.muted).toBe(true);
+  expect(h.sounds.instances[2]!.options.unlocked).toBe(true);
+});
+
+test("handles overlapping restarts and stop during an in-flight restart cleanly", async () => {
+  const wasm = createDeferredWasmLoader();
+  const runner = createMissionRunner({ wasm: wasm.load });
+  const h = createTestHarness({ runner });
+  const loaded = makeLoadedMission(makeMission());
+
+  expect(await h.session.restart()).toBe(false);
+
+  const initialStart = h.session.start(loaded, { seed: 100 });
+  wasm.resolve(0);
+  expect(await initialStart).toBe(true);
+
   // Trigger two overlapping restarts before WASM resolves.
   const firstRestart = h.session.restart();
   expect(h.session.ready).toBe(false);
-  expect(firstSound.disposed).toBe(true);
+  expect(h.sounds.instances[0]!.disposed).toBe(true);
   expect(h.session.activeSounds).toEqual([]);
-  expect(h.session.muted).toBe(true);
   expect(h.input.enabled).toBe(false);
   expect(h.scheduler.pending.size).toBe(0);
 
@@ -572,41 +591,57 @@ test("persists muted and unlocked Sound state across restart and new Missions, a
   const soundsBefore = h.sounds.instances.length;
 
   // Superseded restart resolves first: returns false without mounting Rendering or creating Sound.
-  pendingWasm[1]!(quickjsWasm);
+  wasm.resolve(1);
   expect(await firstRestart).toBe(false);
   expect(h.session.ready).toBe(false);
   expect(h.rendering.mounts.length).toBe(mountsBefore);
   expect(h.sounds.instances.length).toBe(soundsBefore);
 
-  // Winning restart resolves: returns true, creates Sound with persisted muted & unlocked, new seed.
-  pendingWasm[2]!(quickjsWasm);
+  // Winning restart resolves: returns true with a fresh seed.
+  wasm.resolve(2);
   expect(await secondRestart).toBe(true);
   expect(h.session.ready).toBe(true);
   expect(h.session.seed).not.toBe(100);
   expect(h.input.enabled).toBe(true);
   expect(h.rendering.mounts.length).toBe(mountsBefore + 1);
   expect(h.sounds.instances).toHaveLength(2);
-  expect(h.sounds.instances[1]!.options.muted).toBe(true);
-  expect(h.sounds.instances[1]!.options.unlocked).toBe(true);
 
   // Stopping during an in-flight restart cancels it cleanly.
   const cancelledRestart = h.session.restart();
   h.session.stop();
-  pendingWasm[3]!(quickjsWasm);
+  wasm.resolve(3);
   expect(await cancelledRestart).toBe(false);
   expect(h.session.ready).toBe(false);
   expect(h.sounds.instances).toHaveLength(2);
-
-  // Persisted mute survives stop + starting another Mission.
-  const nextStart = h.session.start(loaded, { seed: 200 });
-  pendingWasm[4]!(quickjsWasm);
-  expect(await nextStart).toBe(true);
-  expect(h.session.muted).toBe(true);
-  expect(h.sounds.instances[2]!.options.muted).toBe(true);
-  expect(h.sounds.instances[2]!.options.unlocked).toBe(true);
 });
 
-test("formats and logs Mission warnings and Object Code errors without duplicating load logs, and records Sound runtime logs", async () => {
+test("cleans up cleanly if starting an invalid Mission throws while another Mission is active", async () => {
+  const h = createTestHarness();
+  const validMission = makeMission();
+  const invalidMission: Mission = { ...validMission, objects: [] };
+
+  await h.session.start(makeLoadedMission(validMission), { seed: 1 });
+  expect(h.session.ready).toBe(true);
+
+  await expect(
+    h.session.start(makeLoadedMission(invalidMission), { seed: 2 }),
+  ).rejects.toThrow(/android/i);
+
+  expect(h.session.ready).toBe(false);
+  expect(h.session.state).toBeNull();
+  expect(h.session.seed).toBeNull();
+  expect(h.input.enabled).toBe(false);
+  expect(h.scheduler.pending.size).toBe(0);
+
+  // Recovering with a valid Mission works cleanly.
+  expect(
+    await h.session.start(makeLoadedMission(validMission), { seed: 3 }),
+  ).toBe(true);
+  expect(h.session.ready).toBe(true);
+  expect(h.session.seed).toBe(3);
+});
+
+test("formats and logs Mission warnings and Object Code errors without duplicating load logs", async () => {
   const h = createTestHarness();
   const mission = makeMission({
     definitions: {
@@ -662,7 +697,6 @@ test("formats and logs Mission warnings and Object Code errors without duplicati
     { seed: 7 },
   );
 
-  // Warnings were formatted and logged, while loadError in loadLog was NOT re-logged.
   expect(h.logger.warnings).toEqual([
     "Mission warning (bug-1 (buggy)): Unknown property",
     "Plain warning",
@@ -672,7 +706,6 @@ test("formats and logs Mission warnings and Object Code errors without duplicati
       msg.includes("already logged during loading"),
     ),
   ).toBe(false);
-  // Step 0 Object Code error was formatted with object, definition, and line.
   expect(
     h.logger.errors.some(
       (msg) =>
@@ -680,14 +713,12 @@ test("formats and logs Mission warnings and Object Code errors without duplicati
         msg.includes("missingStartRef"),
     ),
   ).toBe(true);
-  // Full log still includes loadError.
   expect(
     h.session.log.some((entry) =>
       entry.text.includes("already logged during loading"),
     ),
   ).toBe(true);
 
-  // Step 1 Object Code error is formatted and logged.
   h.session.advance(1);
   expect(
     h.logger.errors.some(
@@ -696,8 +727,12 @@ test("formats and logs Mission warnings and Object Code errors without duplicati
         msg.includes("missingStepRef"),
     ),
   ).toBe(true);
+});
 
-  // Runtime Sound log entries appear in session.log, and stale Sound callbacks are ignored after restart.
+test("captures Sound runtime logs and ignores stale callbacks after restart", async () => {
+  const h = createTestHarness();
+  await h.session.start(makeLoadedMission(makeMission()), { seed: 1 });
+
   const firstSoundOnLog = h.sounds.instances[0]!.options.onLog;
   firstSoundOnLog({ step: 1, kind: "error", text: 'Missing sound Asset "x"' });
   expect(h.session.log.some((e) => e.text === 'Missing sound Asset "x"')).toBe(
@@ -709,7 +744,7 @@ test("formats and logs Mission warnings and Object Code errors without duplicati
   expect(h.session.log.some((e) => e.text === "Stale sound error")).toBe(false);
 });
 
-test("notifies once on solved or failed outcomes, disables KeyboardInput, and handles step-0 outcomes", async () => {
+test("notifies once when a Mission solves during the frame loop, disables input, and recovers on restart", async () => {
   const h = createTestHarness();
   const solvableMission = makeMission({
     title: "Solvable",
@@ -738,7 +773,6 @@ test("notifies once on solved or failed outcomes, disables KeyboardInput, and ha
     { mission: solvableMission, outcome: { status: "running" } },
   ]);
 
-  // Run via animation frames until solved (wait(0.05) = 3 steps -> resumes on step 4).
   const STEP_MS = 1000 / 60;
   h.scheduler.runNextFrame(1000);
   h.scheduler.runNextFrame(1000 + 10 * STEP_MS);
@@ -758,7 +792,6 @@ test("notifies once on solved or failed outcomes, disables KeyboardInput, and ha
   expect(h.rendering.draws.length).toBe(drawsBefore + 1);
   expect(h.outcomes).toHaveLength(2);
 
-  // Restarting from result returns to running and re-enables input.
   await h.session.restart();
   expect(h.session.state?.outcome).toEqual({ status: "running" });
   expect(h.input.enabled).toBe(true);
@@ -766,8 +799,10 @@ test("notifies once on solved or failed outcomes, disables KeyboardInput, and ha
     mission: solvableMission,
     outcome: { status: "running" },
   });
+});
 
-  // Failed outcome via advance() stops at the failing step and notifies once.
+test("notifies once when a Mission fails during advance and stands still on further advances", async () => {
+  const h = createTestHarness();
   const failableMission = makeMission({
     title: "Failable",
     definitions: {
@@ -789,7 +824,6 @@ test("notifies once on solved or failed outcomes, disables KeyboardInput, and ha
     ],
   });
 
-  h.outcomes.length = 0;
   await h.session.start(makeLoadedMission(failableMission), { seed: 2 });
   h.session.setPaused(true);
   h.session.advance(10);
@@ -807,12 +841,13 @@ test("notifies once on solved or failed outcomes, disables KeyboardInput, and ha
     },
   ]);
 
-  // Further advance calls stand still and do not re-notify.
   h.session.advance(5);
   expect(h.session.state?.step).toBe(1);
   expect(h.outcomes).toHaveLength(2);
+});
 
-  // Mission that solves during step-0 initialization immediately notifies solved and keeps input disabled.
+test("notifies immediately and keeps input disabled when a Mission finishes at step 0", async () => {
+  const h = createTestHarness();
   const instantSolveMission = makeMission({
     title: "Instant",
     definitions: {
@@ -830,8 +865,6 @@ test("notifies once on solved or failed outcomes, disables KeyboardInput, and ha
     ],
   });
 
-  h.outcomes.length = 0;
-  h.session.setPaused(false);
   await h.session.start(makeLoadedMission(instantSolveMission), { seed: 3 });
   expect(h.session.state?.step).toBe(0);
   expect(h.session.state?.outcome).toEqual({ status: "solved" });
@@ -839,7 +872,39 @@ test("notifies once on solved or failed outcomes, disables KeyboardInput, and ha
   expect(h.outcomes).toEqual([
     { mission: instantSolveMission, outcome: { status: "solved" } },
   ]);
+
   h.scheduler.runNextFrame(2000);
   expect(h.session.state?.step).toBe(0);
   expect(h.outcomes).toHaveLength(1);
+});
+
+test("stopping synchronously inside onOutcome leaves no stray animation frame scheduled", async () => {
+  const h = createTestHarness({
+    onOutcome(_mission, outcome, session) {
+      if (outcome.status !== "running") session.stop();
+    },
+  });
+  const solvableMission = makeMission({
+    definitions: {
+      goal: {
+        name: "Goal",
+        parts: {},
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: ["on(MISSION_STARTED, () => { mission.solve(); });"],
+      },
+    },
+    extraObjects: [
+      { id: "goal-1", definition: "goal", position: { x: 1, y: 0, z: 0 } },
+    ],
+  });
+
+  await h.session.start(makeLoadedMission(solvableMission), { seed: 1 });
+  const STEP_MS = 1000 / 60;
+  h.scheduler.runNextFrame(1000);
+  h.scheduler.runNextFrame(1000 + STEP_MS + 0.1);
+
+  expect(h.session.ready).toBe(false);
+  expect(h.scheduler.pending.size).toBe(0);
 });

@@ -21,7 +21,7 @@ export interface MissionRunnerOptions {
 export interface StartMissionOptions {
   /** Start value for random numbers. When omitted, a fresh value is chosen and logged. */
   readonly seed?: number;
-  /** Entries recorded while opening or loading the Mission. */
+  /** Entries recorded while opening or loading the Mission; kept as a verbatim prefix of `runner.log`. */
   readonly initialLog?: readonly LogEntry[];
 }
 
