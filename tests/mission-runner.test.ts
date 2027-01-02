@@ -5034,3 +5034,194 @@ test("MissionRunner.start rejects an invalid Mission without an android and leav
   expect(runner.seed).toBe(88);
   expect(runner.state).toEqual(previousState);
 });
+
+test("prior SimulationState snapshots stay unmutated when multiple Parts, visibility, sound, availability, removals, and the android change in the same Simulation Step", async () => {
+  const mission = makeMission({
+    definitions: {
+      gate: {
+        name: "Gate",
+        parts: {
+          leaf: {
+            position: { x: 0, y: 0, z: 0 },
+            rotation: 0,
+            model: null,
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+          latch: {
+            position: { x: 0, y: 1, z: 0 },
+            rotation: 0,
+            model: null,
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {
+          open: {
+            label: "Open",
+            player: true,
+            available: true,
+            values: {},
+          },
+        },
+        code: [
+          "on(MISSION_STARTED, () => {",
+          "  self.parts.leaf.moveTo({ x: 3 }, 0.5);",
+          "  self.parts.latch.turnTo(90, 0.5);",
+          '  self.setAvailable("open", false);',
+          '  self.parts.leaf.light = { color: "#ff0000", strength: 2, range: 4, flashing: false };',
+          '  send("step-two");',
+          "});",
+          'on("step-two", () => {',
+          '  self.setAvailable("open", true);',
+          "  self.parts.leaf.light = null;",
+          "});",
+        ],
+      },
+      beacon: {
+        name: "Beacon",
+        parts: {
+          head: {
+            position: { x: 0, y: 0, z: 0 },
+            rotation: 0,
+            model: null,
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          "  self.parts.head.turnTo(180, 0.5);",
+          "  self.visible = false;",
+          '  self.sound = "siren";',
+          "});",
+          'on("step-two", () => {',
+          "  self.visible = true;",
+          "  self.sound = null;",
+          "});",
+        ],
+      },
+      disposable: {
+        name: "Disposable",
+        parts: {},
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: ["on(MISSION_STARTED, () => {", "  self.remove();", "});"],
+      },
+    },
+    extraObjects: [
+      { id: "gate-1", definition: "gate", position: { x: 2, y: 0, z: 0 } },
+      { id: "beacon-1", definition: "beacon", position: { x: -2, y: 0, z: 0 } },
+      {
+        id: "crate-1",
+        definition: "disposable",
+        position: { x: 0, y: 0, z: 3 },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const state0 = runner.state;
+
+  // Step 1: multiple Parts move/turn, light changes, availability toggles, visibility & sound change, crate-1 is removed, and the android walks right.
+  runner.step(RIGHT);
+  const state1 = runner.state;
+
+  // Step 2: parts keep moving/turning, availability/light/visibility/sound flip back, and the android runs right.
+  runner.step(RUN_RIGHT);
+  const state2 = runner.state;
+
+  const findIn = (state: typeof state0, id: string) =>
+    state.objects.find((obj) => obj.id === id);
+
+  // Prior step 0 snapshot is completely untouched.
+  expect(state0.step).toBe(0);
+  expect(state0.objects.map((o) => o.id)).toEqual([
+    "android-1",
+    "gate-1",
+    "beacon-1",
+    "crate-1",
+  ]);
+  expect(state0.removedObjects).toEqual([]);
+  expect(state0.android.position).toEqual({ x: 0, y: 0, z: 0 });
+  expect(findIn(state0, "android-1")!.position).toEqual({ x: 0, y: 0, z: 0 });
+  expect(findIn(state0, "android-1")!.rotation).toBe(0);
+
+  const gate0 = findIn(state0, "gate-1")!;
+  expect(gate0.parts["leaf"]!.position).toEqual({ x: 0, y: 0, z: 0 });
+  expect(gate0.parts["leaf"]!.light).toBeNull();
+  expect(gate0.parts["latch"]!.rotation).toBe(0);
+  expect(gate0.available["open"]).toBe(true);
+
+  const beacon0 = findIn(state0, "beacon-1")!;
+  expect(beacon0.parts["head"]!.rotation).toBe(0);
+  expect(beacon0.visible).toBe(true);
+  expect(beacon0.sound).toBeNull();
+
+  // Step 1 snapshot reflects all step-1 mutations and was not mutated by step 2.
+  expect(state1.step).toBe(1);
+  expect(state1.objects.map((o) => o.id)).toEqual([
+    "android-1",
+    "gate-1",
+    "beacon-1",
+  ]);
+  expect(state1.removedObjects.map((o) => o.id)).toEqual(["crate-1"]);
+  expect(state1.android.position.x).toBeCloseTo(2 / 60);
+  expect(findIn(state1, "android-1")!.position.x).toBeCloseTo(2 / 60);
+  expect(findIn(state1, "android-1")!.rotation).toBeCloseTo(90);
+
+  const gate1 = findIn(state1, "gate-1")!;
+  expect(gate1.parts["leaf"]!.position.x).toBeCloseTo(3 / 30);
+  expect(gate1.parts["leaf"]!.light).toEqual({
+    color: "#ff0000",
+    strength: 2,
+    range: 4,
+    flashing: false,
+  });
+  expect(gate1.parts["latch"]!.rotation).toBeCloseTo(90 / 30);
+  expect(gate1.available["open"]).toBe(false);
+
+  const beacon1 = findIn(state1, "beacon-1")!;
+  expect(beacon1.parts["head"]!.rotation).toBeCloseTo(180 / 30);
+  expect(beacon1.visible).toBe(false);
+  expect(beacon1.sound).toBe("siren");
+
+  // Step 2 snapshot reflects all step-2 mutations.
+  expect(state2.step).toBe(2);
+  expect(state2.android.position.x).toBeCloseTo(2 / 60 + 5 / 60);
+  expect(findIn(state2, "android-1")!.position.x).toBeCloseTo(2 / 60 + 5 / 60);
+
+  const gate2 = findIn(state2, "gate-1")!;
+  expect(gate2.parts["leaf"]!.position.x).toBeCloseTo((3 * 2) / 30);
+  expect(gate2.parts["leaf"]!.light).toBeNull();
+  expect(gate2.parts["latch"]!.rotation).toBeCloseTo((90 * 2) / 30);
+  expect(gate2.available["open"]).toBe(true);
+
+  const beacon2 = findIn(state2, "beacon-1")!;
+  expect(beacon2.parts["head"]!.rotation).toBeCloseTo((180 * 2) / 30);
+  expect(beacon2.visible).toBe(true);
+  expect(beacon2.sound).toBeNull();
+
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
