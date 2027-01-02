@@ -873,6 +873,78 @@ test.describe("when a model fails to load or is missing", () => {
       countMagentaPixels((await readCanvasPixels(page)).data),
     ).toBeGreaterThan(20);
   });
+
+  test("a lit Part with a missing model keeps its magenta placeholder when its PartLight turns on and off", async ({
+    page,
+    consoleErrors,
+  }) => {
+    const litMissingMission = makeCustomMission({
+      definitions: {
+        mysteryLamp: {
+          name: "Mystery Lamp",
+          parts: {
+            body: {
+              position: { x: 0, y: 0, z: 0 },
+              rotation: 0,
+              model: "no-such-lamp-model",
+              shapes: [],
+              blocks: false,
+              blocksView: false,
+              walkable: false,
+              routesLeadThrough: false,
+              floorType: null,
+              light: null,
+            },
+          },
+          builtIn: {},
+          properties: {},
+          actions: {},
+          code: [
+            "on(MISSION_STARTED, async () => {",
+            '  self.parts.body.light = { color: "#00ff22", strength: 1.5, range: 8, flashing: false };',
+            "  await wait(0.1);",
+            "  self.parts.body.light = null;",
+            "});",
+          ],
+        },
+      },
+      objects: [
+        {
+          id: "android-1",
+          definition: "android",
+          position: { x: 0, y: 0, z: 3 },
+          visible: false,
+        },
+        {
+          id: "lamp-1",
+          definition: "mysteryLamp",
+          position: { x: 0, y: 0, z: 0 },
+        },
+      ],
+    });
+
+    await openMission(page, "/?paused", { mission: litMissingMission });
+    expect(
+      consoleErrors.some((message) => /no-such-lamp-model/i.test(message)),
+    ).toBe(true);
+
+    // Step 0 (light null): magenta placeholder is visible.
+    expect(
+      countMagentaPixels((await readCanvasPixels(page)).data),
+    ).toBeGreaterThan(20);
+
+    // Step 1 (green light ON): placeholder stays magenta instead of turning green.
+    await page.evaluate(() => window.testHook!.advance(1));
+    expect(
+      countMagentaPixels((await readCanvasPixels(page)).data),
+    ).toBeGreaterThan(20);
+
+    // Step 8 (light turned back off to null): placeholder stays magenta instead of going dark.
+    await page.evaluate(() => window.testHook!.advance(7));
+    expect(
+      countMagentaPixels((await readCanvasPixels(page)).data),
+    ).toBeGreaterThan(20);
+  });
 });
 
 test("the canvas is not blank", async ({ page }) => {
