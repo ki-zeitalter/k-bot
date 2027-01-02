@@ -146,6 +146,8 @@ export interface ObjectCodeHost {
   getPartRotation(objectId: string, partName: string): number | undefined;
   findObjectsByTag(tag: string): readonly string[];
   getMissionTime(): number;
+  solveMission(objectId: string): void;
+  failMission(objectId: string, reason: string): void;
   startWait(
     objectId: string,
     routineId: number | null,

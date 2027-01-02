@@ -950,7 +950,21 @@ export const SANDBOX_BOOTSTRAP = `
     return createObjectHandle(objectId, "", [], [], []);
   }
 
-  const mission = {};
+  const mission = freezeMethods({
+    solve() {
+      if (!activeEntry || activeEntry.disabled || activeEntry.removed || activeHasEnded) return;
+      host.solveMission(activeEntry.objectId);
+    },
+
+    fail(reason) {
+      if (typeof reason !== "string" || reason.length === 0) {
+        throw new origTypeError("mission.fail expects a non-empty string reason");
+      }
+      if (!activeEntry || activeEntry.disabled || activeEntry.removed || activeHasEnded) return;
+      charge(reason.length);
+      host.failMission(activeEntry.objectId, reason);
+    },
+  });
   defineFrozenAccessor(mission, "time", () => host.getMissionTime());
   origFreeze(mission);
 
