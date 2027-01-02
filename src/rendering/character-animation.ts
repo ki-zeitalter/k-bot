@@ -47,7 +47,7 @@ export interface CharacterAnimation {
   readonly clip: ClipName | null;
   /** Applies the matching clip at the Simulation's game time, or restores the rest pose. */
   apply(state: SimulationState, interpolation?: Interpolation): void;
-  /** Stops all active clips. */
+  /** Stops all active clips and uncaches the mixer root. */
   dispose(): void;
 }
 
@@ -60,6 +60,7 @@ export function createCharacterAnimation(
     if (isClipName(clip.name)) actions.set(clip.name, mixer.clipAction(clip));
   }
 
+  let disposed = false;
   let active: {
     readonly name: ClipName;
     readonly action: AnimationAction;
@@ -70,6 +71,7 @@ export function createCharacterAnimation(
       return active?.name ?? null;
     },
     apply(state, interpolation) {
+      if (disposed) return;
       const wanted = CLIP_FOR_MOVEMENT[state.android.movement];
       const nextAction = actions.get(wanted) ?? null;
 
@@ -86,7 +88,10 @@ export function createCharacterAnimation(
       }
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       mixer.stopAllAction();
+      mixer.uncacheRoot(model.object);
       active = null;
     },
   };
