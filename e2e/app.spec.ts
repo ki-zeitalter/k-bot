@@ -13,6 +13,7 @@ import { dirname, join, relative, resolve as resolvePath } from "node:path";
 import { Document, NodeIO } from "@gltf-transform/core";
 import { test as base, expect, type Page } from "@playwright/test";
 import { build } from "vite";
+import { copyReadyMadeDefinitions } from "../src/object-definitions/index.ts";
 import type { Position } from "../src/simulation/index.ts";
 import { collectConsoleErrors } from "./console-errors.ts";
 import { serveBuild, TEST_BUILD } from "./serve.ts";
@@ -3810,4 +3811,170 @@ test("renders a 100 x 100 m floor cleanly in the browser", async ({ page }) => {
   const gratingRgb = averageRgbNear(frame, gratingPoint, dpr, 8);
   expect(carpetRgb.r).toBeGreaterThan(carpetRgb.b + 10);
   expect(rgbLuma(gratingRgb)).toBeLessThan(rgbLuma(carpetRgb) - 10);
+});
+
+test("renders and runs all eight ready-made Object Definitions cleanly in the browser", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 960, height: 640 });
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+
+  const showcaseMission = makeCustomMission({
+    id: "99999999-9999-4999-8999-999999999991",
+    title: "Ready-made showcase",
+    goal: "Show all eight ready-made Object Definitions.",
+    definitions: {
+      ...copyReadyMadeDefinitions(),
+      director: {
+        name: "Director",
+        parts: {},
+        builtIn: {},
+        properties: { button: { type: "reference", default: null } },
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          "  behave(async () => {",
+          "    await wait(0.2);",
+          '    self.button.call("press");',
+          "    await wait(1.5);",
+          '    send("alarm");',
+          "    await wait(0.6);",
+          '    send("alarm over");',
+          "  });",
+          "});",
+        ],
+      },
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 2.5 },
+        rotation: 180,
+      },
+      // Continuous front bulkhead showcasing wall-1m, sliding-door, wall-2m, three-leaf-door, wall-4m.
+      {
+        id: "wall-left",
+        definition: "wall-1m",
+        position: { x: -5.5, y: 0, z: -2 },
+        rotation: 0,
+      },
+      {
+        id: "door-single",
+        definition: "sliding-door",
+        position: { x: -4, y: 0, z: -2 },
+        rotation: 0,
+        properties: { opener: "btn-main", staysOpen: 3 },
+      },
+      {
+        id: "wall-mid",
+        definition: "wall-2m",
+        position: { x: -2, y: 0, z: -2 },
+        rotation: 0,
+      },
+      {
+        id: "door-triple",
+        definition: "three-leaf-door",
+        position: { x: 0, y: 0, z: -2 },
+        rotation: 0,
+        properties: { opener: "btn-main", staysOpen: 3 },
+      },
+      {
+        id: "wall-right",
+        definition: "wall-4m",
+        position: { x: 3, y: 0, z: -2 },
+        rotation: 0,
+      },
+      // Fixtures mounted on the front (+Z) face of the wall.
+      {
+        id: "btn-main",
+        definition: "button",
+        position: { x: -2.4, y: 1.2, z: -1.78 },
+        rotation: 0,
+      },
+      {
+        id: "siren-main",
+        definition: "siren",
+        position: { x: -1.6, y: 2.4, z: -1.7 },
+        rotation: 0,
+      },
+      {
+        id: "lamp-main",
+        definition: "light",
+        position: { x: 2.2, y: 2.35, z: -1.74 },
+        rotation: 0,
+      },
+      {
+        id: "director-1",
+        definition: "director",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: 0,
+        properties: { button: "btn-main" },
+      },
+    ],
+  });
+
+  await openMission(page, "/?paused", { mission: showcaseMission, seed: 1 });
+  // Unlock Web Audio so sound starts are recorded.
+  await page.keyboard.press("ArrowRight");
+
+  const initialLog = await page.evaluate(() => window.testHook!.log);
+  expect(
+    initialLog.filter((e) => e.kind === "warning" || e.kind === "error"),
+  ).toEqual([]);
+
+  const initialFrame = await readCanvasPixels(page);
+  const doorSpot = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: -4, y: 1.1, z: -2 }),
+  );
+  const closedDoorRgb = averageRgbNear(initialFrame, doorSpot, dpr, 10);
+
+  // Advance through button press (0.2 s) + sliding door opening (1 s).
+  await page.evaluate(() => window.testHook!.advance(85));
+  const openState = await page.evaluate(() => window.testHook!.state!);
+  const singleDoor = openState.objects.find((o) => o.id === "door-single");
+  expect(singleDoor?.parts["leaf"]?.position.x).toBeCloseTo(1.6, 4);
+
+  const openFrame = await readCanvasPixels(page);
+  const openDoorRgb = averageRgbNear(openFrame, doorSpot, dpr, 10);
+  const rgbDiff =
+    Math.abs(openDoorRgb.r - closedDoorRgb.r) +
+    Math.abs(openDoorRgb.g - closedDoorRgb.g) +
+    Math.abs(openDoorRgb.b - closedDoorRgb.b);
+  expect(rgbDiff).toBeGreaterThan(15);
+
+  // Advance into the alarm phase: siren flashes & sounds, both doors lock and close.
+  await page.evaluate(() => window.testHook!.advance(30));
+  const alarmState = await page.evaluate(() => window.testHook!.state!);
+  const siren = alarmState.objects.find((o) => o.id === "siren-main");
+  expect(siren?.sound).toBe("siren");
+  expect(siren?.parts["lamp"]?.light?.flashing).toBe(true);
+  expect(await activeSounds(page)).toContainEqual({
+    name: "siren",
+    loop: true,
+    object: "siren-main",
+    position: { x: -1.6, y: 2.4, z: -1.7 },
+  });
+  const sounds = await startedSounds(page);
+  expect(
+    sounds.some((s) => s.name === "click" && s.object === "btn-main"),
+  ).toBe(true);
+  expect(
+    sounds.some((s) => s.name === "door-sound" && s.object === "door-single"),
+  ).toBe(true);
+  expect(
+    sounds.some((s) => s.name === "door-sound" && s.object === "door-triple"),
+  ).toBe(true);
+
+  // Advance past "alarm over": siren stops sounding and flashing.
+  await page.evaluate(() => window.testHook!.advance(50));
+  const afterAlarm = await page.evaluate(() => window.testHook!.state!);
+  const quietSiren = afterAlarm.objects.find((o) => o.id === "siren-main");
+  expect(quietSiren?.sound).toBeNull();
+  expect(quietSiren?.parts["lamp"]?.light).toBeNull();
+
+  const finalLog = await page.evaluate(() => window.testHook!.log);
+  expect(
+    finalLog.filter((e) => e.kind === "warning" || e.kind === "error"),
+  ).toEqual([]);
 });
