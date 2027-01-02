@@ -177,26 +177,30 @@ export const SANDBOX_BOOTSTRAP = `
   ];
 
   /** Counts each value it visits, because some leave no trace in the result. */
-  function stringify(value, replacer, space) {
-    const replace =
-      typeof replacer === "function" || origIsArray(replacer)
-        ? replacer
-        : (_key, entry) => entry;
-    const result = origJsonStringify(value, replace, space);
-    const perObject = origIsArray(replacer) ? 1 + replacer.length : 1;
-    if (typeof result === "string") charge(result.length * perObject);
-    return result;
-  }
+  const { stringify } = {
+    stringify(value, replacer, space) {
+      const replace =
+        typeof replacer === "function" || origIsArray(replacer)
+          ? replacer
+          : (_key, entry) => entry;
+      const result = origJsonStringify(value, replace, space);
+      const perObject = origIsArray(replacer) ? 1 + replacer.length : 1;
+      if (typeof result === "string") charge(result.length * perObject);
+      return result;
+    },
+  };
 
   const origExec = RegExp.prototype.exec;
   /** Counts only the piece of text searched, because replace() and others call it for each match. */
-  function exec(text) {
-    const from = this.global || this.sticky ? positive(this.lastIndex) : 0;
-    const match = origApply(origExec, this, [text]);
-    const to = match ? match.index + match[0].length : lengthOf(text);
-    charge(Math.max(1, to - from));
-    return match;
-  }
+  const { exec } = {
+    exec(text) {
+      const from = this.global || this.sticky ? positive(this.lastIndex) : 0;
+      const match = origApply(origExec, this, [text]);
+      const to = match ? match.index + match[0].length : lengthOf(text);
+      charge(Math.max(1, to - from));
+      return match;
+    },
+  };
 
   // The functions of Math, Promise, WeakMap, WeakSet, DataView and the like take constant time, or go
   // through a list with its iterator, which counts. Endless calculations with BigInt cannot be
@@ -235,7 +239,7 @@ export const SANDBOX_BOOTSTRAP = `
   wrapAll(Symbol, []);
   wrapAll(origNumber, ["isNaN", "isFinite", "isInteger", "isSafeInteger"]);
   wrapAll(RegExp, []);
-  replaceValue(RegExp.prototype, "exec", { exec }.exec);
+  replaceValue(RegExp.prototype, "exec", exec);
   // test() calls exec(), which counts.
   wrapAll(RegExp.prototype, ["exec", "test"]);
   const mapConstantTime = [
@@ -277,7 +281,7 @@ export const SANDBOX_BOOTSTRAP = `
       },
     },
   );
-  replaceValue(JSON, "stringify", { stringify }.stringify);
+  replaceValue(JSON, "stringify", stringify);
   wrapAll(JSON, ["stringify", "isRawJSON"]);
 
   // Constructors that fill memory or read a text. Map, Set and others use the iterator of the list.
@@ -740,22 +744,29 @@ export const SANDBOX_BOOTSTRAP = `
     return origFreeze({ x: pos.x, y: pos.y, z: pos.z });
   }
 
+  /** Freezes concise methods so they have no mutable .prototype and cannot be called with new. */
+  function freezeMethods(methods) {
+    const keys = origOwnKeys(methods);
+    for (let i = 0; i < keys.length; i++) {
+      origFreeze(methods[keys[i]]);
+    }
+    return methods;
+  }
+
   function createObjectHandle(objectId, objectName, objectTags, partNames, ownProperties) {
     const frozenTags = origFreeze(
       origIsArray(objectTags) ? origArraySlice.call(objectTags) : [],
     );
     const tagSet = new origSet(frozenTags);
 
-    const selfOn = origFreeze({
+    const methods = freezeMethods({
       on(name, handler) {
         if (!activeEntry || activeEntry.objectId !== objectId) {
           throw new origTypeError("Cannot register a listener on another object");
         }
         registerListenerFor(objectId, name, handler, true);
       },
-    }.on);
 
-    const call = origFreeze({
       call(actionName, values) {
         if (typeof actionName !== "string" || actionName.length === 0) {
           throw new origTypeError("The name of an Object Action must be a non-empty string");
@@ -764,9 +775,7 @@ export const SANDBOX_BOOTSTRAP = `
         if (!activeEntry || activeEntry.disabled || activeEntry.removed || activeHasEnded) return;
         host.callObjectAction(activeEntry.objectId, objectId, actionName, valuesJson);
       },
-    }.call);
 
-    const isAvailable = origFreeze({
       isAvailable(actionName) {
         if (typeof actionName !== "string") {
           throw new origTypeError("The name of an Object Action must be a string");
@@ -774,9 +783,7 @@ export const SANDBOX_BOOTSTRAP = `
         if (actionName.length === 0) return false;
         return host.isActionAvailable(objectId, actionName);
       },
-    }.isAvailable);
 
-    const setAvailable = origFreeze({
       setAvailable(actionName, yesOrNo) {
         if (!activeEntry || activeEntry.objectId !== objectId) {
           throw new origTypeError("Cannot change availability of another object");
@@ -792,9 +799,7 @@ export const SANDBOX_BOOTSTRAP = `
           throw new origError('Unknown Object Action "' + actionName + '"');
         }
       },
-    }.setAvailable);
 
-    const remove = origFreeze({
       remove() {
         if (!activeEntry || activeEntry.objectId !== objectId) {
           throw new origTypeError("Cannot remove another object");
@@ -816,18 +821,14 @@ export const SANDBOX_BOOTSTRAP = `
         clearPendingRoutinesFor(objectId);
         host.removeObject(objectId);
       },
-    }.remove);
 
-    const hasTag = origFreeze({
       hasTag(tag) {
         if (typeof tag !== "string") {
           throw new origTypeError("hasTag expects a string tag");
         }
         return setHas.call(tagSet, tag);
       },
-    }.hasTag);
 
-    const distanceTo = origFreeze({
       distanceTo(other) {
         const otherId = mapGet.call(handleIds, other);
         if (otherId === undefined) {
@@ -840,7 +841,7 @@ export const SANDBOX_BOOTSTRAP = `
         }
         return origHypot(to.x - from.x, to.y - from.y, to.z - from.z);
       },
-    }.distanceTo);
+    });
 
     function runPartMovement(methodName, actionLabel, seconds, startFn) {
       if (!activeEntry || activeEntry.objectId !== objectId) {
@@ -856,7 +857,7 @@ export const SANDBOX_BOOTSTRAP = `
     const partsObj = {};
     for (let i = 0; i < partNames.length; i++) {
       const partName = partNames[i];
-      const moveTo = origFreeze({
+      const partHandle = freezeMethods({
         moveTo(place, seconds) {
           if (!activeEntry || activeEntry.objectId !== objectId) {
             throw new origTypeError("Cannot move a Part of another object");
@@ -866,8 +867,7 @@ export const SANDBOX_BOOTSTRAP = `
             host.startPartMove(objectId, routineId, partName, target, seconds),
           );
         },
-      }.moveTo);
-      const turnTo = origFreeze({
+
         turnTo(angle, seconds) {
           if (!activeEntry || activeEntry.objectId !== objectId) {
             throw new origTypeError("Cannot turn a Part of another object");
@@ -879,8 +879,7 @@ export const SANDBOX_BOOTSTRAP = `
             host.startPartTurn(objectId, routineId, partName, angle, seconds),
           );
         },
-      }.turnTo);
-      const partHandle = { moveTo, turnTo };
+      });
       defineFrozenAccessor(partHandle, "position", () =>
         freezePosition(host.getPartPosition(objectId, partName)),
       );
@@ -895,13 +894,13 @@ export const SANDBOX_BOOTSTRAP = `
       id: objectId,
       name: typeof objectName === "string" ? objectName : "",
       tags: frozenTags,
-      on: selfOn,
-      call,
-      isAvailable,
-      setAvailable,
-      remove,
-      hasTag,
-      distanceTo,
+      on: methods.on,
+      call: methods.call,
+      isAvailable: methods.isAvailable,
+      setAvailable: methods.setAvailable,
+      remove: methods.remove,
+      hasTag: methods.hasTag,
+      distanceTo: methods.distanceTo,
       parts: partsObj,
     };
     defineFrozenAccessor(
@@ -955,7 +954,7 @@ export const SANDBOX_BOOTSTRAP = `
   defineFrozenAccessor(mission, "time", () => host.getMissionTime());
   origFreeze(mission);
 
-  const find = origFreeze({
+  const { find } = freezeMethods({
     find(tag) {
       if (typeof tag !== "string") {
         throw new origTypeError("find expects a string tag");
@@ -969,7 +968,7 @@ export const SANDBOX_BOOTSTRAP = `
       }
       return results;
     },
-  }.find);
+  });
 
   function createObjectScope(objectId) {
     const entry = {
@@ -982,13 +981,11 @@ export const SANDBOX_BOOTSTRAP = `
     };
     mapSet.call(objects, objectId, entry);
 
-    const on = origFreeze({
+    const scopeMethods = freezeMethods({
       on(name, handler) {
         registerListenerFor(objectId, name, handler, false);
       },
-    }.on);
 
-    const send = origFreeze({
       send(name, values) {
         if (typeof name !== "string" || name.length === 0) {
           throw new origTypeError("The name of an Object Event must be a non-empty string");
@@ -1000,9 +997,7 @@ export const SANDBOX_BOOTSTRAP = `
         if (activeHasEnded || entry.removed) return;
         host.sendObjectEvent(objectId, name, valuesJson);
       },
-    }.send);
 
-    const action = origFreeze({
       action(name, handler) {
         if (typeof name !== "string" || name.length === 0) {
           throw new origTypeError("The name of an Object Action must be a non-empty string");
@@ -1013,9 +1008,7 @@ export const SANDBOX_BOOTSTRAP = `
         if (entry.disabled || entry.removed || activeHasEnded) return;
         mapSet.call(entry.actionHandlers, name, handler);
       },
-    }.action);
 
-    const refuse = origFreeze({
       refuse(reason) {
         if (typeof reason !== "string" || reason.length === 0) {
           throw new origTypeError("refuse expects a non-empty string reason");
@@ -1034,9 +1027,7 @@ export const SANDBOX_BOOTSTRAP = `
         }
         throw refusalSentinel;
       },
-    }.refuse);
 
-    const wait = origFreeze({
       wait(seconds) {
         if (typeof seconds !== "number" || !origIsFinite(seconds)) {
           throw new origTypeError("wait expects a finite number of seconds");
@@ -1045,9 +1036,7 @@ export const SANDBOX_BOOTSTRAP = `
         const waitId = host.startWait(objectId, activeRoutineId, seconds);
         return trackWait(objectId, waitId);
       },
-    }.wait);
 
-    const behave = origFreeze({
       behave(routine) {
         if (typeof routine !== "function") {
           throw new origTypeError("behave expects a function");
@@ -1057,9 +1046,7 @@ export const SANDBOX_BOOTSTRAP = `
         entry.currentRoutineId = routineId;
         pendingRoutines.push({ objectId, routineId, routine });
       },
-    }.behave);
 
-    const log = origFreeze({
       log() {
         if (activeHasEnded || entry.removed) return;
         let text = "";
@@ -1071,17 +1058,17 @@ export const SANDBOX_BOOTSTRAP = `
         charge(text.length);
         host.log(objectId, text, stack);
       },
-    }.log);
+    });
 
     return {
       self: getHandle(objectId),
-      on,
-      send,
-      action,
-      refuse,
-      wait,
-      behave,
-      log,
+      on: scopeMethods.on,
+      send: scopeMethods.send,
+      action: scopeMethods.action,
+      refuse: scopeMethods.refuse,
+      wait: scopeMethods.wait,
+      behave: scopeMethods.behave,
+      log: scopeMethods.log,
     };
   }
 
