@@ -89,6 +89,12 @@ interface BackgroundHandle {
   readonly handle: SoundPlaybackHandle;
 }
 
+interface LastingObjectHandle {
+  readonly name: SoundName;
+  readonly handle: PositionalSoundHandle;
+  position: Position;
+}
+
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Meta"]);
 
 function isShortcutGesture(gesture: SoundGesture): boolean {
@@ -108,6 +114,7 @@ export function createSoundController<TSound>(
   void controllerOptions;
   const mountedSounds = new Map<string, TSound>();
   const started: StartedSound[] = [];
+  const lastingHandles = new Map<string, LastingObjectHandle>();
 
   let unlocked = false;
   let mounted = false;
@@ -117,6 +124,7 @@ export function createSoundController<TSound>(
   let backgroundSound: string | undefined;
   let backgroundHandle: BackgroundHandle | undefined;
   let listenerPosition: Position = { x: 0, y: 0, z: 0 };
+  let lastState: SimulationState | undefined;
 
   let removeUnlockListeners: (() => void) | undefined;
   let removeVisibilityListener: (() => void) | undefined;
@@ -140,10 +148,53 @@ export function createSoundController<TSound>(
   function startBackground(): void {
     if (!unlocked || !output || !backgroundSound || backgroundHandle) return;
     const sound = mountedSounds.get(backgroundSound);
-    if (!sound) return;
+    if (sound === undefined) return;
     const handle = output.playBackground(sound);
     backgroundHandle = { name: backgroundSound, handle };
     started.push({ name: backgroundSound, loop: true });
+  }
+
+  function stopLastingFor(objectId: string): void {
+    const existing = lastingHandles.get(objectId);
+    if (!existing) return;
+    existing.handle.stop();
+    lastingHandles.delete(objectId);
+  }
+
+  function syncLastingSounds(state: SimulationState): void {
+    const activeIds = new Set<string>();
+    for (const obj of state.objects) {
+      if (obj.sound === null) {
+        stopLastingFor(obj.id);
+        continue;
+      }
+      activeIds.add(obj.id);
+      const sound = mountedSounds.get(obj.sound);
+      if (!unlocked || !output) continue;
+
+      const existing = lastingHandles.get(obj.id);
+      if (existing && existing.name === obj.sound) {
+        existing.position = { ...obj.position };
+        existing.handle.setPosition(obj.position);
+        continue;
+      }
+      if (existing) stopLastingFor(obj.id);
+      if (sound === undefined) continue;
+
+      const position = { ...obj.position };
+      const handle = output.playLasting(sound, position);
+      lastingHandles.set(obj.id, { name: obj.sound, handle, position });
+      started.push({
+        name: obj.sound,
+        loop: true,
+        position,
+        object: obj.id,
+      });
+    }
+
+    for (const objectId of lastingHandles.keys()) {
+      if (!activeIds.has(objectId)) stopLastingFor(objectId);
+    }
   }
 
   function resumeIfActive(): void {
@@ -157,6 +208,7 @@ export function createSoundController<TSound>(
     unlocked = true;
     output = backend.createOutput(muted, listenerPosition);
     startBackground();
+    if (lastState) syncLastingSounds(lastState);
   }
 
   function onGesture(gesture: SoundGesture): void {
@@ -173,9 +225,13 @@ export function createSoundController<TSound>(
     mounted = false;
     backgroundHandle?.handle.stop();
     backgroundHandle = undefined;
+    for (const objectId of lastingHandles.keys()) {
+      stopLastingFor(objectId);
+    }
     started.length = 0;
     mountedSounds.clear();
     backgroundSound = undefined;
+    lastState = undefined;
   }
 
   removeUnlockListeners = backend.listenUnlock(onGesture);
@@ -196,6 +252,14 @@ export function createSoundController<TSound>(
       if (backgroundHandle) {
         list.push({ name: backgroundHandle.name, loop: true });
       }
+      for (const [objectId, handle] of lastingHandles) {
+        list.push({
+          name: handle.name,
+          loop: true,
+          position: { ...handle.position },
+          object: objectId,
+        });
+      }
       return list;
     },
     mount(options) {
@@ -213,6 +277,7 @@ export function createSoundController<TSound>(
     },
     update(state, events) {
       if (disposed || !mounted) return;
+      lastState = state;
       listenerPosition = { ...state.android.position };
       output?.setListenerPosition(listenerPosition);
 
@@ -232,6 +297,8 @@ export function createSoundController<TSound>(
           );
         }
       }
+
+      syncLastingSounds(state);
     },
     toggleMute() {
       if (disposed) return;

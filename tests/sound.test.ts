@@ -445,4 +445,142 @@ test("plays landing and sound Simulation Events at their world positions and upd
   expect(fake.loggedErrors).toEqual([]);
 });
 
+test("starts, moves, switches, and stops lasting object sounds as SimulationState changes and on unmount", () => {
+  const fake = createFakeSoundBackend();
+  const sound = createSoundController(fake.backend);
+  sound.mount({
+    sounds: new Map([
+      ["siren", "buf:siren"],
+      ["alarm-high", "buf:alarm-high"],
+    ]),
+  });
+
+  // Object sound present before unlock starts immediately once unlocked.
+  sound.update(
+    makeState({
+      step: 1,
+      objects: [
+        makeObject("beacon-1", {
+          position: { x: 2, y: 0, z: -1 },
+          sound: "siren",
+        }),
+      ],
+    }),
+    [],
+  );
+  expect(sound.active).toEqual([]);
+
+  fake.triggerGesture({ type: "pointer" });
+  const output = fake.outputs[0]!;
+  expect(output.lastings).toHaveLength(1);
+  expect(sound.active).toEqual([
+    {
+      name: "siren",
+      loop: true,
+      position: { x: 2, y: 0, z: -1 },
+      object: "beacon-1",
+    },
+  ]);
+
+  // Moving the object updates panner position without restarting the sound.
+  sound.update(
+    makeState({
+      step: 2,
+      objects: [
+        makeObject("beacon-1", {
+          position: { x: 4, y: 0, z: -3 },
+          sound: "siren",
+        }),
+      ],
+    }),
+    [],
+  );
+  expect(output.lastings).toHaveLength(1);
+  expect(output.lastings[0]!.positions).toEqual([
+    { x: 2, y: 0, z: -1 },
+    { x: 4, y: 0, z: -3 },
+  ]);
+  expect(sound.active).toEqual([
+    {
+      name: "siren",
+      loop: true,
+      position: { x: 4, y: 0, z: -3 },
+      object: "beacon-1",
+    },
+  ]);
+
+  // Switching to another sound stops the old handle and starts the new one.
+  sound.update(
+    makeState({
+      step: 3,
+      objects: [
+        makeObject("beacon-1", {
+          position: { x: 4, y: 0, z: -3 },
+          sound: "alarm-high",
+        }),
+      ],
+    }),
+    [],
+  );
+  expect(output.lastings[0]!.stopped).toBe(true);
+  expect(output.lastings).toHaveLength(2);
+  expect(output.lastings[1]!.stopped).toBe(false);
+  expect(sound.active).toEqual([
+    {
+      name: "alarm-high",
+      loop: true,
+      position: { x: 4, y: 0, z: -3 },
+      object: "beacon-1",
+    },
+  ]);
+
+  // Clearing obj.sound to null stops it.
+  sound.update(
+    makeState({
+      step: 4,
+      objects: [makeObject("beacon-1", { sound: null })],
+    }),
+    [],
+  );
+  expect(output.lastings[1]!.stopped).toBe(true);
+  expect(sound.active).toEqual([]);
+
+  // Removing an object from state stops its lasting sound.
+  sound.update(
+    makeState({
+      step: 5,
+      objects: [
+        makeObject("beacon-1", {
+          position: { x: 1, y: 0, z: 1 },
+          sound: "siren",
+        }),
+      ],
+    }),
+    [],
+  );
+  expect(output.lastings[2]!.stopped).toBe(false);
+  sound.update(makeState({ step: 6, objects: [] }), []);
+  expect(output.lastings[2]!.stopped).toBe(true);
+  expect(sound.active).toEqual([]);
+
+  // Unmounting stops active lasting sounds and clears lastState.
+  sound.update(
+    makeState({
+      step: 7,
+      objects: [
+        makeObject("beacon-1", {
+          position: { x: 1, y: 0, z: 1 },
+          sound: "siren",
+        }),
+      ],
+    }),
+    [],
+  );
+  expect(output.lastings[3]!.stopped).toBe(false);
+  sound.unmount();
+  expect(output.lastings[3]!.stopped).toBe(true);
+  expect(sound.active).toEqual([]);
+});
+
+
 
