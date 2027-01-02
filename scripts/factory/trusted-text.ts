@@ -17,7 +17,7 @@ import {
   type Actor,
   type TrustedAuthors,
 } from "./trusted-authors.ts";
-import { visibleBody, visibleTitle } from "./visible-text.ts";
+import { visibleBody, visibleTitle, type HiddenText } from "./visible-text.ts";
 
 /** A title or body at one point of its history. */
 type Version = { since: string; by: Actor; text: string | null };
@@ -276,8 +276,17 @@ function isTrustedParent(
   );
 }
 
-const asMarkdown = (title: string, body: string) =>
-  `# ${visibleTitle(title)}\n\n${body}\n`;
+/**
+ * A ticket as the agent of a build gets it, as Markdown. If GitHub may hide a part of it from the human
+ * who approves it, `hidden` says where: then no build may use it.
+ */
+export function readVisibleTicket(
+  title: string,
+  body: string,
+): { text: string; hidden?: HiddenText } {
+  const { text, ...rest } = visibleBody(body);
+  return { text: `# ${visibleTitle(title)}\n\n${text.trim()}\n`, ...rest };
+}
 
 export type TrustedText = {
   /** Why the run must not go on; one full sentence each. If there are any, ignore the texts. */
@@ -331,29 +340,28 @@ export async function readTrustedText(
   );
 
   /** Refuses a text if GitHub may hide a part of it from the human who approved it. */
-  const readBody = (body: string, name: string) => {
-    const { text, hidden } = visibleBody(body);
+  const accept = (
+    { text, hidden }: { text: string; hidden?: HiddenText },
+    name: string,
+  ) => {
     if (hidden)
       refusals.push(`Line ${hidden.line} of ${name} ${hidden.reason}.`);
-    return text.trim();
+    return text;
   };
   return {
     refusals,
     ticket: [
-      asMarkdown(issue.title, readBody(approvedBody, "the ticket's body")),
+      accept(readVisibleTicket(issue.title, approvedBody), "the ticket's body"),
       ...trustedComments.map(
         ({ createdAt, body }) =>
-          `\n## Comment from ${createdAt}\n\n${readBody(body, `the comment from ${createdAt}`)}\n`,
+          `\n## Comment from ${createdAt}\n\n${accept(visibleBody(body), `the comment from ${createdAt}`).trim()}\n`,
       ),
     ].join(""),
     ...(parent
       ? {
-          parent: asMarkdown(
-            parent.title,
-            readBody(
-              parent.body,
-              `the body of the parent ticket #${parent.number}`,
-            ),
+          parent: accept(
+            readVisibleTicket(parent.title, parent.body),
+            `the body of the parent ticket #${parent.number}`,
           ),
         }
       : {}),

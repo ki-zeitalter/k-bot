@@ -85,6 +85,13 @@ An [Architecture Scan](../GLOSSARY.md) looks for places where the architecture o
 3. **Read the comment on the ticket.** It lists the new findings, and what was left out and why. The ticket is then closed.
 4. **Triage the findings.** Each is a ticket of its own with the labels `architecture-finding` and `needs-triage`, and says how strong the scan rates it: `Strong` or `Worth exploring`. To have one built, read it, edit it if you like, and apply `factory:implement-mac` or `factory:implement`, as for any other ticket. To reject one, [close it as "not planned"](#rejecting-a-finding).
 
+Some findings also have the label `interactive-only`. It means that the factory cannot build this finding, and a run would refuse it. The ticket says why:
+
+- **It contradicts an ADR**, which the ticket names. Decide first whether to change the decision. If you do, change the ADR in a PR of your own, then remove the label to have the finding built.
+- **It needs a file from [What agents may not change](#what-agents-may-not-change).** Build it in an interactive session. The factory adds the label by itself if the finding lists such a file, even if the agent did not ask for it. If the finding only mentions the file and does not have to change it, remove the label.
+
+If a finding is too big for one run, its ticket describes only a first step that is useful by itself, and lists the later steps.
+
 The ticket of a scan follows the same rules as one that the Mac builds: you wrote and last edited it, you applied the label, and its text has not changed since. [The reasons to refuse a ticket](#tickets-that-are-not-ready) apply, too, except those about assets: a scan makes none, and ignores a line `Assets:`. An Architecture Finding cannot itself start a scan.
 
 | What happened                                                                    | Findings filed         | The scan's ticket                                              |
@@ -97,7 +104,14 @@ The ticket of a scan follows the same rules as one that the Mac builds: you wrot
 
 The label is removed in all cases, and a scan never tries again by itself. To repeat it, apply the label again.
 
-Findings that the agent itself rates as `Speculative` are never filed, whatever the agent says. If it reports more than three others, the factory files the first three in the agent's order, and the comment names the rest.
+The factory leaves out some findings, whatever the agent says. They do not count towards the three, and the comment names each with the reason:
+
+- **Speculative ones**: those that the agent itself rates as `Speculative`
+- **Text that a build would refuse**, such as [diagrams or hidden text](#whose-text-the-agent-reads)
+- **A line `Assets:`**, because it would let a build spend money
+- **One that came back, as the agent says, from a finding that was not done**, because a rejected or open one is never filed again
+
+If more than three others remain, the factory files the first three in the agent's order, and the comment names the rest.
 
 At most ten Architecture Findings can be open at the same time, whether they wait for you or are being built. With ten, a scan is refused before its agent starts. With fewer, it files no more than there is room for, counted again just before filing, and the comment names the rest. So build or reject some before you start the next scan.
 

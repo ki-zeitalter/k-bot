@@ -30,6 +30,10 @@ const finding = object({
   strength: { enum: ["Strong", "Worth exploring", "Speculative"] },
   /** The finding that was done and has come back; otherwise empty. */
   oldFinding: { type: "string", pattern: `^(${FINDING_NUMBER})?$` },
+  /** Why the factory cannot build it; empty if it can. */
+  interactiveOnly: texts,
+  /** What remains if the finding is only a first step; empty if it is complete. */
+  laterSteps: texts,
 });
 
 /** An ADR that the code owner could write, because several rejections share a reason. */

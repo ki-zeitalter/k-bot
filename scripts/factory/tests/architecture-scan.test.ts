@@ -15,12 +15,7 @@ import {
   TRIGGER_LABEL,
   TRUSTED_AUTHOR,
 } from "./support/github.ts";
-import {
-  addTicket,
-  finding,
-  scan,
-  type ScanOptions,
-} from "./support/scanning.ts";
+import { addTicket, finding, scan, type Options } from "./support/scanning.ts";
 import { startWatching } from "./support/watching.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -110,7 +105,7 @@ test("at most three findings are filed, in the agent's order and never speculati
   expect(closedAs).toBe("completed");
 });
 
-test.each<[string, ScanOptions, string, string]>([
+test.each<[string, Options, string, string]>([
   [
     "uses up the quota",
     { ending: "quota reached" },
@@ -185,7 +180,7 @@ test("if GitHub refuses a finding, the comment names those already filed", async
   expect(factory.github.labels.get(30)).toEqual(["ready-for-human"]);
 });
 
-test.each<[string, ScanOptions, string]>([
+test.each<[string, Options, string]>([
   [
     "was written by somebody else",
     { ticket: { author: "stranger" } },

@@ -1,4 +1,4 @@
-// Lets the program on the Mac run an Architecture Scan, from the label to the end.
+// A whole Architecture Scan on the code owner's Mac, with findings that a test chooses.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
@@ -28,6 +28,8 @@ export const finding = (
   tests: "Through the Mission runner.",
   strength: "Strong",
   oldFinding: "",
+  interactiveOnly: [],
+  laterSteps: [],
   ...more,
 });
 
@@ -47,7 +49,7 @@ export function addTicket(
   factory.github.labels.set(number, ["ready-for-human", label]);
 }
 
-export type ScanOptions = {
+export type Options = {
   ticket?: Partial<Ticket>;
   labels?: string[];
   scan?: Partial<ScanResult>;
@@ -58,7 +60,7 @@ export type ScanOptions = {
 };
 
 /** Lets the program work until ticket 30 has lost its label. */
-export async function scan(options: ScanOptions = {}) {
+export async function scan(options: Options = {}) {
   const factory = await createFactory();
   const { github } = factory;
   const result = {

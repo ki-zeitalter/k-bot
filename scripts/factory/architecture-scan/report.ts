@@ -1,5 +1,6 @@
 // The texts of an Architecture Scan on GitHub. The factory's own statements come first, so that nothing in
 // the agent's text can hide them.
+import { INTERACTIVE_LABEL } from "../actions.ts";
 import {
   agentCode,
   agentItem,
@@ -11,6 +12,7 @@ import { describeRetry } from "../report.ts";
 import type { Stopped } from "../run-files.ts";
 import type { RunSource } from "../run-source.ts";
 import { listSection, writtenBy } from "../work-text.ts";
+import type { ProtectedFile } from "./buildable.ts";
 import type { AdrSuggestion, Finding } from "./result.ts";
 
 /** Something the scan does not propose, with the reason of the factory or the agent. */
@@ -19,10 +21,30 @@ export type LeftOut = { title: string; reason: string };
 const section = (heading: string, text: string) =>
   `## ${heading}\n\n${agentMarkdown(text)}`;
 
+/** Why the finding has the label `interactive-only`, or nothing if it has not. */
+const describeInteractive = (
+  { interactiveOnly }: Finding,
+  protectedFiles: ProtectedFile[],
+) =>
+  listSection(
+    `**The factory cannot build this finding**, so it has the label \`${INTERACTIVE_LABEL}\`:`,
+    [
+      ...protectedFiles.map(
+        ({ file, protection }) =>
+          `- The factory's agents may not change ${agentCode(file)} (${protection}).`,
+      ),
+      ...interactiveOnly.map(agentItem),
+    ],
+  );
+
 /** The ticket for a finding. Its scan is a plain link, because a parent would be read as its spec. */
 export function describeFinding(
   finding: Finding,
-  { scan, source }: { scan: number; source: RunSource },
+  {
+    scan,
+    source,
+    protectedFiles,
+  }: { scan: number; source: RunSource; protectedFiles: ProtectedFile[] },
 ): { title: string; body: string } {
   const sections = [
     `Found by the Architecture Scan #${scan}. ${writtenBy(source, "scan")}`,
@@ -32,6 +54,7 @@ export function describeFinding(
           `This friction was removed before and came back: ${finding.oldFinding}`,
         ]
       : []),
+    ...describeInteractive(finding, protectedFiles),
     `## Files\n\n${finding.files.map((file) => `- ${agentCode(file)}`).join("\n")}`,
     section("Problem", finding.problem),
     section("Solution", finding.solution),
@@ -40,6 +63,10 @@ export function describeFinding(
     section("After", finding.after),
     `## Acceptance criteria\n\n${finding.acceptanceCriteria.map((text) => agentItem(`[ ] ${text.trim()}`)).join("\n")}`,
     section("How to test it", finding.tests),
+    ...listSection(
+      "## Later steps\n\nThis ticket is only a first step. Not part of it, and left for other tickets:",
+      finding.laterSteps.map(agentItem),
+    ),
   ];
   return {
     title: agentTitle(finding.title),

@@ -1,11 +1,12 @@
 // What publish does only for an Architecture Scan: it decides which findings become tickets, and reports
 // on the scan's ticket. The limits are enforced here and not by the agent, which could be manipulated.
-import { FINDING_LABEL } from "../actions.ts";
+import { FINDING_LABEL, INTERACTIVE_LABEL } from "../actions.ts";
 import { connectToGitHub } from "../github.ts";
 import type { NewTicket, Outgoing } from "../outgoing.ts";
 import { readScanRun, type Run, type ScanRun } from "../run-files.ts";
 import type { PublishPart } from "../run-kind.ts";
 import { runSource } from "../run-source.ts";
+import { findProtectedFiles, findTextObstacle } from "./buildable.ts";
 import {
   countOpen,
   findRepeat,
@@ -27,10 +28,13 @@ const MAX_FINDINGS = 3;
 type Selection = { newTickets: NewTicket[]; leftOut: LeftOut[] };
 
 /** Why a finding does not become a ticket, whatever there is room for; one full sentence. */
-function findObstacle({ strength }: Finding): string | undefined {
+function findObstacle(
+  { strength }: Finding,
+  ticket: { title: string; body: string },
+): string | undefined {
   return strength === "Speculative"
     ? "The agent rated it as `Speculative`, and such findings are never filed."
-    : undefined;
+    : findTextObstacle(ticket);
 }
 
 /** Why no more findings become tickets, if one of the limits is reached. */
@@ -50,15 +54,27 @@ function select(
   const open = countOpen(states);
   const selection: Selection = { newTickets: [], leftOut: [] };
   for (const finding of findings) {
+    const protectedFiles = findProtectedFiles(finding.files);
+    const isInteractive =
+      protectedFiles.length > 0 || finding.interactiveOnly.length > 0;
+    const ticket = describeFinding(finding, {
+      scan,
+      source: runSource(),
+      protectedFiles,
+    });
     const reason =
-      findObstacle(finding) ??
+      findObstacle(finding, ticket) ??
       findRepeat(finding, states) ??
       findLimit(selection.newTickets.length, open);
     if (reason) selection.leftOut.push({ title: finding.title, reason });
     else
       selection.newTickets.push({
-        ...describeFinding(finding, { scan, source: runSource() }),
-        labels: [FINDING_LABEL, "needs-triage"],
+        ...ticket,
+        labels: [
+          FINDING_LABEL,
+          "needs-triage",
+          ...(isInteractive ? [INTERACTIVE_LABEL] : []),
+        ],
       });
   }
   selection.leftOut.push(...leftOut);
