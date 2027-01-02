@@ -6,6 +6,9 @@ export const READ_TOKEN = "read-only-token";
 export const APP_TOKEN = "app-token";
 
 export const TRUSTED_AUTHOR = "code-owner";
+/** The factory's own App. */
+export const APP = "k-bot-factory[bot]";
+export const FINDING_LABEL = "architecture-finding";
 export const TRIGGER_LABEL = "factory:implement";
 export const MAC_LABEL = "factory:implement-mac";
 

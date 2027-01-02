@@ -143,11 +143,13 @@ On GitHub, a run ends after 75 minutes at the latest. The agent stage is stopped
 
 The accounts in `scripts/factory/trusted-authors.json` on `main` are the trusted authors. Only they can start or re-run a run; for anyone else, a run on GitHub ends with a note in its log and leaves the label on the ticket, and the Mac refuses the ticket.
 
-The agent gets only text that a trusted author wrote and last edited:
+The agent gets only text that a trusted author wrote and last edited, with the exception below:
 
 - **The ticket**, as it was when it was labelled. If somebody else wrote it, or last changed its title or body, the run refuses it.
 - **Comments** from before the label. All others are left out, including those edited after the label.
 - **The parent's title and body.** If it was edited after the label or by somebody else, the run refuses the ticket.
+
+There is one exception: **an [Architecture Finding](../GLOSSARY.md)**, a ticket that the factory's own App wrote and that has the label `architecture-finding`. You can apply either label to it, or build it with the command. Its title and body count as trusted if only the App and trusted authors ever edited them. If anyone else did, the run refuses it, even if you edited it again later; copy what you want to keep into a ticket of your own. All other rules stay, so a trusted author has to apply the label. Other tickets by the App, all its comments, and a finding as the parent of another ticket are not trusted.
 
 The agent sees only what you see when you read the ticket on GitHub:
 
@@ -195,7 +197,7 @@ The agent reads text and runs code that could be manipulated, so the factory doe
 
 - **A sealed-off container.** The agent sees only its copy of the repo and reaches only the hosts it needs. It has no access to GitHub.
 - **Credentials out of reach.** With the API, only the relay has Gemini's key. On the Mac, only `agy` can read the Google login, not the commands it runs. Only the asset relay has the fal.ai key. Everything that would be published is searched for them.
-- **Text by trusted people only**, in the version that was approved.
+- **Text by trusted people only**, in the version that was approved. The one exception is an [Architecture Finding](#whose-text-the-agent-reads), which the factory wrote and you labelled.
 - **Its own guardrails are out of bounds.** The agent cannot change the factory, the checks or the instructions for agents.
 - **An App with few rights.** It can write only branches under `factory/`, and `main` needs your approval.
 
