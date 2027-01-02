@@ -5,7 +5,6 @@ import { collectUsedAssets, readMission } from "./mission-files/index.ts";
 import { createMissionRunner } from "./mission-runner/index.ts";
 import { builtInMissions, type BuiltInMission } from "./missions/index.ts";
 import { loadBrowserQuickJsWasm } from "./object-code/browser-wasm.ts";
-import { createObjectCodeRunner } from "./object-code/index.ts";
 import { mountPageUi, type PageView } from "./page/index.ts";
 import {
   createRendering,
@@ -32,7 +31,6 @@ interface ActiveMission {
   readonly models: ReadonlyMap<string, LoadedModel>;
   readonly sounds: ReadonlyMap<string, AudioBuffer>;
   readonly failedSounds: ReadonlySet<string>;
-  readonly wasm: WebAssembly.Module;
 }
 
 const foundCanvas = document.querySelector("canvas");
@@ -193,21 +191,15 @@ function frame(now: number) {
 
 async function beginRun(loaded: ActiveMission, seed: number | undefined) {
   const token = activeLoad;
-  const codeRunner = await createObjectCodeRunner(loaded.wasm);
-  if (token !== activeLoad) {
-    codeRunner.dispose();
-    return;
-  }
+  const started = await runner.start(loaded.mission, {
+    seed,
+    initialLog: loaded.loadLog,
+  });
+  if (!started || token !== activeLoad) return;
 
   stopLoop();
   clock.reset();
   runtimeLog = [];
-  // Passing a pre-created codeRunner lets runner.start initialize synchronously before returning.
-  void runner.start(loaded.mission, {
-    seed,
-    initialLog: loaded.loadLog,
-    codeRunner,
-  });
   logMistakes(loaded.warnings);
   logMistakes(runner.log.slice(loaded.loadLog.length));
 
@@ -259,10 +251,9 @@ async function startMission(
   syncInput();
 
   const used = collectUsedAssets(mission, assetCatalog);
-  const [loadedModels, loadedSounds, wasm] = await Promise.all([
+  const [loadedModels, loadedSounds] = await Promise.all([
     loadMissionModels(used.models, assetCatalog),
     loadMissionSounds(used.sounds, assetCatalog),
-    loadBrowserQuickJsWasm(),
   ]);
   if (token !== activeLoad) return;
 
@@ -273,7 +264,6 @@ async function startMission(
     models: loadedModels.models,
     sounds: loadedSounds.sounds,
     failedSounds: loadedSounds.failed,
-    wasm,
   };
   await beginRun(activeMission, seed);
 }

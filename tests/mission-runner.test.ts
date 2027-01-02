@@ -4904,3 +4904,133 @@ test("the built-in Alarm beacon Mission clicks, flashes, sounds the siren, and t
     runner.log.filter((e) => e.kind === "code").map((e) => e.text),
   ).toEqual(["Switch clicked", "Alarm started", "Alarm stopped"]);
 });
+
+function createDeferredWasmLoader() {
+  const pending: ((wasm: Buffer) => void)[] = [];
+  const load = () =>
+    new Promise<Buffer>((resolve) => {
+      pending.push(resolve);
+    });
+  return {
+    load,
+    resolve(index: number) {
+      const resolver = pending[index];
+      if (!resolver) throw new Error(`No deferred wasm load at index ${index}`);
+      resolver(quickjsWasm);
+    },
+  };
+}
+
+test("MissionRunner.start keeps the running Simulation intact until the new interpreter is ready, and supersedes overlapping starts", async () => {
+  const wasm = createDeferredWasmLoader();
+  const runner = createMissionRunner({ wasm: wasm.load });
+  activeRunners.push(runner);
+
+  const firstMission = makeMission({ androidPosition: { x: 0, y: 0, z: 0 } });
+  const secondMission = makeMission({ androidPosition: { x: 3, y: 0, z: 0 } });
+  const thirdMission = makeMission({ androidPosition: { x: -4, y: 0, z: 0 } });
+
+  const firstStart = runner.start(firstMission, { seed: 10 });
+  wasm.resolve(0);
+  expect(await firstStart).toBe(true);
+  advance(runner, 10, RIGHT);
+  const stepBeforeRestart = runner.state.step;
+  const xBeforeRestart = runner.state.android.position.x;
+
+  // Start second, then supersede with third before either WASM load completes.
+  const secondStart = runner.start(secondMission, { seed: 20 });
+  const thirdStart = runner.start(thirdMission, { seed: 30 });
+
+  // First Simulation remains intact and steppable while the new interpreter prepares.
+  expect(runner.running).toBe(true);
+  expect(runner.mission).toBe(firstMission);
+  expect(runner.seed).toBe(10);
+  expect(runner.state.step).toBe(stepBeforeRestart);
+  runner.step(RIGHT);
+  expect(runner.state.step).toBe(stepBeforeRestart + 1);
+  expect(runner.state.android.position.x).toBeGreaterThan(xBeforeRestart);
+
+  // Superseded start resolves first: returns false and leaves the first Simulation intact.
+  wasm.resolve(1);
+  expect(await secondStart).toBe(false);
+  expect(runner.mission).toBe(firstMission);
+  expect(runner.seed).toBe(10);
+
+  // Latest start resolves: returns true and swaps in the third Mission cleanly.
+  wasm.resolve(2);
+  expect(await thirdStart).toBe(true);
+  expect(runner.mission).toBe(thirdMission);
+  expect(runner.seed).toBe(30);
+  expect(runner.state.step).toBe(0);
+  expect(runner.state.android.position).toEqual({ x: -4, y: 0, z: 0 });
+
+  // Reverse resolution order: newer start finishes before an older superseded start.
+  const fourthStart = runner.start(firstMission, { seed: 40 });
+  const fifthStart = runner.start(secondMission, { seed: 50 });
+  wasm.resolve(4);
+  expect(await fifthStart).toBe(true);
+  expect(runner.mission).toBe(secondMission);
+  expect(runner.seed).toBe(50);
+
+  wasm.resolve(3);
+  expect(await fourthStart).toBe(false);
+  expect(runner.mission).toBe(secondMission);
+  expect(runner.seed).toBe(50);
+});
+
+test("MissionRunner.stop during an in-flight start cancels it without leaving stale state", async () => {
+  const wasm = createDeferredWasmLoader();
+  const runner = createMissionRunner({ wasm: wasm.load });
+  activeRunners.push(runner);
+
+  const firstMission = makeMission();
+  const secondMission = makeMission({ androidPosition: { x: 2, y: 0, z: 0 } });
+
+  const firstStart = runner.start(firstMission, { seed: 1 });
+  wasm.resolve(0);
+  expect(await firstStart).toBe(true);
+
+  const pendingStart = runner.start(secondMission, { seed: 2 });
+  runner.stop();
+  expect(runner.running).toBe(false);
+  expect(runner.mission).toBeNull();
+  expect(runner.seed).toBeNull();
+  expect(runner.log).toEqual([]);
+
+  wasm.resolve(1);
+  expect(await pendingStart).toBe(false);
+  expect(runner.running).toBe(false);
+  expect(runner.mission).toBeNull();
+  expect(runner.seed).toBeNull();
+  expect(runner.log).toEqual([]);
+});
+
+test("MissionRunner.start cleans up and leaves no stale state if createSimulation throws", async () => {
+  const runner = createMissionRunner({ wasm: quickjsWasm });
+  activeRunners.push(runner);
+
+  const validMission = makeMission({ androidPosition: { x: 1, y: 0, z: 0 } });
+  const invalidMission: Mission = { ...validMission, objects: [] };
+
+  // Failure when idle leaves runner cleanly stopped with no stale mission, seed, or log.
+  await expect(runner.start(invalidMission, { seed: 77 })).rejects.toThrow(
+    /android/i,
+  );
+  expect(runner.running).toBe(false);
+  expect(runner.mission).toBeNull();
+  expect(runner.seed).toBeNull();
+  expect(runner.log).toEqual([]);
+
+  // Failure while another Mission is running keeps the active Simulation intact.
+  expect(await runner.start(validMission, { seed: 88 })).toBe(true);
+  advance(runner, 5, RIGHT);
+  const previousState = runner.state;
+
+  await expect(runner.start(invalidMission, { seed: 99 })).rejects.toThrow(
+    /android/i,
+  );
+  expect(runner.running).toBe(true);
+  expect(runner.mission).toBe(validMission);
+  expect(runner.seed).toBe(88);
+  expect(runner.state).toEqual(previousState);
+});

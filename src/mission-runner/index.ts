@@ -23,8 +23,6 @@ export interface StartMissionOptions {
   readonly seed?: number;
   /** Entries recorded while opening or loading the Mission. */
   readonly initialLog?: readonly LogEntry[];
-  /** Optional pre-created Object Code runner to start synchronously without awaiting WASM setup. */
-  readonly codeRunner?: ObjectCodeRunner;
 }
 
 export interface StepResult {
@@ -45,7 +43,11 @@ export interface MissionRunner {
   readonly state: SimulationState;
   /** All log entries recorded during the current run. */
   readonly log: readonly LogEntry[];
-  start(mission: Mission, options?: StartMissionOptions): Promise<void>;
+  /**
+   * Prepares the new Mission and swaps it in atomically once ready.
+   * Resolves to true when this start took effect, or false if a later start or stop superseded it.
+   */
+  start(mission: Mission, options?: StartMissionOptions): Promise<boolean>;
   stop(): void;
   step(input: SimulationInput): StepResult;
 }
@@ -94,14 +96,13 @@ export function createMissionRunner(
       return log.slice();
     },
     async start(nextMission, options) {
-      stop();
-      const token = startToken;
-      let codeRunner = options?.codeRunner;
-      if (!codeRunner && runnerOptions.wasm) {
+      const token = ++startToken;
+      let codeRunner: ObjectCodeRunner | undefined;
+      if (runnerOptions.wasm) {
         codeRunner = await createObjectCodeRunner(runnerOptions.wasm);
         if (token !== startToken) {
           codeRunner.dispose();
-          return;
+          return false;
         }
       }
 
@@ -109,10 +110,19 @@ export function createMissionRunner(
         options?.seed !== undefined
           ? options.seed >>> 0
           : generateSeed(lastSeed);
+      let nextSimulation: Simulation;
+      try {
+        nextSimulation = createSimulation(nextMission, chosenSeed, codeRunner);
+      } catch (error) {
+        codeRunner?.dispose();
+        throw error;
+      }
+
+      simulation?.dispose();
+      simulation = nextSimulation;
       mission = nextMission;
       seed = chosenSeed;
       lastSeed = chosenSeed;
-      simulation = createSimulation(nextMission, chosenSeed, codeRunner);
       log = [
         ...(options?.initialLog ?? []),
         {
@@ -120,8 +130,9 @@ export function createMissionRunner(
           kind: "info",
           text: `Started Mission "${nextMission.title}" (seed: ${chosenSeed})`,
         },
-        ...simulation.initialLog,
+        ...nextSimulation.initialLog,
       ];
+      return true;
     },
     stop,
     step(input) {
