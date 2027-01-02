@@ -155,10 +155,10 @@ function makeCustomMission(overrides: Record<string, unknown> = {}) {
 /** Reads the RGBA bytes of the next drawn WebGL frame. */
 async function readCanvasPixels(
   page: Page,
-): Promise<{ width: number; height: number; data: number[] }> {
-  return page.evaluate(
+): Promise<{ width: number; height: number; data: Uint8Array }> {
+  const { width, height, base64 } = await page.evaluate(
     () =>
-      new Promise<{ width: number; height: number; data: number[] }>(
+      new Promise<{ width: number; height: number; base64: string }>(
         (resolve) => {
           // WebGL pixels can only be read in the same frame, after the app has drawn it.
           requestAnimationFrame(() => {
@@ -172,19 +172,25 @@ async function readCanvasPixels(
               copy.width,
               copy.height,
             );
+            // As an array of numbers, a 640x480 picture takes Playwright about a second to hand over.
+            let binary = "";
+            for (let i = 0; i < data.length; i += 0x8000) {
+              binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
+            }
             resolve({
               width: copy.width,
               height: copy.height,
-              data: Array.from(data),
+              base64: btoa(binary),
             });
           });
         },
       ),
   );
+  return { width, height, data: Buffer.from(base64, "base64") };
 }
 
 /** Counts conspicuous magenta placeholder pixels in an RGBA frame. */
-function countMagentaPixels(pixels: readonly number[]): number {
+function countMagentaPixels(pixels: ArrayLike<number>): number {
   let count = 0;
   for (let i = 0; i < pixels.length; i += 4) {
     const r = pixels[i] ?? 0;
@@ -195,7 +201,7 @@ function countMagentaPixels(pixels: readonly number[]): number {
   return count;
 }
 
-function isCyanPixel(data: readonly number[], index: number): boolean {
+function isCyanPixel(data: ArrayLike<number>, index: number): boolean {
   const r = data[index] ?? 0;
   const g = data[index + 1] ?? 0;
   const b = data[index + 2] ?? 0;
@@ -204,7 +210,7 @@ function isCyanPixel(data: readonly number[], index: number): boolean {
 
 /** Counts bright cyan pixels within a small square around a CSS-pixel screen position. */
 function countCyanNear(
-  frame: { width: number; height: number; data: readonly number[] },
+  frame: { width: number; height: number; data: ArrayLike<number> },
   point: { x: number; y: number },
   dpr: number,
   radius = 8,
@@ -226,7 +232,7 @@ function countCyanNear(
 
 /** Middle of the cyan pixels around a point, in pixels of the frame. */
 function middleOfCyan(
-  frame: { width: number; height: number; data: readonly number[] },
+  frame: { width: number; height: number; data: ArrayLike<number> },
   point: { x: number; y: number },
   radius: number,
 ): { x: number; y: number } {
@@ -248,8 +254,8 @@ function middleOfCyan(
 
 /** Counts pixels whose RGB values differ between two frames of the same size. */
 function countDifferentPixels(
-  first: readonly number[],
-  second: readonly number[],
+  first: ArrayLike<number>,
+  second: ArrayLike<number>,
 ): number {
   let count = 0;
   for (let i = 0; i < first.length; i += 4) {
@@ -2561,7 +2567,7 @@ test("shows Failed with the reason in real time, stands still, and clears the re
 
 /** Averages RGB channels within a square around a CSS-pixel screen position. */
 function averageRgbNear(
-  frame: { width: number; height: number; data: readonly number[] },
+  frame: { width: number; height: number; data: ArrayLike<number> },
   point: { x: number; y: number },
   dpr: number,
   radius = 18,
