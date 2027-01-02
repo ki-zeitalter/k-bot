@@ -14,6 +14,7 @@ import {
   createPlaceholderBox,
   disposeObjectGraph,
   loadMissionModels,
+  loadMissionTextures,
   loadModel,
 } from "../src/rendering/assets.ts";
 
@@ -274,4 +275,33 @@ test("disposeObjectGraph frees placeholder BoxGeometry and MeshStandardMaterial 
   });
   disposeObjectGraph(unbound);
   expect(unboundGeometryDisposed).toBe(1);
+});
+
+test("loadMissionTextures omits missing and non-image textures while logging errors", async () => {
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const catalog = new Map<string, AssetEntry>([
+    [
+      "landing",
+      {
+        name: "landing",
+        kind: "sound",
+        url: "https://assets.invalid/landing.mp3",
+      },
+    ],
+  ]);
+
+  const result = await loadMissionTextures(
+    ["no-such-texture", "landing", "no-such-texture"],
+    catalog,
+  );
+
+  expect(result.textures.size).toBe(0);
+  expect(result.log).toHaveLength(2);
+  expect(result.log.every((entry) => entry.kind === "error")).toBe(true);
+  expect(
+    result.log.some((entry) => entry.text.includes("no-such-texture")),
+  ).toBe(true);
+  expect(result.log.some((entry) => entry.text.includes("landing"))).toBe(true);
+  expect(consoleError).toHaveBeenCalledTimes(2);
+  result.dispose();
 });

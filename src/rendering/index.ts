@@ -1,8 +1,18 @@
-import { Group, SkinnedMesh, Vector3, type Object3D } from "three";
+import {
+  Group,
+  SkinnedMesh,
+  Vector3,
+  type Object3D,
+  type Texture,
+} from "three";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import {
+  DEFAULT_FLOOR_TYPE_ID,
+  DEFAULT_MISSION_LIGHT,
   lerpPosition,
   type Direction,
+  type MissionFloor,
+  type MissionLight,
   type ObjectState,
   type PartState,
   type Position,
@@ -16,6 +26,7 @@ import {
   type ClipName,
 } from "./character-animation.ts";
 import { disposeObjectGraph } from "./dispose.ts";
+import { createMissionFloor, type BuiltMissionFloor } from "./floor.ts";
 import { createGameCamera, VIEW_HEIGHT } from "./game-camera.ts";
 import type { Interpolation } from "./interpolation.ts";
 import { buildLuminanceMask } from "./luminance-mask.ts";
@@ -33,8 +44,10 @@ import { toScreen } from "./screen-position.ts";
 
 export {
   loadMissionModels,
+  loadMissionTextures,
   loadModel,
   type LoadedMissionModels,
+  type LoadedMissionTextures,
   type LoadedModel,
 } from "./assets.ts";
 export { createGameCamera, VIEW_HEIGHT } from "./game-camera.ts";
@@ -84,9 +97,19 @@ export interface RenderingOptions {
   readonly viewport?: ViewportAdapter;
 }
 
+export interface RenderingMountOptions {
+  readonly floor?: MissionFloor;
+  readonly light?: MissionLight;
+  readonly textures?: ReadonlyMap<string, Texture>;
+}
+
 export interface Rendering {
-  /** Builds the 3D scene for a Mission's objects and Parts, replacing any previous Mission. */
-  mount(state: SimulationState, models: ReadonlyMap<string, LoadedModel>): void;
+  /** Builds the 3D scene for a Mission's floor, light, objects and Parts, replacing any previous Mission. */
+  mount(
+    state: SimulationState,
+    models: ReadonlyMap<string, LoadedModel>,
+    options?: RenderingMountOptions,
+  ): void;
   /** Removes the current Mission's objects from the scene. */
   unmount(): void;
   /** Sets the logical viewport size in CSS pixels for both drawing and `toScreen`. */
@@ -317,11 +340,17 @@ function createContainerViewportAdapter(
   };
 }
 
+const DEFAULT_FLOOR: MissionFloor = {
+  type: DEFAULT_FLOOR_TYPE_ID,
+  tiles: [],
+};
+const EMPTY_TEXTURES: ReadonlyMap<string, Texture> = new Map();
+
 export function createRendering(
   canvas: HTMLCanvasElement,
   options: RenderingOptions = {},
 ): Rendering {
-  const night = createNightView(canvas, { lamps: false });
+  const night = createNightView(canvas, { lamps: false, defaultFloor: false });
   const gameCamera = createGameCamera();
   const hasCustomViewport = options.viewport !== undefined;
   const updateCanvasStyle = options.container !== canvas;
@@ -332,6 +361,7 @@ export function createRendering(
       : createWindowViewportAdapter());
 
   let missionRoot: Group | undefined;
+  let missionFloor: BuiltMissionFloor | undefined;
   let lightSystem: PartLightSystem | undefined;
   let animation: CharacterAnimation | undefined;
   const objectNodes = new Map<string, ObjectNodes>();
@@ -392,19 +422,31 @@ export function createRendering(
     objectNodes.clear();
     lightSystem?.dispose();
     lightSystem = undefined;
+    missionFloor?.dispose();
+    missionFloor = undefined;
     missionRoot?.removeFromParent();
     missionRoot = undefined;
+    night.setLight(DEFAULT_MISSION_LIGHT);
   }
 
   function mount(
     state: SimulationState,
     models: ReadonlyMap<string, LoadedModel>,
+    mountOptions?: RenderingMountOptions,
   ) {
     if (disposed) return;
     unmount();
     night.setGround(state.bounds);
+    night.setLight(mountOptions?.light ?? DEFAULT_MISSION_LIGHT);
 
     const root = new Group();
+    const builtFloor = createMissionFloor(
+      state.bounds,
+      mountOptions?.floor ?? DEFAULT_FLOOR,
+      mountOptions?.textures ?? EMPTY_TEXTURES,
+    );
+    root.add(builtFloor.group);
+
     const system = createPartLightSystem(root, {
       createLuminanceMask: buildLuminanceMask,
     });
@@ -415,6 +457,7 @@ export function createRendering(
       if (built.animation) animation = built.animation;
     }
 
+    missionFloor = builtFloor;
     lightSystem = system;
     missionRoot = root;
     night.scene.add(root);
