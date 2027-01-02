@@ -5255,11 +5255,17 @@ test("Object.keys(self) on an Object Instance with no own Properties matches OBJ
     (item) => item.kind === "event" && item.name === "interface-keys",
   );
   expect(keysEvent).toBeDefined();
-  const keys =
+  const rawKeys =
     keysEvent?.kind === "event" ? keysEvent.values["keys"] : undefined;
-  expect(Array.isArray(keys)).toBe(true);
-  expect([...(Array.isArray(keys) ? keys : [])].sort()).toEqual(
-    [...OBJECT_INTERFACE_NAMES].sort(),
+  expect(Array.isArray(rawKeys)).toBe(true);
+  const reportedKeys = Array.isArray(rawKeys)
+    ? rawKeys.filter((k): k is string => typeof k === "string")
+    : [];
+  expect(reportedKeys).toHaveLength(
+    Array.isArray(rawKeys) ? rawKeys.length : -1,
+  );
+  expect(reportedKeys.toSorted()).toEqual(
+    [...OBJECT_INTERFACE_NAMES].toSorted(),
   );
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
