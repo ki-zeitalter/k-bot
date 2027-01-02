@@ -8,7 +8,7 @@ import {
 } from "three";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import type { AssetEntry } from "../asset-catalog/index.ts";
+import type { AssetEntry } from "../asset-catalog/types.ts";
 import type { LogEntry } from "../simulation/index.ts";
 
 const PLACEHOLDER_WIDTH = 0.8;
@@ -42,12 +42,11 @@ export function createPlaceholderBox(): Object3D {
   return placeholder;
 }
 
-/** A model that fails to load becomes a conspicuous box, with an error in the console. */
-export async function loadModel(
+async function tryLoadModel(
   url: string,
   name: string,
   onError?: (message: string) => void,
-): Promise<LoadedModel> {
+): Promise<LoadedModel | undefined> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   try {
     const { scene, animations } = await loader.loadAsync(url);
@@ -62,8 +61,22 @@ export async function loadModel(
     const message = `Failed to load model "${name}" from ${url}`;
     console.error(`${message}:`, error);
     onError?.(message);
-    return { object: createPlaceholderBox(), clips: [] };
+    return undefined;
   }
+}
+
+/** A model that fails to load becomes a conspicuous box, with an error in the console. */
+export async function loadModel(
+  url: string,
+  name: string,
+  onError?: (message: string) => void,
+): Promise<LoadedModel> {
+  return (
+    (await tryLoadModel(url, name, onError)) ?? {
+      object: createPlaceholderBox(),
+      clips: [],
+    }
+  );
 }
 
 /** Loads only the model Assets used by a Mission from the Asset catalog. */
@@ -72,21 +85,22 @@ export async function loadMissionModels(
   catalog: ReadonlyMap<string, AssetEntry>,
 ): Promise<LoadedMissionModels> {
   const uniqueNames = [...new Set(names)];
+  const models = new Map<string, LoadedModel>();
   const log: LogEntry[] = [];
-  const entries = await Promise.all(
-    uniqueNames.map(async (name): Promise<[string, LoadedModel]> => {
+  await Promise.all(
+    uniqueNames.map(async (name) => {
       const asset = catalog.get(name);
       if (asset?.kind !== "model") {
         const message = `Failed to load model "${name}": not found in asset catalog`;
         console.error(message);
         log.push({ step: 0, kind: "error", text: message });
-        return [name, { object: createPlaceholderBox(), clips: [] }];
+        return;
       }
-      const model = await loadModel(asset.url, name, (message) => {
+      const model = await tryLoadModel(asset.url, name, (message) => {
         log.push({ step: 0, kind: "error", text: message });
       });
-      return [name, model];
+      if (model) models.set(name, model);
     }),
   );
-  return { models: new Map(entries), log };
+  return { models, log };
 }
