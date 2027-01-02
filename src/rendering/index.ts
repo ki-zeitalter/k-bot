@@ -338,9 +338,7 @@ export function createRendering(
   const focusVector = new Vector3();
   let viewportWidth = 1;
   let viewportHeight = 1;
-  let viewportPixelRatio = 0;
-  let viewportUpdateStyle = true;
-  let hasViewportSize = false;
+  let lastSizeKey = "";
   let disposed = false;
 
   function applyViewportSize(
@@ -349,21 +347,11 @@ export function createRendering(
     updateStyle: boolean,
   ) {
     if (disposed || width <= 0 || height <= 0) return;
-    const pixelRatio = window.devicePixelRatio;
-    if (
-      hasViewportSize &&
-      width === viewportWidth &&
-      height === viewportHeight &&
-      pixelRatio === viewportPixelRatio &&
-      updateStyle === viewportUpdateStyle
-    ) {
-      return;
-    }
-    hasViewportSize = true;
+    const sizeKey = `${width}x${height}@${window.devicePixelRatio}:${updateStyle}`;
+    if (sizeKey === lastSizeKey) return;
+    lastSizeKey = sizeKey;
     viewportWidth = width;
     viewportHeight = height;
-    viewportPixelRatio = pixelRatio;
-    viewportUpdateStyle = updateStyle;
     night.setSize(width, height, updateStyle);
     gameCamera.fit(width / height, VIEW_HEIGHT);
   }

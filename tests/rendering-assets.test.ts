@@ -120,15 +120,38 @@ async function makeTestGlb(meshCount: number): Promise<Uint8Array> {
   return new NodeIO().writeBinary(doc);
 }
 
-test("LoadedMissionModels.dispose frees loaded geometries, materials, and textures once", async () => {
-  vi.stubGlobal("ProgressEvent", Event);
-  const crateGlb = await makeTestGlb(2);
-  const beaconGlb = await makeTestGlb(1);
-  const payloads = new Map<string, Uint8Array>([
-    ["https://assets.invalid/crate.glb", crateGlb],
-    ["https://assets.invalid/beacon.glb", beaconGlb],
-  ]);
+function collectMeshes(root: {
+  traverse: (cb: (node: unknown) => void) => void;
+}): Mesh[] {
+  const meshes: Mesh[] = [];
+  root.traverse((node) => {
+    if (node instanceof Mesh) meshes.push(node);
+  });
+  return meshes;
+}
 
+function trackDisposeCounts(
+  meshes: readonly Mesh[],
+  textures: readonly Texture[],
+): Map<object, number> {
+  const allocations = new Set<BufferGeometry | Material | Texture>(textures);
+  for (const mesh of meshes) {
+    allocations.add(mesh.geometry);
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of list) allocations.add(mat);
+  }
+
+  const counts = new Map<object, number>();
+  for (const allocation of allocations) {
+    counts.set(allocation, 0);
+    allocation.addEventListener("dispose", () => {
+      counts.set(allocation, (counts.get(allocation) ?? 0) + 1);
+    });
+  }
+  return counts;
+}
+
+function mockGlbFetch(payloads: ReadonlyMap<string, Uint8Array>): void {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url =
       typeof input === "string"
@@ -143,6 +166,16 @@ test("LoadedMissionModels.dispose frees loaded geometries, materials, and textur
       headers: { "content-type": "model/gltf-binary" },
     });
   });
+}
+
+test("LoadedMissionModels.dispose frees loaded geometries, materials, and textures once", async () => {
+  vi.stubGlobal("ProgressEvent", Event);
+  mockGlbFetch(
+    new Map([
+      ["https://assets.invalid/crate.glb", await makeTestGlb(2)],
+      ["https://assets.invalid/beacon.glb", await makeTestGlb(1)],
+    ]),
+  );
 
   const catalog = new Map<string, AssetEntry>([
     [
@@ -166,14 +199,8 @@ test("LoadedMissionModels.dispose frees loaded geometries, materials, and textur
   const result = await loadMissionModels(["crate", "beacon"], catalog);
   expect(result.models.size).toBe(2);
 
-  const crateMeshes: Mesh[] = [];
-  result.models.get("crate")!.object.traverse((node) => {
-    if (node instanceof Mesh) crateMeshes.push(node);
-  });
-  const beaconMeshes: Mesh[] = [];
-  result.models.get("beacon")!.object.traverse((node) => {
-    if (node instanceof Mesh) beaconMeshes.push(node);
-  });
+  const crateMeshes = collectMeshes(result.models.get("crate")!.object);
+  const beaconMeshes = collectMeshes(result.models.get("beacon")!.object);
   expect(crateMeshes).toHaveLength(2);
   expect(beaconMeshes).toHaveLength(1);
 
@@ -192,25 +219,10 @@ test("LoadedMissionModels.dispose frees loaded geometries, materials, and textur
     beaconMat.map = sharedTexture;
   }
 
-  const geometries = new Set<BufferGeometry>();
-  const materials = new Set<Material>();
-  for (const mesh of [...crateMeshes, ...beaconMeshes]) {
-    geometries.add(mesh.geometry);
-    if (Array.isArray(mesh.material)) {
-      for (const mat of mesh.material) materials.add(mat);
-    } else {
-      materials.add(mesh.material);
-    }
-  }
-  const textures = [sharedTexture, emissiveTexture];
-
-  const disposeCounts = new Map<object, number>();
-  for (const allocation of [...geometries, ...materials, ...textures]) {
-    disposeCounts.set(allocation, 0);
-    allocation.addEventListener("dispose", () => {
-      disposeCounts.set(allocation, (disposeCounts.get(allocation) ?? 0) + 1);
-    });
-  }
+  const disposeCounts = trackDisposeCounts(
+    [...crateMeshes, ...beaconMeshes],
+    [sharedTexture, emissiveTexture],
+  );
 
   result.dispose();
   for (const [allocation, count] of disposeCounts) {
