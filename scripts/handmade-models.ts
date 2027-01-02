@@ -1,0 +1,622 @@
+// Generates the handmade 3D models for walls, door, button, siren and lamp in `assets/` at no cost
+// and prepares them as compressed GLB files via `scripts/assets/prepare.ts`.
+//
+//   node scripts/handmade-models.ts
+//   node scripts/handmade-models.ts --out-dir=/tmp/out
+//
+// Writes raw GLBs to `assets-raw/` (ignored by Git) and prepares the finished GLBs into `assets/`.
+import { execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { parseArgs } from "node:util";
+import { Document, NodeIO, type Texture } from "@gltf-transform/core";
+import { KHRMaterialsEmissiveStrength } from "@gltf-transform/extensions";
+import sharp from "sharp";
+
+type Vec3 = readonly [number, number, number];
+type Rgba = readonly [number, number, number, number];
+
+type MaterialKey =
+  | "steel"
+  | "steelLight"
+  | "charcoal"
+  | "recess"
+  | "rust"
+  | "glowCyan"
+  | "glowAmber"
+  | "glowWarm";
+
+interface MaterialSpec {
+  readonly name: string;
+  readonly baseColor: Rgba;
+  readonly roughness: number;
+  readonly metallic: number;
+  readonly textured: boolean;
+  readonly emissive?: Vec3;
+  readonly emissiveStrength?: number;
+}
+
+/** Muted industrial sci-fi palette matching `.agents/skills/make-asset/SKILL.md`. */
+const MATERIALS: Record<MaterialKey, MaterialSpec> = {
+  steel: {
+    name: "SteelGrey",
+    baseColor: [0.39, 0.43, 0.47, 1],
+    roughness: 0.68,
+    metallic: 0.52,
+    textured: true,
+  },
+  steelLight: {
+    name: "WornSteelTrim",
+    baseColor: [0.49, 0.53, 0.58, 1],
+    roughness: 0.6,
+    metallic: 0.6,
+    textured: true,
+  },
+  charcoal: {
+    name: "DarkCharcoalSteel",
+    baseColor: [0.21, 0.24, 0.27, 1],
+    roughness: 0.72,
+    metallic: 0.62,
+    textured: true,
+  },
+  recess: {
+    name: "DeepRecess",
+    baseColor: [0.13, 0.15, 0.18, 1],
+    roughness: 0.84,
+    metallic: 0.45,
+    textured: true,
+  },
+  rust: {
+    name: "RustOrangeAccent",
+    baseColor: [0.62, 0.34, 0.22, 1],
+    roughness: 0.74,
+    metallic: 0.22,
+    textured: true,
+  },
+  glowCyan: {
+    name: "GlowCyan",
+    baseColor: [0.11, 0.16, 0.18, 1],
+    roughness: 0.35,
+    metallic: 0.1,
+    textured: false,
+    emissive: [0.16, 0.88, 0.98],
+    emissiveStrength: 2.5,
+  },
+  glowAmber: {
+    name: "GlowAmber",
+    baseColor: [0.18, 0.13, 0.09, 1],
+    roughness: 0.35,
+    metallic: 0.1,
+    textured: false,
+    emissive: [0.98, 0.58, 0.12],
+    emissiveStrength: 2.5,
+  },
+  glowWarm: {
+    name: "GlowWarm",
+    baseColor: [0.17, 0.16, 0.14, 1],
+    roughness: 0.35,
+    metallic: 0.05,
+    textured: false,
+    emissive: [0.98, 0.84, 0.58],
+    emissiveStrength: 2.5,
+  },
+};
+
+const TEXTURE_SIZE = 256;
+
+/** Deterministic PRNG (Mulberry32) so running this script reproduces identical models. */
+function createSeededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+/** Deterministic periodic value noise so the brushed metal texture tiles seamlessly. */
+function createPeriodicNoise(seed: number, gridSize: number) {
+  const rand = createSeededRandom(seed);
+  const grid = new Float64Array(gridSize * gridSize);
+  for (let i = 0; i < grid.length; i++) grid[i] = rand();
+
+  return (x: number, y: number): number => {
+    const gx = (x / TEXTURE_SIZE) * gridSize;
+    const gy = (y / TEXTURE_SIZE) * gridSize;
+    const x0 = Math.floor(gx);
+    const y0 = Math.floor(gy);
+    const fx = gx - x0;
+    const fy = gy - y0;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const ix0 = ((x0 % gridSize) + gridSize) % gridSize;
+    const iy0 = ((y0 % gridSize) + gridSize) % gridSize;
+    const ix1 = (ix0 + 1) % gridSize;
+    const iy1 = (iy0 + 1) % gridSize;
+
+    const n00 = grid[iy0 * gridSize + ix0]!;
+    const n10 = grid[iy0 * gridSize + ix1]!;
+    const n01 = grid[iy1 * gridSize + ix0]!;
+    const n11 = grid[iy1 * gridSize + ix1]!;
+    const nx0 = n00 + (n10 - n00) * sx;
+    const nx1 = n01 + (n11 - n01) * sx;
+    return nx0 + (nx1 - nx0) * sy;
+  };
+}
+
+function clampByte(value: number): number {
+  return Math.max(0, Math.min(255, Math.round(value)));
+}
+
+/** Neutral grey tileable brushed-metal texture with light scratches and wear (no baked lighting). */
+async function createMetalGrainPng(): Promise<Uint8Array> {
+  const data = new Uint8Array(TEXTURE_SIZE * TEXTURE_SIZE * 3);
+  const coarse = createPeriodicNoise(401, 8);
+  const medium = createPeriodicNoise(402, 24);
+  const fine = createPeriodicNoise(403, 64);
+
+  for (let y = 0; y < TEXTURE_SIZE; y++) {
+    for (let x = 0; x < TEXTURE_SIZE; x++) {
+      const nCoarse = coarse(x, y) - 0.5;
+      const nMed = medium(x, y) - 0.5;
+      const brush = fine(x * 0.25, y * 1.5) - 0.5;
+      const level = clampByte(220 + nCoarse * 26 + nMed * 16 + brush * 14);
+      const offset = (y * TEXTURE_SIZE + x) * 3;
+      data[offset] = level;
+      data[offset + 1] = level;
+      data[offset + 2] = level;
+    }
+  }
+
+  const rand = createSeededRandom(404);
+  for (let i = 0; i < 42; i++) {
+    let x = rand() * TEXTURE_SIZE;
+    let y = rand() * TEXTURE_SIZE;
+    const angle = rand() * Math.PI * 2;
+    const length = 10 + rand() * 38;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    const steps = Math.ceil(length);
+    const deltaBase = (rand() < 0.65 ? 1 : -1) * (10 + rand() * 14);
+    for (let s = 0; s < steps; s++) {
+      const px =
+        ((Math.round(x) % TEXTURE_SIZE) + TEXTURE_SIZE) % TEXTURE_SIZE;
+      const py =
+        ((Math.round(y) % TEXTURE_SIZE) + TEXTURE_SIZE) % TEXTURE_SIZE;
+      const delta = deltaBase * Math.sin((s / steps) * Math.PI);
+      const offset = (py * TEXTURE_SIZE + px) * 3;
+      const v = clampByte((data[offset] ?? 220) + delta);
+      data[offset] = v;
+      data[offset + 1] = v;
+      data[offset + 2] = v;
+      x += dx;
+      y += dy;
+    }
+  }
+
+  const png = await sharp(data, {
+    raw: { width: TEXTURE_SIZE, height: TEXTURE_SIZE, channels: 3 },
+  })
+    .png()
+    .toBuffer();
+  return new Uint8Array(png);
+}
+
+interface MeshBucket {
+  readonly positions: number[];
+  readonly normals: number[];
+  readonly uvs: number[];
+  readonly indices: number[];
+}
+
+class ModelBuilder {
+  private readonly buckets = new Map<MaterialKey, MeshBucket>();
+
+  private bucketFor(material: MaterialKey): MeshBucket {
+    let bucket = this.buckets.get(material);
+    if (!bucket) {
+      bucket = { positions: [], normals: [], uvs: [], indices: [] };
+      this.buckets.set(material, bucket);
+    }
+    return bucket;
+  }
+
+  private pushQuad(
+    bucket: MeshBucket,
+    v0: Vec3,
+    v1: Vec3,
+    v2: Vec3,
+    v3: Vec3,
+    normal: Vec3,
+    uv0: readonly [number, number],
+    uv1: readonly [number, number],
+    uv2: readonly [number, number],
+    uv3: readonly [number, number],
+  ): void {
+    const base = bucket.positions.length / 3;
+    bucket.positions.push(...v0, ...v1, ...v2, ...v3);
+    bucket.normals.push(...normal, ...normal, ...normal, ...normal);
+    bucket.uvs.push(...uv0, ...uv1, ...uv2, ...uv3);
+    bucket.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
+  /** Adds an axis-aligned box given explicit `[min, max]` bounds in metres. */
+  addBoxBounds(
+    material: MaterialKey,
+    minX: number,
+    maxX: number,
+    minY: number,
+    maxY: number,
+    minZ: number,
+    maxZ: number,
+  ): void {
+    const bucket = this.bucketFor(material);
+    const sx = maxX - minX;
+    const sy = maxY - minY;
+    const sz = maxZ - minZ;
+
+    // +Z front
+    this.pushQuad(
+      bucket,
+      [minX, minY, maxZ],
+      [maxX, minY, maxZ],
+      [maxX, maxY, maxZ],
+      [minX, maxY, maxZ],
+      [0, 0, 1],
+      [0, 0],
+      [sx, 0],
+      [sx, sy],
+      [0, sy],
+    );
+    // -Z back
+    this.pushQuad(
+      bucket,
+      [maxX, minY, minZ],
+      [minX, minY, minZ],
+      [minX, maxY, minZ],
+      [maxX, maxY, minZ],
+      [0, 0, -1],
+      [0, 0],
+      [sx, 0],
+      [sx, sy],
+      [0, sy],
+    );
+    // +X left (seen from model facing +Z)
+    this.pushQuad(
+      bucket,
+      [maxX, minY, maxZ],
+      [maxX, minY, minZ],
+      [maxX, maxY, minZ],
+      [maxX, maxY, maxZ],
+      [1, 0, 0],
+      [0, 0],
+      [sz, 0],
+      [sz, sy],
+      [0, sy],
+    );
+    // -X right
+    this.pushQuad(
+      bucket,
+      [minX, minY, minZ],
+      [minX, minY, maxZ],
+      [minX, maxY, maxZ],
+      [minX, maxY, minZ],
+      [-1, 0, 0],
+      [0, 0],
+      [sz, 0],
+      [sz, sy],
+      [0, sy],
+    );
+    // +Y top
+    this.pushQuad(
+      bucket,
+      [minX, maxY, maxZ],
+      [maxX, maxY, maxZ],
+      [maxX, maxY, minZ],
+      [minX, maxY, minZ],
+      [0, 1, 0],
+      [0, 0],
+      [sx, 0],
+      [sx, sz],
+      [0, sz],
+    );
+    // -Y bottom
+    this.pushQuad(
+      bucket,
+      [minX, minY, minZ],
+      [maxX, minY, minZ],
+      [maxX, minY, maxZ],
+      [minX, minY, maxZ],
+      [0, -1, 0],
+      [0, 0],
+      [sx, 0],
+      [sx, sz],
+      [0, sz],
+    );
+  }
+
+  /** Adds a centered axis-aligned box by center `(cx, cy, cz)` and size `(sx, sy, sz)`. */
+  addBox(
+    material: MaterialKey,
+    cx: number,
+    cy: number,
+    cz: number,
+    sx: number,
+    sy: number,
+    sz: number,
+  ): void {
+    this.addBoxBounds(
+      material,
+      cx - sx / 2,
+      cx + sx / 2,
+      cy - sy / 2,
+      cy + sy / 2,
+      cz - sz / 2,
+      cz + sz / 2,
+    );
+  }
+
+  buildDocument(name: string, metalGrainPng: Uint8Array): Document {
+    const doc = new Document();
+    const buffer = doc.createBuffer(name);
+    const scene = doc.createScene(name);
+    const mesh = doc.createMesh(name);
+    const emissiveExt = doc.createExtension(KHRMaterialsEmissiveStrength);
+
+    let metalTexture: Texture | undefined;
+    const getMetalTexture = (): Texture => {
+      metalTexture ??= doc
+        .createTexture("MetalGrain")
+        .setImage(metalGrainPng)
+        .setMimeType("image/png");
+      return metalTexture;
+    };
+
+    for (const [key, bucket] of this.buckets) {
+      const spec = MATERIALS[key];
+      const mat = doc
+        .createMaterial(spec.name)
+        .setBaseColorFactor([...spec.baseColor])
+        .setRoughnessFactor(spec.roughness)
+        .setMetallicFactor(spec.metallic);
+      if (spec.textured) mat.setBaseColorTexture(getMetalTexture());
+      if (spec.emissive) {
+        mat.setEmissiveFactor([...spec.emissive]);
+        if (spec.emissiveStrength !== undefined) {
+          mat.setExtension(
+            "KHR_materials_emissive_strength",
+            emissiveExt
+              .createEmissiveStrength()
+              .setEmissiveStrength(spec.emissiveStrength),
+          );
+        }
+      }
+
+      const positions = doc
+        .createAccessor(`${key}_POSITION`)
+        .setType("VEC3")
+        .setArray(new Float32Array(bucket.positions))
+        .setBuffer(buffer);
+      const normals = doc
+        .createAccessor(`${key}_NORMAL`)
+        .setType("VEC3")
+        .setArray(new Float32Array(bucket.normals))
+        .setBuffer(buffer);
+      const uvs = doc
+        .createAccessor(`${key}_TEXCOORD_0`)
+        .setType("VEC2")
+        .setArray(new Float32Array(bucket.uvs))
+        .setBuffer(buffer);
+      const indices = doc
+        .createAccessor(`${key}_INDICES`)
+        .setType("SCALAR")
+        .setArray(new Uint16Array(bucket.indices))
+        .setBuffer(buffer);
+
+      const primitive = doc
+        .createPrimitive()
+        .setMaterial(mat)
+        .setAttribute("POSITION", positions)
+        .setAttribute("NORMAL", normals)
+        .setAttribute("TEXCOORD_0", uvs)
+        .setIndices(indices);
+      mesh.addPrimitive(primitive);
+    }
+
+    const node = doc.createNode(name).setMesh(mesh);
+    scene.addChild(node);
+    doc.getRoot().setDefaultScene(scene);
+    return doc;
+  }
+}
+
+const WALL_HEIGHT = 3.0;
+const WALL_THICKNESS = 0.3;
+const WALL_HALF_Z = WALL_THICKNESS / 2;
+const WALL_CORE_HALF_Z = 0.13;
+const WALL_PLINTH_TOP = 0.24;
+const WALL_COPING_BOTTOM = 2.74;
+const WALL_MID_RAIL_BOTTOM = 1.12;
+const WALL_MID_RAIL_TOP = 1.24;
+const WALL_ACCENT_BOTTOM = 1.03;
+const WALL_END_STILE_WIDTH = 0.06;
+
+/**
+ * Modular industrial wall in 1 m bays: height 3.00 m, thickness 0.30 m, length `bays` metres.
+ * Flush full-depth end stiles at `x = ±length/2` ensure adjacent walls and door frames meet with no gap.
+ * The front (+Z) side carries a worn rust-orange stripe beneath the mid-rail so orientation reads clearly.
+ */
+function buildWall(bays: number): ModelBuilder {
+  const builder = new ModelBuilder();
+  const halfLen = bays / 2;
+
+  // Base plinth and top coping beam span the full length and thickness.
+  builder.addBoxBounds(
+    "charcoal",
+    -halfLen,
+    halfLen,
+    0,
+    WALL_PLINTH_TOP,
+    -WALL_HALF_Z,
+    WALL_HALF_Z,
+  );
+  builder.addBoxBounds(
+    "charcoal",
+    -halfLen,
+    halfLen,
+    WALL_COPING_BOTTOM,
+    WALL_HEIGHT,
+    -WALL_HALF_Z,
+    WALL_HALF_Z,
+  );
+
+  // Flush full-height end stiles so walls butt together cleanly with zero gaps.
+  builder.addBoxBounds(
+    "charcoal",
+    -halfLen,
+    -halfLen + WALL_END_STILE_WIDTH,
+    WALL_PLINTH_TOP,
+    WALL_COPING_BOTTOM,
+    -WALL_HALF_Z,
+    WALL_HALF_Z,
+  );
+  builder.addBoxBounds(
+    "charcoal",
+    halfLen - WALL_END_STILE_WIDTH,
+    halfLen,
+    WALL_PLINTH_TOP,
+    WALL_COPING_BOTTOM,
+    -WALL_HALF_Z,
+    WALL_HALF_Z,
+  );
+
+  // Intermediate vertical pilasters every 1 m between bays.
+  for (let i = 1; i < bays; i++) {
+    const px = -halfLen + i;
+    builder.addBoxBounds(
+      "charcoal",
+      px - 0.05,
+      px + 0.05,
+      WALL_PLINTH_TOP,
+      WALL_COPING_BOTTOM,
+      -WALL_HALF_Z,
+      WALL_HALF_Z,
+    );
+  }
+
+  // Main armored wall core (0.26 m thick — thicker than 1 or 3 door leaves).
+  builder.addBoxBounds(
+    "steel",
+    -halfLen + WALL_END_STILE_WIDTH,
+    halfLen - WALL_END_STILE_WIDTH,
+    WALL_PLINTH_TOP,
+    WALL_COPING_BOTTOM,
+    -WALL_CORE_HALF_Z,
+    WALL_CORE_HALF_Z,
+  );
+
+  // Horizontal mid-rail rib on both sides and rust-orange accent band on the +Z front face.
+  builder.addBoxBounds(
+    "steelLight",
+    -halfLen + WALL_END_STILE_WIDTH,
+    halfLen - WALL_END_STILE_WIDTH,
+    WALL_MID_RAIL_BOTTOM,
+    WALL_MID_RAIL_TOP,
+    -0.144,
+    0.144,
+  );
+  builder.addBoxBounds(
+    "rust",
+    -halfLen + WALL_END_STILE_WIDTH,
+    halfLen - WALL_END_STILE_WIDTH,
+    WALL_ACCENT_BOTTOM,
+    WALL_MID_RAIL_BOTTOM,
+    WALL_CORE_HALF_Z,
+    0.142,
+  );
+
+  // Subtle upper recessed armor panel trim per 1 m bay on front and back.
+  for (let i = 0; i < bays; i++) {
+    const x0 = -halfLen + i + 0.1;
+    const x1 = -halfLen + i + 0.9;
+    builder.addBoxBounds(
+      "steelLight",
+      x0,
+      x1,
+      1.36,
+      2.62,
+      WALL_CORE_HALF_Z,
+      0.138,
+    );
+    builder.addBoxBounds(
+      "steelLight",
+      x0,
+      x1,
+      1.36,
+      2.62,
+      -0.138,
+      -WALL_CORE_HALF_Z,
+    );
+    // Lower kick panel on both faces.
+    builder.addBoxBounds(
+      "recess",
+      x0,
+      x1,
+      0.32,
+      0.94,
+      WALL_CORE_HALF_Z,
+      0.136,
+    );
+    builder.addBoxBounds(
+      "recess",
+      x0,
+      x1,
+      0.32,
+      0.94,
+      -0.136,
+      -WALL_CORE_HALF_Z,
+    );
+  }
+
+  return builder;
+}
+
+const MODELS: ReadonlyArray<{
+  readonly name: string;
+  readonly build: () => ModelBuilder;
+}> = [
+  { name: "wall-1m", build: () => buildWall(1) },
+  { name: "wall-2m", build: () => buildWall(2) },
+  { name: "wall-4m", build: () => buildWall(4) },
+];
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: {
+      "out-dir": { type: "string", default: "assets" },
+      "raw-dir": { type: "string", default: "assets-raw" },
+    },
+  });
+  const outDir = values["out-dir"];
+  const rawDir = values["raw-dir"];
+
+  const io = new NodeIO().registerExtensions([KHRMaterialsEmissiveStrength]);
+  const metalGrainPng = await createMetalGrainPng();
+
+  for (const { name, build } of MODELS) {
+    const rawPath = join(rawDir, name, `${name}.glb`);
+    const preparedPath = join(outDir, name, `${name}.glb`);
+    mkdirSync(dirname(rawPath), { recursive: true });
+    mkdirSync(dirname(preparedPath), { recursive: true });
+    await io.write(rawPath, build().buildDocument(name, metalGrainPng));
+
+    execFileSync(
+      process.execPath,
+      ["scripts/assets/prepare.ts", rawPath, preparedPath],
+      { stdio: "inherit" },
+    );
+  }
+}
+
+await main();

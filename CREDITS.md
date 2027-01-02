@@ -88,3 +88,27 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Credit: Model created with Meshy – CC BY 4.0
 - Changes: Duplicate status light removed from the back face, by ki-zeitalter
 - Folder: `assets/supply-crate`
+
+## Wall 1 m
+
+- Kind: model
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/wall-1m`
+
+## Wall 2 m
+
+- Kind: model
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/wall-2m`
+
+## Wall 4 m
+
+- Kind: model
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/wall-4m`
