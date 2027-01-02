@@ -3259,3 +3259,138 @@ test("when many Parts are lit at once, lights beyond the real PointLight pool st
   const brightFloorRgb = averageRgbNear(frame, brightFloorSpot, dpr, 12);
   expect(brightFloorRgb.b).toBeGreaterThan(brightFloorRgb.r + 40);
 });
+
+test("switching between Missions and returning to the list repeatedly works cleanly with no console or WebGL errors", async ({
+  page,
+}) => {
+  await page.goto("/?paused");
+  await page.waitForFunction(() => Boolean(window.testHook));
+
+  await page.evaluate(() => {
+    const canvas = document.querySelector("canvas")!;
+    canvas.addEventListener("webglcontextlost", () => {
+      console.error("WebGL context lost");
+    });
+  });
+
+  const missionSequence = [
+    "Station yard",
+    "Automatic door",
+    "Alarm beacon",
+    "Station yard",
+  ];
+
+  for (const title of missionSequence) {
+    await page.getByRole("button", { name: new RegExp(`^${title}`) }).click();
+    await page.waitForFunction(() => window.testHook?.ready === true);
+    await page.evaluate(() => window.testHook!.advance(5));
+
+    const frame = await readCanvasPixels(page);
+    expect(frame.width).toBeGreaterThan(0);
+    expect(frame.height).toBeGreaterThan(0);
+    expect(frame.data.some((channel) => channel !== 0)).toBe(true);
+
+    // Restart keeps models alive for the current Mission.
+    await restart(page);
+    await page.evaluate(() => window.testHook!.advance(2));
+
+    await page.getByRole("button", { name: "Back to the list" }).click();
+    await page.waitForFunction(() => window.testHook?.view === "list");
+    await expect(page.locator("canvas")).toBeHidden();
+  }
+
+  // Switching directly from one Mission to another also disposes cleanly.
+  await page.evaluate(async () => {
+    await window.testHook!.startMission("Station yard", { seed: 1 });
+  });
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  await page.evaluate(async () => {
+    await window.testHook!.startMission("Automatic door", { seed: 1 });
+  });
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  const finalFrame = await readCanvasPixels(page);
+  expect(finalFrame.data.some((channel) => channel !== 0)).toBe(true);
+});
+
+test("viewport resizing updates both drawing and toScreen accurately, including when starting from a hidden canvas", async ({
+  page,
+}) => {
+  const bulbGlb = await createBulbGlb();
+  await page.route("**/supply-crate*.glb", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "model/gltf-binary",
+      body: bulbGlb,
+    }),
+  );
+
+  // Start on the Mission list where the canvas is hidden, then resize before starting a Mission.
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.goto("/?paused");
+  await page.waitForFunction(() => Boolean(window.testHook));
+  await expect(page.locator("canvas")).toBeHidden();
+
+  await page.setViewportSize({ width: 480, height: 300 });
+  const beaconMission = makeCustomMission({
+    id: "77777777-7777-4777-8777-777777777777",
+    title: "Viewport resize check",
+    goal: "Check drawing and toScreen across viewport resizes.",
+    definitions: {
+      redLamp: makeLitPartDefinition("supply-crate", 0, 2, "#ff1100", 4),
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: 0,
+        visible: false,
+      },
+      {
+        id: "lamp-1",
+        definition: "redLamp",
+        position: { x: 2, y: 0, z: -2 },
+      },
+    ],
+  });
+
+  await page.evaluate(async (mission) => {
+    await window.testHook!.startMission(mission, { seed: 1 });
+  }, beaconMission);
+  await page.waitForFunction(() => window.testHook?.ready === true);
+
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+  const sizes = [
+    { width: 480, height: 300 },
+    { width: 640, height: 320 },
+    { width: 300, height: 360 },
+  ];
+
+  for (const { width, height } of sizes) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const canvas = document.querySelector("canvas")!;
+          return { width: canvas.clientWidth, height: canvas.clientHeight };
+        }),
+      )
+      .toEqual({ width, height });
+
+    await page.evaluate(() => window.testHook!.advance(0));
+    const frame = await readCanvasPixels(page);
+    expect(frame.width).toBe(Math.round(width * dpr));
+    expect(frame.height).toBe(Math.round(height * dpr));
+
+    const [centerSpot, bulbSpot] = await page.evaluate(() => [
+      window.testHook!.toScreen({ x: 0, y: 0, z: 0 }),
+      window.testHook!.toScreen({ x: 2, y: 0.8, z: -2 }),
+    ]);
+    expect(centerSpot.x).toBeCloseTo(width / 2, 0);
+    expect(bulbSpot.x).toBeGreaterThan(centerSpot.x);
+
+    const bulbRgb = averageRgbNear(frame, bulbSpot, dpr, 10);
+    expect(bulbRgb.r).toBeGreaterThan(bulbRgb.b + 100);
+    expect(bulbRgb.r).toBeGreaterThan(bulbRgb.g + 70);
+  }
+});
