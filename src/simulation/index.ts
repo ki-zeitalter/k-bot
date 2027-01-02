@@ -9,6 +9,7 @@ import {
   type Mission,
   type Position,
 } from "./mission.ts";
+import { createMovementTracker } from "./movements.ts";
 import {
   ACTION_PERFORMED,
   ACTION_REFUSED,
@@ -18,18 +19,13 @@ import {
   type ActiveWait,
   type ObjectCodeHost,
   type ObjectCodeRunner,
-  type PartialPosition,
   type QueueItem,
   type QueuedActionCall,
   type QueuedObjectEvent,
   type QueuedResume,
   type Waiter,
 } from "./object-code.ts";
-import {
-  createObjectStore,
-  type ObjectState,
-  type PartState,
-} from "./object-store.ts";
+import { createObjectStore, type ObjectState } from "./object-store.ts";
 import { createRandom } from "./random.ts";
 import { STEPS_PER_SECOND } from "./step-clock.ts";
 
@@ -89,6 +85,7 @@ export {
   type QueuedResume,
   type Waiter,
 } from "./object-code.ts";
+export { lerpPosition } from "./movements.ts";
 export { type ObjectState, type PartState } from "./object-store.ts";
 export { createRandom, type RandomGenerator } from "./random.ts";
 export {
@@ -183,23 +180,6 @@ interface ListenerRegistration {
   readonly selfOnly: boolean;
 }
 
-function stepsForSeconds(seconds: number): number {
-  return Math.max(1, Math.round(seconds * STEPS_PER_SECOND));
-}
-
-/** The position at the fraction `t` of the way from `start` to `target`. */
-export function lerpPosition(
-  start: Position,
-  target: Position,
-  t: number,
-): Position {
-  return {
-    x: start.x + (target.x - start.x) * t,
-    y: start.y + (target.y - start.y) * t,
-    z: start.z + (target.z - start.z) * t,
-  };
-}
-
 function clonePlainValue(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map(clonePlainValue);
@@ -224,33 +204,6 @@ function cloneQueue(items: readonly QueueItem[]): QueueItem[] {
   );
 }
 
-function cloneMovements(
-  items: readonly ActivePartMovement[],
-): ActivePartMovement[] {
-  return items.map((m) =>
-    m.kind === "move"
-      ? { ...m, start: { ...m.start }, target: { ...m.target } }
-      : { ...m },
-  );
-}
-
-function partition<T>(
-  items: readonly T[],
-  shouldRemove: (item: T) => boolean,
-): { kept: T[]; removed: T[] } {
-  const kept: T[] = [];
-  const removed: T[] = [];
-  for (const item of items) {
-    if (shouldRemove(item)) removed.push(item);
-    else kept.push(item);
-  }
-  return { kept, removed };
-}
-
-function cloneWaits(items: readonly ActiveWait[]): ActiveWait[] {
-  return items.map((w) => ({ ...w }));
-}
-
 export function createSimulation(
   mission: Mission,
   seed: number,
@@ -263,19 +216,17 @@ export function createSimulation(
     android.state.id,
     android.state.position,
   );
+  const movements = createMovementTracker(objects);
   let outcome: MissionOutcome = { status: "running" };
   let stepNumber = 0;
 
   let queue: QueueItem[] = [];
   let processingQueue: QueueItem[] = [];
   let processingCursor = 0;
-  let movements: ActivePartMovement[] = [];
-  let waits: ActiveWait[] = [];
   const routines: Record<string, number> = {};
   const listeners: ListenerRegistration[] = [];
   const sentCountByObject = new Map<string, number>();
   const limitLoggedObjects = new Set<string>();
-  let nextWaitId = 1;
   let nextRoutineId = 1;
   let activeLog: LogEntry[] = [];
   let stepEvents: SimulationEvent[] = [];
@@ -283,33 +234,28 @@ export function createSimulation(
   function removeMatchingWaitsAndMovements(
     predicate: (entry: Waiter) => boolean,
   ): number[] {
-    const partitionedWaits = partition(waits, predicate);
-    waits = partitionedWaits.kept;
+    const trackerWaitIds = movements.cancelMatching(predicate);
 
-    const partitionedMovements = partition(movements, predicate);
-    movements = partitionedMovements.kept;
+    const keptQueue: QueueItem[] = [];
+    const queuedWaitIds: number[] = [];
+    for (const item of queue) {
+      if (item.kind === "resume" && predicate(item)) {
+        queuedWaitIds.push(item.waitId);
+      } else {
+        keptQueue.push(item);
+      }
+    }
+    queue = keptQueue;
 
-    const isMatchingResume = (item: QueueItem): boolean =>
-      item.kind === "resume" && predicate(item);
+    const inFlightWaitIds: number[] = [];
+    for (let i = processingCursor; i < processingQueue.length; i++) {
+      const item = processingQueue[i]!;
+      if (item.kind === "resume" && predicate(item)) {
+        inFlightWaitIds.push(item.waitId);
+      }
+    }
 
-    const partitionedQueue = partition(queue, isMatchingResume);
-    queue = partitionedQueue.kept;
-
-    const queuedWaitIds = partitionedQueue.removed.flatMap((item) =>
-      item.kind === "resume" ? [item.waitId] : [],
-    );
-    const inFlightWaitIds = processingQueue
-      .slice(processingCursor)
-      .flatMap((item) =>
-        isMatchingResume(item) && item.kind === "resume" ? [item.waitId] : [],
-      );
-
-    return [
-      ...partitionedWaits.removed.map((entry) => entry.waitId),
-      ...partitionedMovements.removed.map((entry) => entry.waitId),
-      ...queuedWaitIds,
-      ...inFlightWaitIds,
-    ];
+    return [...trackerWaitIds, ...queuedWaitIds, ...inFlightWaitIds];
   }
 
   /** Lets waiting code go on in the next Simulation Step. */
@@ -372,31 +318,6 @@ export function createSimulation(
       object: objectId,
       ...(definition ? { definition } : {}),
     });
-  }
-
-  function startPartMovement(
-    objectId: string,
-    partName: string,
-    build: (waitId: number, part: PartState) => ActivePartMovement,
-  ): number {
-    const waitId = nextWaitId++;
-    if (objects.isInactive(objectId)) return waitId;
-
-    const part = objects.lookupActive(objectId)?.parts[partName];
-    if (!part) return waitId;
-
-    // A new movement on the same Part replaces the old one, resolving the old waiter with false.
-    const existingIndex = movements.findIndex(
-      (m) => m.objectId === objectId && m.partName === partName,
-    );
-    if (existingIndex >= 0) {
-      const replaced = movements[existingIndex]!;
-      movements.splice(existingIndex, 1);
-      queueResume(replaced, false);
-    }
-
-    movements.push(build(waitId, part));
-    return waitId;
   }
 
   const host: ObjectCodeHost = {
@@ -524,63 +445,31 @@ export function createSimulation(
     },
 
     startWait(objectId, routineId, seconds) {
-      const waitId = nextWaitId++;
-      if (!objects.isInactive(objectId)) {
-        waits.push({
-          waitId,
-          objectId,
-          routineId,
-          remainingSteps: stepsForSeconds(seconds),
-        });
-      }
-      return waitId;
+      return movements.startWait(objectId, routineId, seconds);
     },
 
-    startPartMove(
-      objectId: string,
-      routineId: number | null,
-      partName: string,
-      partialTarget: PartialPosition,
-      seconds: number,
-    ) {
-      return startPartMovement(objectId, partName, (waitId, part) => {
-        const start: Position = { ...part.position };
-        return {
-          kind: "move",
-          waitId,
-          objectId,
-          routineId,
-          partName,
-          start,
-          target: {
-            x: partialTarget.x ?? start.x,
-            y: partialTarget.y ?? start.y,
-            z: partialTarget.z ?? start.z,
-          },
-          elapsedSteps: 0,
-          totalSteps: stepsForSeconds(seconds),
-        };
-      });
-    },
-
-    startPartTurn(
-      objectId: string,
-      routineId: number | null,
-      partName: string,
-      angle: number,
-      seconds: number,
-    ) {
-      return startPartMovement(objectId, partName, (waitId, part) => ({
-        kind: "turn",
-        waitId,
+    startPartMove(objectId, routineId, partName, partialTarget, seconds) {
+      const { waitId, replaced } = movements.startPartMove(
         objectId,
         routineId,
         partName,
-        start: part.rotation,
-        target: angle,
-        elapsedSteps: 0,
-        totalSteps: stepsForSeconds(seconds),
-      }));
+        partialTarget,
+        seconds,
+      );
+      if (replaced) queueResume(replaced, false);
+      return waitId;
+    },
+
+    startPartTurn(objectId, routineId, partName, angle, seconds) {
+      const { waitId, replaced } = movements.startPartTurn(
+        objectId,
+        routineId,
+        partName,
+        angle,
+        seconds,
+      );
+      if (replaced) queueResume(replaced, false);
+      return waitId;
     },
 
     setObjectVisible(objectId, visible) {
@@ -649,12 +538,12 @@ export function createSimulation(
       objects: objects.snapshotObjects(),
       randomState: random.state,
       queue: cloneQueue(queue),
-      movements: cloneMovements(movements),
-      waits: cloneWaits(waits),
+      movements: movements.snapshotMovements(),
+      waits: movements.snapshotWaits(),
       routines: { ...routines },
       disabledObjects: objects.snapshotDisabled(),
       removedObjects: objects.snapshotRemoved(),
-      nextWaitId,
+      nextWaitId: movements.nextWaitId,
       nextRoutineId,
     };
   }
@@ -840,50 +729,6 @@ export function createSimulation(
     processingCursor = 0;
   }
 
-  function processMovementsAndWaitsPhase(): void {
-    const nextMovements: ActivePartMovement[] = [];
-    for (const move of movements) {
-      if (objects.isInactive(move.objectId)) continue;
-      const elapsedSteps = move.elapsedSteps + 1;
-      const finished = elapsedSteps >= move.totalSteps;
-      if (move.kind === "move") {
-        const position = finished
-          ? { ...move.target }
-          : lerpPosition(
-              move.start,
-              move.target,
-              elapsedSteps / move.totalSteps,
-            );
-        objects.updatePart(move.objectId, move.partName, { position });
-      } else {
-        const rotation = finished
-          ? move.target
-          : move.start +
-            (move.target - move.start) * (elapsedSteps / move.totalSteps);
-        objects.updatePart(move.objectId, move.partName, { rotation });
-      }
-
-      if (finished) {
-        queueResume(move, true);
-      } else {
-        nextMovements.push({ ...move, elapsedSteps });
-      }
-    }
-    movements = nextMovements;
-
-    const nextWaits: ActiveWait[] = [];
-    for (const entry of waits) {
-      if (objects.isInactive(entry.objectId)) continue;
-      const remainingSteps = entry.remainingSteps - 1;
-      if (remainingSteps <= 0) {
-        queueResume(entry, undefined);
-      } else {
-        nextWaits.push({ ...entry, remainingSteps });
-      }
-    }
-    waits = nextWaits;
-  }
-
   // Run each instance's definition code once before "mission started".
   codeRunner?.initialize(mission, host);
   queue.push({
@@ -931,7 +776,9 @@ export function createSimulation(
       processQueuePhase();
 
       // 3. Movements of Parts and waiting times.
-      processMovementsAndWaitsPhase();
+      for (const { waiter, value } of movements.advance()) {
+        queueResume(waiter, value);
+      }
 
       // 4. The android.
       const androidStep = android.step(input);
