@@ -4157,9 +4157,9 @@ test("mission.solve() completes the current Simulation Step and the Simulation t
   }
   expect(runner.state).toEqual(frozenState);
   expect(runner.log).toHaveLength(frozenLogLength);
-  expect(
-    runner.log.some((e) => e.text === "should-not-run-next-step"),
-  ).toBe(false);
+  expect(runner.log.some((e) => e.text === "should-not-run-next-step")).toBe(
+    false,
+  );
 });
 
 test("mission.fail(reason) completes the step, stands still, and restarting leaves nothing of the old result", async () => {
@@ -4189,9 +4189,9 @@ test("mission.fail(reason) completes the step, stands still, and restarting leav
     reason: "Spotted by camera",
   });
   expect(runner.state.android.position.x).toBeGreaterThan(0);
-  expect(
-    step1.log.filter((e) => e.kind === "code").map((e) => e.text),
-  ).toEqual(["alarm-triggered", "alarm-finished"]);
+  expect(step1.log.filter((e) => e.kind === "code").map((e) => e.text)).toEqual(
+    ["alarm-triggered", "alarm-finished"],
+  );
   expect(step1.log).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -4206,7 +4206,11 @@ test("mission.fail(reason) completes the step, stands still, and restarting leav
 
   // Subsequent steps stand still.
   const frozen = runner.state;
-  expect(runner.step(RUN_RIGHT)).toEqual({ state: frozen, events: [], log: [] });
+  expect(runner.step(RUN_RIGHT)).toEqual({
+    state: frozen,
+    events: [],
+    log: [],
+  });
   expect(runner.state).toEqual(frozen);
 
   // Restarting on the same Mission runner clears the old result completely.
@@ -4397,7 +4401,9 @@ test("mission.fail validates its reason, mission methods are frozen, and ended R
     ["val-1", "validator", 3],
   ]);
   expect(
-    runner.log.some((e) => e.kind === "code" && e.text === "frozen true true true"),
+    runner.log.some(
+      (e) => e.kind === "code" && e.text === "frozen true true true",
+    ),
   ).toBe(true);
 
   // After driver's wait, go-solve succeeds on val-1.
@@ -4425,6 +4431,10 @@ test("solving or failing during initialization sets outcome at step 0 and stands
   });
 
   const frozen = runner.state;
-  expect(runner.step(RUN_RIGHT)).toEqual({ state: frozen, events: [], log: [] });
+  expect(runner.step(RUN_RIGHT)).toEqual({
+    state: frozen,
+    events: [],
+    log: [],
+  });
   expect(runner.state).toEqual(frozen);
 });

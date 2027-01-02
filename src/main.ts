@@ -119,6 +119,15 @@ function stepOnce(): readonly SimulationEvent[] {
   return result.events;
 }
 
+function syncOutcomeView() {
+  if (!activeMission || !runner.running) return;
+  const { outcome } = runner.state;
+  if (outcome.status === "running" || view === "result") return;
+  view = "result";
+  pageUi.showResult(activeMission.mission, outcome);
+  syncInput();
+}
+
 function advance(steps: number) {
   if (!runner.running || !rendering || !sound) {
     throw new Error("No Mission is currently playing");
@@ -129,6 +138,7 @@ function advance(steps: number) {
   }
   rendering.draw(runner.state);
   sound.update(runner.state, events);
+  syncOutcomeView();
 }
 
 function stepWithinBudget(steps: number): SimulationEvent[] {
@@ -137,6 +147,7 @@ function stepWithinBudget(steps: number): SimulationEvent[] {
   const events: SimulationEvent[] = [];
   for (let i = 0; i < steps; i++) {
     events.push(...stepOnce());
+    if (runner.state.outcome.status !== "running") break;
     if (i + 1 < steps && performance.now() - startedAt >= MAX_FRAME_STEP_MS) {
       break;
     }
@@ -145,8 +156,15 @@ function stepWithinBudget(steps: number): SimulationEvent[] {
 }
 
 function frame(now: number) {
-  if (view !== "playing" || !runner.running || !rendering || !sound) return;
-  if (paused) {
+  if (
+    (view !== "playing" && view !== "result") ||
+    !runner.running ||
+    !rendering ||
+    !sound
+  ) {
+    return;
+  }
+  if (paused || view === "result") {
     previous = now;
     rendering.draw(runner.state);
     rafId = requestAnimationFrame(frame);
@@ -155,6 +173,13 @@ function frame(now: number) {
   const steps = clock.stepsDue((now - (previous ?? now)) / 1000);
   previous = now;
   const events = stepWithinBudget(steps);
+  if (runner.state.outcome.status !== "running") {
+    rendering.draw(runner.state);
+    sound.update(runner.state, events);
+    syncOutcomeView();
+    rafId = requestAnimationFrame(frame);
+    return;
+  }
   rendering.draw(
     runner.state,
     previousState
@@ -197,10 +222,16 @@ async function beginRun(loaded: ActiveMission, seed: number | undefined) {
     window,
   );
 
-  view = "playing";
+  const { outcome } = runner.state;
+  if (outcome.status === "running") {
+    view = "playing";
+    pageUi.showPlaying(loaded.mission);
+  } else {
+    view = "result";
+    pageUi.showResult(loaded.mission, outcome);
+  }
   startedLoad = token;
   previousState = runner.state;
-  pageUi.showPlaying(loaded.mission);
   rendering.draw(runner.state);
   sound.update(runner.state, []);
   syncInput();
@@ -327,7 +358,9 @@ if (import.meta.env.MODE !== "production") {
   paused = new URLSearchParams(location.search).has("paused");
   window.testHook = {
     get ready() {
-      return view === "playing" && startedLoad === activeLoad;
+      return (
+        (view === "playing" || view === "result") && startedLoad === activeLoad
+      );
     },
     get view() {
       return view;
