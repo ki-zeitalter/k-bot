@@ -158,6 +158,51 @@ export function createSound(
     });
   }
 
+  function recordSoundError(
+    step: number,
+    text: string,
+    objectId?: string,
+  ): void {
+    onLog?.({
+      step,
+      kind: "error",
+      text,
+      ...(objectId ? { object: objectId } : {}),
+    });
+  }
+
+  function queueOneShot(name: string, pendingShot: PendingOneShot): void {
+    const queued = pendingOneShots.get(name);
+    if (queued) queued.push(pendingShot);
+    else pendingOneShots.set(name, [pendingShot]);
+  }
+
+  function startLazySoundLoad(
+    name: string,
+    url: string,
+    step: number,
+    objectId?: string,
+  ): void {
+    if (pendingLoads.has(name)) return;
+    pendingLoads.add(name);
+    void loadSound(url, name, (message) => {
+      if (disposed) return;
+      loggedMissing.add(name);
+      pendingOneShots.delete(name);
+      recordSoundError(step, message, objectId);
+    }).then((buffer) => {
+      pendingLoads.delete(name);
+      const queuedShots = pendingOneShots.get(name);
+      pendingOneShots.delete(name);
+      if (disposed || !buffer) return;
+      loadedSounds.set(name, buffer);
+      for (const shot of queuedShots ?? []) {
+        playPositional(shot.name, buffer, shot.position, shot.objectId);
+      }
+      if (unlocked && lastState) syncLastingSounds(lastState);
+    });
+  }
+
   function ensureSoundLoaded(
     name: string,
     step: number,
@@ -165,54 +210,19 @@ export function createSound(
     pendingShot?: PendingOneShot,
   ): AudioBuffer | undefined {
     const existing = loadedSounds.get(name);
-    if (existing) return existing;
-    if (loggedMissing.has(name)) return undefined;
+    if (existing || loggedMissing.has(name)) return existing;
 
     const asset = catalog?.get(name);
     if (asset?.kind === "sound") {
-      if (pendingShot && unlocked) {
-        const queued = pendingOneShots.get(name);
-        if (queued) queued.push(pendingShot);
-        else pendingOneShots.set(name, [pendingShot]);
-      }
-      if (!pendingLoads.has(name)) {
-        pendingLoads.add(name);
-        void loadSound(asset.url, name, (message) => {
-          if (disposed) return;
-          loggedMissing.add(name);
-          pendingOneShots.delete(name);
-          onLog?.({
-            step,
-            kind: "error",
-            text: message,
-            ...(objectId ? { object: objectId } : {}),
-          });
-        }).then((buffer) => {
-          pendingLoads.delete(name);
-          const queuedShots = pendingOneShots.get(name);
-          pendingOneShots.delete(name);
-          if (disposed || !buffer) return;
-          loadedSounds.set(name, buffer);
-          if (queuedShots) {
-            for (const shot of queuedShots) {
-              playPositional(shot.name, buffer, shot.position, shot.objectId);
-            }
-          }
-          if (unlocked && lastState) syncLastingSounds(lastState);
-        });
-      }
+      if (pendingShot && unlocked) queueOneShot(name, pendingShot);
+      startLazySoundLoad(name, asset.url, step, objectId);
       return undefined;
     }
 
     loggedMissing.add(name);
     const message = `Missing sound Asset "${name}"`;
     console.error(message);
-    onLog?.({
-      step,
-      kind: "error",
-      text: message,
-      ...(objectId ? { object: objectId } : {}),
-    });
+    recordSoundError(step, message, objectId);
     return undefined;
   }
 

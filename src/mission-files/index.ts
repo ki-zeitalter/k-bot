@@ -398,6 +398,35 @@ export function readMission(
   };
 }
 
+function readQuotedLiteral(
+  source: string,
+  start: number,
+): { readonly nextIndex: number; readonly text: string | null } {
+  const quote = source[start]!;
+  let text = "";
+  let interpolated = false;
+  let i = start + 1;
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (quote === "`" && ch === "$" && source[i + 1] === "{") {
+      interpolated = true;
+    }
+    if (ch === quote) {
+      return {
+        nextIndex: i + 1,
+        text: !interpolated && text.length > 0 ? text : null,
+      };
+    }
+    text += ch;
+    i += 1;
+  }
+  return { nextIndex: i, text: null };
+}
+
 /** Extracts plain string and template literals from Object Code, skipping comments. */
 function extractStringLiterals(source: string): string[] {
   const literals: string[] = [];
@@ -408,45 +437,25 @@ function extractStringLiterals(source: string): string[] {
     if (ch === "/" && next === "/") {
       const nl = source.indexOf("\n", i + 2);
       i = nl < 0 ? source.length : nl + 1;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
+    } else if (ch === "/" && next === "*") {
       const close = source.indexOf("*/", i + 2);
       i = close < 0 ? source.length : close + 2;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      let text = "";
-      let interpolated = false;
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      const quoted = readQuotedLiteral(source, i);
+      if (quoted.text !== null) literals.push(quoted.text);
+      i = quoted.nextIndex;
+    } else {
       i += 1;
-      while (i < source.length) {
-        const c = source[i]!;
-        if (c === "\\") {
-          i += 2;
-          continue;
-        }
-        if (quote === "`" && c === "$" && source[i + 1] === "{") {
-          interpolated = true;
-        }
-        if (c === quote) {
-          i += 1;
-          break;
-        }
-        text += c;
-        i += 1;
-      }
-      if (!interpolated && text.length > 0) literals.push(text);
-      continue;
     }
-    i += 1;
   }
   return literals;
 }
 
+type AssetCatalogLookup = ReadonlyMap<string, { readonly kind: AssetKind }>;
+
 function addKnownAsset(
   name: string,
-  catalog: ReadonlyMap<string, { readonly kind: AssetKind }>,
+  catalog: AssetCatalogLookup,
   models: Set<string>,
   sounds: Set<string>,
 ): void {
@@ -455,10 +464,53 @@ function addKnownAsset(
   else if (entry?.kind === "sound") sounds.add(name);
 }
 
+function collectDefinitionAssets(
+  def: NonNullable<ReturnType<typeof definitionFor>>,
+  knownAssets: AssetCatalogLookup | undefined,
+  models: Set<string>,
+  sounds: Set<string>,
+): void {
+  for (const part of Object.values(def.parts)) {
+    if (part.model) models.add(part.model);
+  }
+  if (!knownAssets) return;
+  for (const action of Object.values(def.actions)) {
+    for (const decl of Object.values(action.values)) {
+      if (decl.type === "asset" && decl.default) {
+        addKnownAsset(decl.default, knownAssets, models, sounds);
+      }
+    }
+  }
+  if (def.code.length > 0) {
+    for (const literal of extractStringLiterals(def.code.join("\n"))) {
+      addKnownAsset(literal, knownAssets, models, sounds);
+    }
+  }
+}
+
+function collectInstancePropertyAssets(
+  mission: Mission,
+  knownAssets: AssetCatalogLookup,
+  models: Set<string>,
+  sounds: Set<string>,
+): void {
+  for (const instance of mission.objects) {
+    const def = definitionFor(mission, instance.definition);
+    if (!def) continue;
+    for (const [propName, decl] of Object.entries(def.properties)) {
+      if (decl.type !== "asset") continue;
+      const value = instance.properties[propName];
+      if (typeof value === "string" && value.length > 0) {
+        addKnownAsset(value, knownAssets, models, sounds);
+      }
+    }
+  }
+}
+
 /** Lists all Assets that must be loaded before starting a Mission. */
 export function collectUsedAssets(
   mission: Mission,
-  knownAssets?: ReadonlyMap<string, { readonly kind: AssetKind }>,
+  knownAssets?: AssetCatalogLookup,
 ): UsedAssets {
   const models = new Set<string>();
   const sounds = new Set<string>(["landing"]);
@@ -470,37 +522,10 @@ export function collectUsedAssets(
   );
   for (const defId of usedDefinitions) {
     const def = definitionFor(mission, defId);
-    if (!def) continue;
-    for (const part of Object.values(def.parts)) {
-      if (part.model) models.add(part.model);
-    }
-    if (!knownAssets) continue;
-    for (const action of Object.values(def.actions)) {
-      for (const decl of Object.values(action.values)) {
-        if (decl.type === "asset" && decl.default) {
-          addKnownAsset(decl.default, knownAssets, models, sounds);
-        }
-      }
-    }
-    if (def.code.length > 0) {
-      for (const literal of extractStringLiterals(def.code.join("\n"))) {
-        addKnownAsset(literal, knownAssets, models, sounds);
-      }
-    }
+    if (def) collectDefinitionAssets(def, knownAssets, models, sounds);
   }
-
   if (knownAssets) {
-    for (const instance of mission.objects) {
-      const def = definitionFor(mission, instance.definition);
-      if (!def) continue;
-      for (const [propName, decl] of Object.entries(def.properties)) {
-        if (decl.type !== "asset") continue;
-        const value = instance.properties[propName];
-        if (typeof value === "string" && value.length > 0) {
-          addKnownAsset(value, knownAssets, models, sounds);
-        }
-      }
-    }
+    collectInstancePropertyAssets(mission, knownAssets, models, sounds);
   }
 
   return { models, sounds };

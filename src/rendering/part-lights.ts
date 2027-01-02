@@ -82,57 +82,54 @@ export interface PartLightSystem {
   dispose(): void;
 }
 
+type DrawableImage = ImageBitmap | HTMLImageElement | HTMLCanvasElement;
+
+function asDrawableImage(source: unknown): DrawableImage | null {
+  if (
+    source instanceof ImageBitmap ||
+    source instanceof HTMLImageElement ||
+    source instanceof HTMLCanvasElement
+  ) {
+    return source.width > 0 && source.height > 0 ? source : null;
+  }
+  return null;
+}
+
+function toLuminancePixels(data: Uint8ClampedArray): void {
+  for (let i = 0; i < data.length; i += 4) {
+    const maxChannel = Math.max(
+      data[i] ?? 0,
+      data[i + 1] ?? 0,
+      data[i + 2] ?? 0,
+    );
+    data[i] = maxChannel;
+    data[i + 1] = maxChannel;
+    data[i + 2] = maxChannel;
+  }
+}
+
 /**
  * Converts a colored emissive map (e.g. cyan/amber pixels on black) into a white-on-black mask
  * so that `material.emissive` can tint those glowing areas to any color without multiplying to black.
  */
 function buildLuminanceMask(texture: Texture): CanvasTexture | null {
-  const source: unknown = texture.image;
-  if (
-    !source ||
-    typeof source !== "object" ||
-    !("width" in source) ||
-    !("height" in source) ||
-    typeof source.width !== "number" ||
-    typeof source.height !== "number" ||
-    source.width <= 0 ||
-    source.height <= 0
-  ) {
-    return null;
-  }
+  const image = asDrawableImage(texture.image);
+  if (!image) return null;
 
   const canvas = document.createElement("canvas");
-  canvas.width = source.width;
-  canvas.height = source.height;
+  canvas.width = image.width;
+  canvas.height = image.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
   try {
-    // Three.js glTF textures store ImageBitmap, HTMLImageElement or HTMLCanvasElement in `image`.
-    if (
-      source instanceof ImageBitmap ||
-      source instanceof HTMLImageElement ||
-      source instanceof HTMLCanvasElement
-    ) {
-      ctx.drawImage(source, 0, 0);
-    } else {
-      return null;
-    }
+    ctx.drawImage(image, 0, 0);
   } catch {
     return null;
   }
 
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const { data } = imageData;
-  for (let i = 0; i < data.length; i += 4) {
-    const r = data[i] ?? 0;
-    const g = data[i + 1] ?? 0;
-    const b = data[i + 2] ?? 0;
-    const maxChannel = Math.max(r, g, b);
-    data[i] = maxChannel;
-    data[i + 1] = maxChannel;
-    data[i + 2] = maxChannel;
-  }
+  toLuminancePixels(imageData.data);
   ctx.putImageData(imageData, 0, 0);
 
   const mask = new CanvasTexture(canvas);
