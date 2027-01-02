@@ -1,13 +1,6 @@
-import type { AssetKind } from "./types.ts";
+import type { AssetEntry, AssetKind } from "./types.ts";
 
-export type { AssetKind } from "./types.ts";
-
-export interface AssetEntry {
-  /** Folder name in `assets/`. */
-  readonly name: string;
-  readonly kind: AssetKind;
-  readonly url: string;
-}
+export type { AssetEntry, AssetKind } from "./types.ts";
 
 const assetFiles = import.meta.glob<string>(
   ["../../assets/*/*.{glb,mp3,webp}", "!../../assets/*/reference.webp"],
