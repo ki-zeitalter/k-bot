@@ -25,6 +25,10 @@ const finding = object({
   /** How to test it. */
   tests: text,
   strength: { enum: ["Strong", "Worth exploring", "Speculative"] },
+  /** Why the factory cannot build it; empty if it can. */
+  interactiveOnly: texts,
+  /** What remains if the finding is only a first step; empty if it is complete. */
+  laterSteps: texts,
 });
 
 const schema = object({

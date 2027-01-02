@@ -21,6 +21,8 @@ Add this label beside the triage label when you write or triage a ticket that a 
 - It needs a change to a file listed in [What agents may not change](../software-factory.md#what-agents-may-not-change), such as `scripts/assets/` or the `scripts` in `package.json`.
 - It is meant for an interactive session for another reason, such as a key or a decision during the work.
 
+An [Architecture Scan](../software-factory.md#architecture-scans) also gives it to a finding that contradicts an ADR or lists a protected file. The ticket says why.
+
 The factory reads only the label, so a sentence in the ticket does not stop a run.
 
 ## `architecture-finding`

@@ -26,16 +26,30 @@ Change no files and commit nothing: both are ignored.
 - **Order them, the best first.** The factory files at most three of them as tickets, in your order.
 - **Report only what is worth a ticket.** Fewer than three, or none, is a good result. Never fill up the list.
 - **Leave out speculative ones.** The factory never files a finding with the strength `Speculative`. Name it in `leftOut` with the reason if it is worth knowing.
+- **Keep each finding small enough for one run of an agent**: one behaviour that can be verified by itself, a PR that can be reviewed in one sitting, and work that fits one context window. If an improvement is bigger, the finding describes only a first step that is useful by itself, in all its fields. Name the rest in `laterSteps`.
 - **Each finding stands for itself.** Somebody who has read neither this text nor the other findings has to be able to build it without a question.
 
 **Public text.** The result file is published. Keep keys, other credentials and anything about cost or budget out of it.
+
+## Findings that can be built
+
+The code owner can give a finding to an agent, which builds it unattended. The factory leaves a finding out if that agent would not get its text:
+
+- **No diagrams** such as Mermaid, no HTML and no HTML comments, no footnotes, no link definitions, no links with a title, and no images. Describe structures in words.
+- **Put code in backticks**, above all anything with angle brackets, such as `Promise<string>`. A code block begins and ends on lines of its own, with nothing but the language behind the first marks, and never in a list.
+- **No line that starts with `Assets:`**, also not as a list item or in bold. Such a line lets a build spend money. Do not propose findings that need new or changed assets.
+
+Give a finding the reason in `interactiveOnly` if that agent must not build it:
+
+- **It contradicts an ADR.** Report it only if the friction is worth reopening the decision. Name the ADR with its number, and say why it is worth it.
+- **It needs a change to a file that agents may not change.** These are listed in `docs/software-factory.md` under "What agents may not change", for example check settings and the `scripts` in `package.json`. Name each such file in `files`, too.
 
 ## Result file
 
 Write JSON to `{{result}}` that matches the schema in `{{resultSchema}}`. All fields are required. Use the terms of `GLOSSARY.md` and of the skill `codebase-design`. Texts are Markdown, without headings.
 
 - `title`: one line that says what to improve
-- `files`: the paths of the files that the finding is about, from the root of the repo, at least one
+- `files`: the paths of the files that the finding is about, among them all existing files that have to change, from the root of the repo, at least one. Only the path, without line numbers or notes
 - `problem`: where and why there is friction today
 - `solution`: what would change, in plain words
 - `benefits`: what becomes easier, in terms of locality and leverage, and how the tests improve
@@ -43,4 +57,6 @@ Write JSON to `{{result}}` that matches the schema in `{{resultSchema}}`. All fi
 - `acceptanceCriteria`: what has to be true when it is done, one checkable statement each, at least one
 - `tests`: how to test it, and at which seams
 - `strength`: `Strong`, `Worth exploring` or `Speculative`
+- `interactiveOnly`: why an agent must not build it, one reason each; empty if it can
+- `laterSteps`: if it is only a first step, what remains, one step each; empty if it is complete
 - `leftOut`: candidates that you considered and do not propose, each with the reason; can be empty
