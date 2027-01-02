@@ -49,9 +49,11 @@ export const SANDBOX_BOOTSTRAP = `
 
   // 1. Replace Math.random with the Simulation's repeatable PRNG.
   origDefineProperty(Math, "random", {
-    value: function random() {
-      return host.random();
-    },
+    value: {
+      random() {
+        return host.random();
+      },
+    }.random,
     writable: false,
     enumerable: false,
     configurable: false,
@@ -694,7 +696,7 @@ export const SANDBOX_BOOTSTRAP = `
   function defineOwnPropertyOnHandle(handle, prop) {
     if (prop.type === "reference") {
       const targetId = typeof prop.value === "string" ? prop.value : null;
-      defineFrozenAccessor(handle, prop.name, function () {
+      defineFrozenAccessor(handle, prop.name, () => {
         if (!targetId || !setHas.call(missionObjectIds, targetId)) return null;
         return mapGet.call(handles, targetId) ?? null;
       });
@@ -705,7 +707,7 @@ export const SANDBOX_BOOTSTRAP = `
         ? origArraySlice.call(prop.value)
         : [];
       let cached = null;
-      defineFrozenAccessor(handle, prop.name, function () {
+      defineFrozenAccessor(handle, prop.name, () => {
         if (cached === null) {
           const list = [];
           for (let i = 0; i < targetIds.length; i++) {
@@ -740,86 +742,100 @@ export const SANDBOX_BOOTSTRAP = `
     );
     const tagSet = new origSet(frozenTags);
 
-    const selfOn = origFreeze(function on(name, handler) {
-      if (!activeEntry || activeEntry.objectId !== objectId) {
-        throw new origTypeError("Cannot register a listener on another object");
-      }
-      registerListenerFor(objectId, name, handler, true);
-    });
+    const selfOn = origFreeze({
+      on(name, handler) {
+        if (!activeEntry || activeEntry.objectId !== objectId) {
+          throw new origTypeError("Cannot register a listener on another object");
+        }
+        registerListenerFor(objectId, name, handler, true);
+      },
+    }.on);
 
-    const call = origFreeze(function call(actionName, values) {
-      if (typeof actionName !== "string" || actionName.length === 0) {
-        throw new origTypeError("The name of an Object Action must be a non-empty string");
-      }
-      const valuesJson = serializeValues(values);
-      if (!activeEntry || activeEntry.disabled || activeEntry.removed || activeHasEnded) return;
-      host.callObjectAction(activeEntry.objectId, objectId, actionName, valuesJson);
-    });
+    const call = origFreeze({
+      call(actionName, values) {
+        if (typeof actionName !== "string" || actionName.length === 0) {
+          throw new origTypeError("The name of an Object Action must be a non-empty string");
+        }
+        const valuesJson = serializeValues(values);
+        if (!activeEntry || activeEntry.disabled || activeEntry.removed || activeHasEnded) return;
+        host.callObjectAction(activeEntry.objectId, objectId, actionName, valuesJson);
+      },
+    }.call);
 
-    const isAvailable = origFreeze(function isAvailable(actionName) {
-      if (typeof actionName !== "string") {
-        throw new origTypeError("The name of an Object Action must be a string");
-      }
-      if (actionName.length === 0) return false;
-      return host.isActionAvailable(objectId, actionName);
-    });
+    const isAvailable = origFreeze({
+      isAvailable(actionName) {
+        if (typeof actionName !== "string") {
+          throw new origTypeError("The name of an Object Action must be a string");
+        }
+        if (actionName.length === 0) return false;
+        return host.isActionAvailable(objectId, actionName);
+      },
+    }.isAvailable);
 
-    const setAvailable = origFreeze(function setAvailable(actionName, yesOrNo) {
-      if (!activeEntry || activeEntry.objectId !== objectId) {
-        throw new origTypeError("Cannot change availability of another object");
-      }
-      if (typeof actionName !== "string" || actionName.length === 0) {
-        throw new origTypeError("The name of an Object Action must be a non-empty string");
-      }
-      if (typeof yesOrNo !== "boolean") {
-        throw new origTypeError("setAvailable expects a boolean");
-      }
-      if (activeHasEnded || activeEntry.removed) return;
-      if (!host.setActionAvailable(objectId, actionName, yesOrNo)) {
-        throw new origError('Unknown Object Action "' + actionName + '"');
-      }
-    });
+    const setAvailable = origFreeze({
+      setAvailable(actionName, yesOrNo) {
+        if (!activeEntry || activeEntry.objectId !== objectId) {
+          throw new origTypeError("Cannot change availability of another object");
+        }
+        if (typeof actionName !== "string" || actionName.length === 0) {
+          throw new origTypeError("The name of an Object Action must be a non-empty string");
+        }
+        if (typeof yesOrNo !== "boolean") {
+          throw new origTypeError("setAvailable expects a boolean");
+        }
+        if (activeHasEnded || activeEntry.removed) return;
+        if (!host.setActionAvailable(objectId, actionName, yesOrNo)) {
+          throw new origError('Unknown Object Action "' + actionName + '"');
+        }
+      },
+    }.setAvailable);
 
-    const remove = origFreeze(function remove() {
-      if (!activeEntry || activeEntry.objectId !== objectId) {
-        throw new origTypeError("Cannot remove another object");
-      }
-      if (activeHasEnded || activeEntry.removed) return;
-      activeEntry.removed = true;
-      activeHasEnded = true;
-      if (
-        activeAction &&
-        !activeAction.settled &&
-        activeAction.objectId === objectId &&
-        activeRoutineId === null
-      ) {
-        activeAction.settled = true;
-      }
-      activeEntry.listeners.length = 0;
-      mapClear.call(activeEntry.actionHandlers);
-      clearPendingWaitsFor(objectId);
-      host.removeObject(objectId);
-    });
+    const remove = origFreeze({
+      remove() {
+        if (!activeEntry || activeEntry.objectId !== objectId) {
+          throw new origTypeError("Cannot remove another object");
+        }
+        if (activeHasEnded || activeEntry.removed) return;
+        activeEntry.removed = true;
+        activeHasEnded = true;
+        if (
+          activeAction &&
+          !activeAction.settled &&
+          activeAction.objectId === objectId &&
+          activeRoutineId === null
+        ) {
+          activeAction.settled = true;
+        }
+        activeEntry.listeners.length = 0;
+        mapClear.call(activeEntry.actionHandlers);
+        clearPendingWaitsFor(objectId);
+        host.removeObject(objectId);
+      },
+    }.remove);
 
-    const hasTag = origFreeze(function hasTag(tag) {
-      if (typeof tag !== "string") {
-        throw new origTypeError("hasTag expects a string tag");
-      }
-      return setHas.call(tagSet, tag);
-    });
+    const hasTag = origFreeze({
+      hasTag(tag) {
+        if (typeof tag !== "string") {
+          throw new origTypeError("hasTag expects a string tag");
+        }
+        return setHas.call(tagSet, tag);
+      },
+    }.hasTag);
 
-    const distanceTo = origFreeze(function distanceTo(other) {
-      const otherId = mapGet.call(handleIds, other);
-      if (otherId === undefined) {
-        throw new origTypeError("distanceTo expects an object");
-      }
-      const from = host.getObjectPosition(objectId);
-      const to = host.getObjectPosition(otherId);
-      if (!from || !to) {
-        throw new origTypeError("distanceTo expects an object with a position");
-      }
-      return origHypot(to.x - from.x, to.y - from.y, to.z - from.z);
-    });
+    const distanceTo = origFreeze({
+      distanceTo(other) {
+        const otherId = mapGet.call(handleIds, other);
+        if (otherId === undefined) {
+          throw new origTypeError("distanceTo expects an object");
+        }
+        const from = host.getObjectPosition(objectId);
+        const to = host.getObjectPosition(otherId);
+        if (!from || !to) {
+          throw new origTypeError("distanceTo expects an object with a position");
+        }
+        return origHypot(to.x - from.x, to.y - from.y, to.z - from.z);
+      },
+    }.distanceTo);
 
     function runPartMovement(methodName, actionLabel, seconds, startFn) {
       if (!activeEntry || activeEntry.objectId !== objectId) {
@@ -835,33 +851,37 @@ export const SANDBOX_BOOTSTRAP = `
     const partsObj = {};
     for (let i = 0; i < partNames.length; i++) {
       const partName = partNames[i];
-      const moveTo = origFreeze(function moveTo(place, seconds) {
-        if (!activeEntry || activeEntry.objectId !== objectId) {
-          throw new origTypeError("Cannot move a Part of another object");
-        }
-        const target = validatePlace(place);
-        return runPartMovement("moveTo", "move", seconds, (routineId) =>
-          host.startPartMove(objectId, routineId, partName, target, seconds),
-        );
-      });
-      const turnTo = origFreeze(function turnTo(angle, seconds) {
-        if (!activeEntry || activeEntry.objectId !== objectId) {
-          throw new origTypeError("Cannot turn a Part of another object");
-        }
-        if (typeof angle !== "number" || !origIsFinite(angle)) {
-          throw new origTypeError("turnTo expects a finite angle in degrees");
-        }
-        return runPartMovement("turnTo", "turn", seconds, (routineId) =>
-          host.startPartTurn(objectId, routineId, partName, angle, seconds),
-        );
-      });
+      const moveTo = origFreeze({
+        moveTo(place, seconds) {
+          if (!activeEntry || activeEntry.objectId !== objectId) {
+            throw new origTypeError("Cannot move a Part of another object");
+          }
+          const target = validatePlace(place);
+          return runPartMovement("moveTo", "move", seconds, (routineId) =>
+            host.startPartMove(objectId, routineId, partName, target, seconds),
+          );
+        },
+      }.moveTo);
+      const turnTo = origFreeze({
+        turnTo(angle, seconds) {
+          if (!activeEntry || activeEntry.objectId !== objectId) {
+            throw new origTypeError("Cannot turn a Part of another object");
+          }
+          if (typeof angle !== "number" || !origIsFinite(angle)) {
+            throw new origTypeError("turnTo expects a finite angle in degrees");
+          }
+          return runPartMovement("turnTo", "turn", seconds, (routineId) =>
+            host.startPartTurn(objectId, routineId, partName, angle, seconds),
+          );
+        },
+      }.turnTo);
       const partHandle = { moveTo, turnTo };
-      defineFrozenAccessor(partHandle, "position", function () {
-        return freezePosition(host.getPartPosition(objectId, partName));
-      });
-      defineFrozenAccessor(partHandle, "rotation", function () {
-        return host.getPartRotation(objectId, partName) ?? 0;
-      });
+      defineFrozenAccessor(partHandle, "position", () =>
+        freezePosition(host.getPartPosition(objectId, partName)),
+      );
+      defineFrozenAccessor(partHandle, "rotation", () =>
+        host.getPartRotation(objectId, partName) ?? 0,
+      );
       partsObj[partName] = origFreeze(partHandle);
     }
     origFreeze(partsObj);
@@ -882,28 +902,22 @@ export const SANDBOX_BOOTSTRAP = `
     defineFrozenAccessor(
       handle,
       "position",
-      function () {
-        return freezePosition(host.getObjectPosition(objectId));
-      },
+      () => freezePosition(host.getObjectPosition(objectId)),
       undefined,
       true,
     );
     defineFrozenAccessor(
       handle,
       "rotation",
-      function () {
-        return host.getObjectRotation(objectId) ?? 0;
-      },
+      () => host.getObjectRotation(objectId) ?? 0,
       undefined,
       true,
     );
     defineFrozenAccessor(
       handle,
       "visible",
-      function () {
-        return host.getObjectVisible(objectId) ?? false;
-      },
-      function (value) {
+      () => host.getObjectVisible(objectId) ?? false,
+      (value) => {
         if (!activeEntry || activeEntry.objectId !== objectId) {
           throw new origTypeError("Cannot change another object's visible property");
         }
@@ -933,24 +947,24 @@ export const SANDBOX_BOOTSTRAP = `
   }
 
   const mission = {};
-  defineFrozenAccessor(mission, "time", function () {
-    return host.getMissionTime();
-  });
+  defineFrozenAccessor(mission, "time", () => host.getMissionTime());
   origFreeze(mission);
 
-  const find = origFreeze(function find(tag) {
-    if (typeof tag !== "string") {
-      throw new origTypeError("find expects a string tag");
-    }
-    const ids = host.findObjectsByTag(tag);
-    charge(ids.length);
-    const results = [];
-    for (let i = 0; i < ids.length; i++) {
-      const handle = mapGet.call(handles, ids[i]);
-      if (handle) results.push(handle);
-    }
-    return results;
-  });
+  const find = origFreeze({
+    find(tag) {
+      if (typeof tag !== "string") {
+        throw new origTypeError("find expects a string tag");
+      }
+      const ids = host.findObjectsByTag(tag);
+      charge(ids.length);
+      const results = [];
+      for (let i = 0; i < ids.length; i++) {
+        const handle = mapGet.call(handles, ids[i]);
+        if (handle) results.push(handle);
+      }
+      return results;
+    },
+  }.find);
 
   function createObjectScope(objectId) {
     const entry = {
@@ -963,82 +977,96 @@ export const SANDBOX_BOOTSTRAP = `
     };
     mapSet.call(objects, objectId, entry);
 
-    const on = origFreeze(function on(name, handler) {
-      registerListenerFor(objectId, name, handler, false);
-    });
+    const on = origFreeze({
+      on(name, handler) {
+        registerListenerFor(objectId, name, handler, false);
+      },
+    }.on);
 
-    const send = origFreeze(function send(name, values) {
-      if (typeof name !== "string" || name.length === 0) {
-        throw new origTypeError("The name of an Object Event must be a non-empty string");
-      }
-      if (setHas.call(reservedEventSet, name)) {
-        throw new origError('Cannot send predefined Object Event "' + name + '"');
-      }
-      const valuesJson = serializeValues(values);
-      if (activeHasEnded || entry.removed) return;
-      host.sendObjectEvent(objectId, name, valuesJson);
-    });
+    const send = origFreeze({
+      send(name, values) {
+        if (typeof name !== "string" || name.length === 0) {
+          throw new origTypeError("The name of an Object Event must be a non-empty string");
+        }
+        if (setHas.call(reservedEventSet, name)) {
+          throw new origError('Cannot send predefined Object Event "' + name + '"');
+        }
+        const valuesJson = serializeValues(values);
+        if (activeHasEnded || entry.removed) return;
+        host.sendObjectEvent(objectId, name, valuesJson);
+      },
+    }.send);
 
-    const action = origFreeze(function action(name, handler) {
-      if (typeof name !== "string" || name.length === 0) {
-        throw new origTypeError("The name of an Object Action must be a non-empty string");
-      }
-      if (typeof handler !== "function") {
-        throw new origTypeError("The handler of an Object Action must be a function");
-      }
-      if (entry.disabled || entry.removed || activeHasEnded) return;
-      mapSet.call(entry.actionHandlers, name, handler);
-    });
+    const action = origFreeze({
+      action(name, handler) {
+        if (typeof name !== "string" || name.length === 0) {
+          throw new origTypeError("The name of an Object Action must be a non-empty string");
+        }
+        if (typeof handler !== "function") {
+          throw new origTypeError("The handler of an Object Action must be a function");
+        }
+        if (entry.disabled || entry.removed || activeHasEnded) return;
+        mapSet.call(entry.actionHandlers, name, handler);
+      },
+    }.action);
 
-    const refuse = origFreeze(function refuse(reason) {
-      if (typeof reason !== "string" || reason.length === 0) {
-        throw new origTypeError("refuse expects a non-empty string reason");
-      }
-      if (
-        !activeAction ||
-        activeAction.settled ||
-        activeAction.objectId !== objectId
-      ) {
-        throw new origTypeError(
-          "refuse can only be called in an Object Action handler before it waits",
-        );
-      }
-      if (activeAction.refused === null) {
-        activeAction.refused = reason;
-      }
-      throw refusalSentinel;
-    });
+    const refuse = origFreeze({
+      refuse(reason) {
+        if (typeof reason !== "string" || reason.length === 0) {
+          throw new origTypeError("refuse expects a non-empty string reason");
+        }
+        if (
+          !activeAction ||
+          activeAction.settled ||
+          activeAction.objectId !== objectId
+        ) {
+          throw new origTypeError(
+            "refuse can only be called in an Object Action handler before it waits",
+          );
+        }
+        if (activeAction.refused === null) {
+          activeAction.refused = reason;
+        }
+        throw refusalSentinel;
+      },
+    }.refuse);
 
-    const wait = origFreeze(function wait(seconds) {
-      if (typeof seconds !== "number" || !origIsFinite(seconds)) {
-        throw new origTypeError("wait expects a finite number of seconds");
-      }
-      if (isReplaced(activeRoutineId) || entry.removed) return waitForever();
-      const waitId = host.startWait(objectId, activeRoutineId, seconds);
-      return trackWait(objectId, waitId);
-    });
+    const wait = origFreeze({
+      wait(seconds) {
+        if (typeof seconds !== "number" || !origIsFinite(seconds)) {
+          throw new origTypeError("wait expects a finite number of seconds");
+        }
+        if (isReplaced(activeRoutineId) || entry.removed) return waitForever();
+        const waitId = host.startWait(objectId, activeRoutineId, seconds);
+        return trackWait(objectId, waitId);
+      },
+    }.wait);
 
-    const behave = origFreeze(function behave(routine) {
-      if (typeof routine !== "function") {
-        throw new origTypeError("behave expects a function");
-      }
-      if (activeHasEnded || entry.removed) return;
-      const routineId = host.beginRoutine(objectId);
-      entry.currentRoutineId = routineId;
-      pendingRoutines.push({ objectId, routineId, routine });
-    });
+    const behave = origFreeze({
+      behave(routine) {
+        if (typeof routine !== "function") {
+          throw new origTypeError("behave expects a function");
+        }
+        if (activeHasEnded || entry.removed) return;
+        const routineId = host.beginRoutine(objectId);
+        entry.currentRoutineId = routineId;
+        pendingRoutines.push({ objectId, routineId, routine });
+      },
+    }.behave);
 
-    const log = origFreeze(function log() {
-      if (activeHasEnded || entry.removed) return;
-      let text = "";
-      for (let i = 0; i < arguments.length; i++) {
-        if (i > 0) text += " ";
-        text += formatValue(arguments[i]);
-      }
-      const stack = new origError().stack || "";
-      charge(text.length);
-      host.log(objectId, text, stack);
-    });
+    const log = origFreeze({
+      log() {
+        if (activeHasEnded || entry.removed) return;
+        let text = "";
+        for (let i = 0; i < arguments.length; i++) {
+          if (i > 0) text += " ";
+          text += formatValue(arguments[i]);
+        }
+        const stack = new origError().stack || "";
+        charge(text.length);
+        host.log(objectId, text, stack);
+      },
+    }.log);
 
     return {
       self: getHandle(objectId),
