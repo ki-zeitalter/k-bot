@@ -14,7 +14,7 @@ import {
   type PlaybackRendering,
   type PlaybackSession,
   type PlaybackSound,
-  type PlaybackSoundOptions,
+  type PlaybackSoundMountOptions,
 } from "../src/mission-runner/playback.ts";
 import type { Interpolation } from "../src/rendering/interpolation.ts";
 import type {
@@ -138,78 +138,69 @@ function createFakeRendering() {
   };
 }
 
-interface FakeSoundInstance {
-  readonly options: PlaybackSoundOptions<string>;
-  readonly adapter: PlaybackSound;
-  readonly updates: {
+function createFakeSound() {
+  const mounts: PlaybackSoundMountOptions<string>[] = [];
+  const updates: {
     state: SimulationState;
     events: readonly SimulationEvent[];
-  }[];
-  readonly disposed: boolean;
-  unlock(): void;
-  setActive(active: readonly StartedSound[]): void;
-  setStarted(started: readonly StartedSound[]): void;
-}
+  }[] = [];
+  let createCount = 0;
+  let unmountCount = 0;
+  let muted = false;
+  let started: readonly StartedSound[] = [];
+  let active: readonly StartedSound[] = [];
 
-function createFakeSoundFactory() {
-  const instances: FakeSoundInstance[] = [];
+  const adapter: PlaybackSound<string> = {
+    get muted() {
+      return muted;
+    },
+    get started() {
+      return started;
+    },
+    get active() {
+      return active;
+    },
+    mount(options) {
+      mounts.push(options);
+      started = [];
+      active = [];
+    },
+    unmount() {
+      unmountCount += 1;
+      started = [];
+      active = [];
+    },
+    update(state, events) {
+      updates.push({ state, events });
+    },
+    toggleMute() {
+      muted = !muted;
+    },
+  };
 
-  function create(options: PlaybackSoundOptions<string>): PlaybackSound {
-    let muted = options.muted;
-    let unlocked = options.unlocked;
-    let disposed = false;
-    let started: readonly StartedSound[] = [];
-    let active: readonly StartedSound[] = [];
-    const updates: {
-      state: SimulationState;
-      events: readonly SimulationEvent[];
-    }[] = [];
-
-    const adapter: PlaybackSound = {
-      get muted() {
-        return muted;
-      },
-      get unlocked() {
-        return unlocked;
-      },
-      get started() {
-        return started;
-      },
-      get active() {
-        return active;
-      },
-      update(state, events) {
-        updates.push({ state, events });
-      },
-      toggleMute() {
-        muted = !muted;
-      },
-      dispose() {
-        disposed = true;
-      },
-    };
-
-    instances.push({
-      options,
-      adapter,
-      updates,
-      get disposed() {
-        return disposed;
-      },
-      unlock() {
-        unlocked = true;
-      },
-      setActive(next) {
-        active = next;
-      },
-      setStarted(next) {
-        started = next;
-      },
-    });
+  function create(): PlaybackSound<string> {
+    createCount += 1;
     return adapter;
   }
 
-  return { create, instances };
+  return {
+    create,
+    adapter,
+    mounts,
+    updates,
+    get createCount() {
+      return createCount;
+    },
+    get unmountCount() {
+      return unmountCount;
+    },
+    setActive(next: readonly StartedSound[]) {
+      active = next;
+    },
+    setStarted(next: readonly StartedSound[]) {
+      started = next;
+    },
+  };
 }
 
 function createFakeInputFactory() {
@@ -343,7 +334,7 @@ function createTestHarness(options?: {
 }) {
   const runner = options?.runner ?? createMissionRunner({ wasm: quickjsWasm });
   const rendering = createFakeRendering();
-  const sounds = createFakeSoundFactory();
+  const sound = createFakeSound();
   const input = createFakeInputFactory();
   const scheduler = createFakeScheduler();
   const logger = createFakeLogger();
@@ -352,7 +343,7 @@ function createTestHarness(options?: {
   const session = createPlaybackSession<string, string>({
     runner,
     createRendering: () => rendering.adapter,
-    createSound: sounds.create,
+    createSound: sound.create,
     createInput: input.create,
     scheduler: scheduler.adapter,
     logger: logger.adapter,
@@ -367,7 +358,7 @@ function createTestHarness(options?: {
     session,
     runner,
     rendering,
-    sounds,
+    sound,
     input,
     scheduler,
     logger,
@@ -399,13 +390,15 @@ test("starts a Mission, mounts Rendering and Sound, and stops cleanly", async ()
   expect(h.rendering.mounts[0]!.models).toBe(loaded.models);
   expect(h.rendering.draws).toHaveLength(1);
   expect(h.rendering.draws[0]!.interpolation).toBeUndefined();
-  expect(h.sounds.instances).toHaveLength(1);
-  expect(h.sounds.instances[0]!.options.backgroundSound).toBe("station-hum");
-  expect(h.sounds.instances[0]!.updates).toHaveLength(1);
+  expect(h.sound.createCount).toBe(1);
+  expect(h.sound.mounts).toHaveLength(1);
+  expect(h.sound.mounts[0]!.backgroundSound).toBe("station-hum");
+  expect(h.sound.updates).toHaveLength(1);
   expect(h.input.enabled).toBe(true);
   expect(h.scheduler.pending.size).toBe(1);
   expect(h.outcomes).toEqual([{ mission, outcome: { status: "running" } }]);
 
+  const unmountsBeforeStop = h.sound.unmountCount;
   h.session.stop();
   expect(h.session.ready).toBe(false);
   expect(h.session.state).toBeNull();
@@ -413,7 +406,7 @@ test("starts a Mission, mounts Rendering and Sound, and stops cleanly", async ()
   expect(h.session.clip).toBeNull();
   expect(h.session.log).toEqual([]);
   expect(h.rendering.unmountCount).toBe(1);
-  expect(h.sounds.instances[0]!.disposed).toBe(true);
+  expect(h.sound.unmountCount).toBe(unmountsBeforeStop + 1);
   expect(h.scheduler.pending.size).toBe(0);
   expect(h.scheduler.cancelled).toHaveLength(1);
   expect(h.input.enabled).toBe(false);
@@ -470,7 +463,7 @@ test("tracks interpolation previousState across sub-step frames and forwards Sim
   const landingDraws = h.rendering.draws.filter((d) =>
     d.events?.some((e) => e.type === "landing"),
   );
-  const landingSoundUpdates = h.sounds.instances[0]!.updates.filter((u) =>
+  const landingSoundUpdates = h.sound.updates.filter((u) =>
     u.events.some((e) => e.type === "landing"),
   );
   expect(landingDraws).toHaveLength(1);
@@ -515,11 +508,11 @@ test("pause freezes Simulation Steps while keeping draws alive, and advance step
   expect(h.rendering.draws.length).toBe(drawsBeforePauseFrames + 2);
 
   // advance(0) draws and updates Sound without stepping.
-  const soundUpdatesBefore = h.sounds.instances[0]!.updates.length;
+  const soundUpdatesBefore = h.sound.updates.length;
   h.session.advance(0);
   expect(h.session.state?.step).toBe(0);
   expect(h.rendering.draws.length).toBe(drawsBeforePauseFrames + 3);
-  expect(h.sounds.instances[0]!.updates.length).toBe(soundUpdatesBefore + 1);
+  expect(h.sound.updates.length).toBe(soundUpdatesBefore + 1);
 
   // advance(10) runs 10 steps and draws with undefined interpolation.
   h.session.advance(10);
@@ -533,17 +526,15 @@ test("pause freezes Simulation Steps while keeping draws alive, and advance step
   expect(h.session.state?.step).toBe(11);
 });
 
-test("persists muted and unlocked Sound state across restart and across Missions", async () => {
+test("reuses one Sound instance via mount and unmount across restart and across Missions", async () => {
   const h = createTestHarness();
   const loaded = makeLoadedMission(
     makeMission({ backgroundSound: "station-hum" }),
   );
   await h.session.start(loaded, { seed: 100 });
 
-  const firstSound = h.sounds.instances[0]!;
-  firstSound.unlock();
-  firstSound.setActive([{ name: "siren", loop: true, object: "beacon-1" }]);
-  firstSound.setStarted([{ name: "siren", loop: true, object: "beacon-1" }]);
+  h.sound.setActive([{ name: "siren", loop: true, object: "beacon-1" }]);
+  h.sound.setStarted([{ name: "siren", loop: true, object: "beacon-1" }]);
   expect(h.session.activeSounds).toHaveLength(1);
   expect(h.session.startedSounds).toHaveLength(1);
 
@@ -551,19 +542,22 @@ test("persists muted and unlocked Sound state across restart and across Missions
   h.input.pressMute();
   expect(h.session.muted).toBe(true);
 
+  const unmountsBeforeRestart = h.sound.unmountCount;
   await h.session.restart();
-  expect(firstSound.disposed).toBe(true);
+  expect(h.sound.createCount).toBe(1);
+  expect(h.sound.unmountCount).toBe(unmountsBeforeRestart + 1);
+  expect(h.sound.mounts).toHaveLength(2);
   expect(h.session.muted).toBe(true);
-  expect(h.sounds.instances[1]!.options.muted).toBe(true);
-  expect(h.sounds.instances[1]!.options.unlocked).toBe(true);
 
   h.session.stop();
   expect(h.session.muted).toBe(true);
+  expect(h.session.activeSounds).toEqual([]);
+  expect(h.session.startedSounds).toEqual([]);
 
   await h.session.start(loaded, { seed: 200 });
+  expect(h.sound.createCount).toBe(1);
+  expect(h.sound.mounts).toHaveLength(3);
   expect(h.session.muted).toBe(true);
-  expect(h.sounds.instances[2]!.options.muted).toBe(true);
-  expect(h.sounds.instances[2]!.options.unlocked).toBe(true);
 });
 
 test("handles overlapping restarts and stop during an in-flight restart cleanly", async () => {
@@ -579,23 +573,24 @@ test("handles overlapping restarts and stop during an in-flight restart cleanly"
   expect(await initialStart).toBe(true);
 
   // Trigger two overlapping restarts before WASM resolves.
+  const unmountsBefore = h.sound.unmountCount;
   const firstRestart = h.session.restart();
   expect(h.session.ready).toBe(false);
-  expect(h.sounds.instances[0]!.disposed).toBe(true);
+  expect(h.sound.unmountCount).toBe(unmountsBefore + 1);
   expect(h.session.activeSounds).toEqual([]);
   expect(h.input.enabled).toBe(false);
   expect(h.scheduler.pending.size).toBe(0);
 
   const secondRestart = h.session.restart();
   const mountsBefore = h.rendering.mounts.length;
-  const soundsBefore = h.sounds.instances.length;
+  const soundMountsBefore = h.sound.mounts.length;
 
-  // Superseded restart resolves first: returns false without mounting Rendering or creating Sound.
+  // Superseded restart resolves first: returns false without mounting Rendering or Sound.
   wasm.resolve(1);
   expect(await firstRestart).toBe(false);
   expect(h.session.ready).toBe(false);
   expect(h.rendering.mounts.length).toBe(mountsBefore);
-  expect(h.sounds.instances.length).toBe(soundsBefore);
+  expect(h.sound.mounts.length).toBe(soundMountsBefore);
 
   // Winning restart resolves: returns true with a fresh seed.
   wasm.resolve(2);
@@ -604,7 +599,7 @@ test("handles overlapping restarts and stop during an in-flight restart cleanly"
   expect(h.session.seed).not.toBe(100);
   expect(h.input.enabled).toBe(true);
   expect(h.rendering.mounts.length).toBe(mountsBefore + 1);
-  expect(h.sounds.instances).toHaveLength(2);
+  expect(h.sound.mounts).toHaveLength(2);
 
   // Stopping during an in-flight restart cancels it cleanly.
   const cancelledRestart = h.session.restart();
@@ -612,7 +607,7 @@ test("handles overlapping restarts and stop during an in-flight restart cleanly"
   wasm.resolve(3);
   expect(await cancelledRestart).toBe(false);
   expect(h.session.ready).toBe(false);
-  expect(h.sounds.instances).toHaveLength(2);
+  expect(h.sound.mounts).toHaveLength(2);
 });
 
 test("cleans up cleanly if starting an invalid Mission throws while another Mission is active", async () => {
@@ -733,7 +728,7 @@ test("captures Sound runtime logs and ignores stale callbacks after restart", as
   const h = createTestHarness();
   await h.session.start(makeLoadedMission(makeMission()), { seed: 1 });
 
-  const firstSoundOnLog = h.sounds.instances[0]!.options.onLog;
+  const firstSoundOnLog = h.sound.mounts[0]!.onLog;
   firstSoundOnLog({ step: 1, kind: "error", text: 'Missing sound Asset "x"' });
   expect(h.session.log.some((e) => e.text === 'Missing sound Asset "x"')).toBe(
     true,

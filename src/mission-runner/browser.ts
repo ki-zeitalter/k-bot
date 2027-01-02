@@ -14,7 +14,6 @@ import {
   type PlaybackRendering,
   type PlaybackSession,
   type PlaybackSound,
-  type PlaybackSoundOptions,
 } from "./playback.ts";
 
 export type LoadedBrowserMission = LoadedMission<LoadedModel, AudioBuffer>;
@@ -23,9 +22,7 @@ export type BrowserPlaybackSession = PlaybackSession<LoadedModel, AudioBuffer>;
 
 interface SharedBrowserPlaybackOptions {
   readonly runner?: MissionRunner;
-  readonly createSound?: (
-    options: PlaybackSoundOptions<AudioBuffer>,
-  ) => PlaybackSound;
+  readonly createSound?: () => PlaybackSound<AudioBuffer>;
   readonly createInput?: (onToggleMute: () => void) => PlaybackInput;
   readonly scheduler?: FrameScheduler;
   readonly logger?: PlaybackLogger;
@@ -70,8 +67,7 @@ export function createBrowserPlaybackSession(
       }),
     createSound:
       options.createSound ??
-      ((soundOptions) =>
-        createSound({ ...soundOptions, catalog: assetCatalog }, window)),
+      (() => createSound({ catalog: assetCatalog }, window)),
     createInput:
       options.createInput ??
       ((onToggleMute) => createKeyboardInput(window, onToggleMute)),
