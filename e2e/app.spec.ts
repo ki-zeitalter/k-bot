@@ -2333,3 +2333,225 @@ test.describe("when Object Code hits an endless loop or memory limit", () => {
     ).toBe(true);
   });
 });
+
+test("shows Solved when Object Code calls mission.solve(), stands still, and Restart or Back to the list clears the result", async ({
+  page,
+}) => {
+  const solvableMission = makeCustomMission({
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    title: "Quick escape",
+    goal: "Reach the exit.",
+    definitions: {
+      goal: {
+        name: "Goal",
+        parts: {},
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, async () => {",
+          "  await wait(0.1);",
+          "  mission.solve();",
+          '  mission.fail("Should be ignored");',
+          "});",
+        ],
+      },
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      {
+        id: "goal-1",
+        definition: "goal",
+        position: { x: 2, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  await openMission(page, "/?paused", { mission: solvableMission, seed: 11 });
+  await page.evaluate(() => {
+    document.documentElement.dataset["pageMarker"] = "same-page";
+  });
+
+  // Steps 1..6: still running; wait(0.1) finishes on step 6 and resumes on step 7.
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(6));
+  expect(await page.evaluate(() => window.testHook!.view)).toBe("playing");
+  expect(await page.evaluate(() => window.testHook!.state!.outcome)).toEqual({
+    status: "running",
+  });
+  await expect(page.getByRole("heading", { name: "Solved" })).toBeHidden();
+  const posAtStep6 = await androidPosition(page);
+
+  // Step 7: mission.solve() runs, step 7 completes (android moves), and Simulation then stands still.
+  await page.evaluate(() => window.testHook!.advance(1));
+  await page.keyboard.up("ArrowRight");
+  expect(await page.evaluate(() => window.testHook!.view)).toBe("result");
+  expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(7);
+  expect(await page.evaluate(() => window.testHook!.state!.outcome)).toEqual({
+    status: "solved",
+  });
+  const posAtStep7 = await androidPosition(page);
+  expect(posAtStep7.x).toBeGreaterThan(posAtStep6.x);
+
+  const resultRegion = page.getByRole("region", { name: "Solved" });
+  await expect(resultRegion).toBeVisible();
+  await expect(
+    resultRegion.getByRole("heading", { name: "Solved" }),
+  ).toBeVisible();
+  await expect(resultRegion).not.toContainText("Should be ignored");
+  await expect(page.getByRole("button", { name: "Restart" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Back to the list" }),
+  ).toBeVisible();
+
+  // Credits stay reachable from the result view.
+  await page.getByRole("button", { name: "Credits" }).click();
+  await expect(page.getByRole("dialog", { name: "Credits" })).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("dialog", { name: "Credits" })).toBeHidden();
+
+  // Further inputs and advance calls leave the Simulation standing still.
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(20));
+  await page.keyboard.up("ArrowRight");
+  expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(7);
+  expect(await androidPosition(page)).toEqual(posAtStep7);
+
+  // Restart runs from the beginning without reloading and leaves nothing of the old result.
+  const seedBeforeRestart = await page.evaluate(() => window.testHook!.seed);
+  await page.getByRole("button", { name: "Restart" }).click();
+  await page.waitForFunction(
+    () =>
+      window.testHook?.ready === true && window.testHook?.view === "playing",
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
+  ).toBe("same-page");
+  expect(await page.evaluate(() => window.testHook!.seed)).not.toBe(
+    seedBeforeRestart,
+  );
+  expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(0);
+  expect(await page.evaluate(() => window.testHook!.state!.outcome)).toEqual({
+    status: "running",
+  });
+  expect(await androidPosition(page)).toEqual(START);
+  await expect(page.getByRole("heading", { name: "Solved" })).toBeHidden();
+  await expect(page.getByText("Solved")).toHaveCount(0);
+
+  // Play again until solved, then go Back to the list without reloading.
+  await page.keyboard.down("ArrowRight");
+  await page.evaluate(() => window.testHook!.advance(7));
+  await page.keyboard.up("ArrowRight");
+  expect(await androidPosition(page)).not.toEqual(START);
+  await expect(page.getByRole("region", { name: "Solved" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Back to the list" }).click();
+  expect(
+    await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
+  ).toBe("same-page");
+  expect(await page.evaluate(() => window.testHook!.view)).toBe("list");
+  await expect(page.getByRole("list", { name: "Missions" })).toBeVisible();
+  await expect(page.getByText("Solved")).toHaveCount(0);
+});
+
+test("shows Failed with the reason in real time, stands still, and clears the reason on Restart", async ({
+  page,
+}) => {
+  const failableMission = makeCustomMission({
+    id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    title: "Alarm test",
+    goal: "Stay out of sight.",
+    definitions: {
+      camera: {
+        name: "Camera",
+        parts: {},
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, async () => {",
+          "  await wait(0.1);",
+          '  mission.fail("Spotted by camera");',
+          "  mission.solve();",
+          "});",
+        ],
+      },
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      {
+        id: "cam-1",
+        definition: "camera",
+        position: { x: 3, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  await openMission(page, "/", { mission: failableMission, seed: 22 });
+  await page.evaluate(() => {
+    document.documentElement.dataset["pageMarker"] = "same-page";
+  });
+
+  // Runs in real time without ?paused and stops automatically when failed.
+  await page.waitForFunction(() => window.testHook?.view === "result");
+  expect(await page.evaluate(() => window.testHook!.state!.outcome)).toEqual({
+    status: "failed",
+    reason: "Spotted by camera",
+  });
+
+  const resultRegion = page.getByRole("region", { name: "Failed" });
+  await expect(resultRegion).toBeVisible();
+  await expect(
+    resultRegion.getByRole("heading", { name: "Failed" }),
+  ).toBeVisible();
+  await expect(resultRegion).toContainText("Spotted by camera");
+  await expect(page.getByRole("button", { name: "Restart" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Back to the list" }),
+  ).toBeVisible();
+
+  // Simulation stands still even in real time while holding movement keys.
+  const stoppedStep = await page.evaluate(() => window.testHook!.state!.step);
+  const stoppedPos = await androidPosition(page);
+  await page.keyboard.down("ArrowRight");
+  await page.waitForTimeout(200);
+  await page.keyboard.up("ArrowRight");
+  expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(
+    stoppedStep,
+  );
+  expect(await androidPosition(page)).toEqual(stoppedPos);
+
+  // Pause before clicking Restart so we can inspect step 0 cleanly.
+  await page.evaluate(() => window.testHook!.pause());
+  await page.getByRole("button", { name: "Restart" }).click();
+  await page.waitForFunction(
+    () =>
+      window.testHook?.ready === true && window.testHook?.view === "playing",
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
+  ).toBe("same-page");
+  expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(0);
+  expect(await page.evaluate(() => window.testHook!.state!.outcome)).toEqual({
+    status: "running",
+  });
+  expect(await androidPosition(page)).toEqual(START);
+  await expect(page.getByText("Failed")).toHaveCount(0);
+  await expect(page.getByText("Spotted by camera")).toHaveCount(0);
+
+  // Back to the list returns cleanly without reloading.
+  await page.getByRole("button", { name: "Back to the list" }).click();
+  expect(await page.evaluate(() => window.testHook!.view)).toBe("list");
+  await expect(page.getByRole("list", { name: "Missions" })).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
+  ).toBe("same-page");
+});

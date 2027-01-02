@@ -1,7 +1,9 @@
-import type { Mission } from "../simulation/index.ts";
+import type { Mission, MissionOutcome } from "../simulation/index.ts";
 import type { BuiltInMission } from "./types.ts";
 
 export type { BuiltInMission, PageView } from "./types.ts";
+
+export type FinishedOutcome = Exclude<MissionOutcome, { status: "running" }>;
 
 export interface PageCallbacks {
   readonly onChooseMission: (entry: BuiltInMission) => void;
@@ -14,6 +16,7 @@ export interface PageUi {
   showList(): void;
   showLoading(): void;
   showPlaying(mission: Mission): void;
+  showResult(mission: Mission, outcome: FinishedOutcome): void;
   showFileError(fileName: string, errors: readonly string[]): void;
 }
 
@@ -108,6 +111,27 @@ function buildListView(
   };
 }
 
+function buildActionButtons(
+  buttonClass: string,
+  callbacks: Pick<PageCallbacks, "onRestart" | "onBackToList">,
+): [HTMLButtonElement, HTMLButtonElement] {
+  const restartButton = createElement("button", buttonClass, "Restart");
+  restartButton.type = "button";
+  restartButton.addEventListener("click", () => {
+    restartButton.blur();
+    callbacks.onRestart();
+  });
+
+  const backButton = createElement("button", buttonClass, "Back to the list");
+  backButton.type = "button";
+  backButton.addEventListener("click", () => {
+    backButton.blur();
+    callbacks.onBackToList();
+  });
+
+  return [restartButton, backButton];
+}
+
 function buildHud(
   callbacks: Pick<PageCallbacks, "onRestart" | "onBackToList">,
 ) {
@@ -117,34 +141,58 @@ function buildHud(
   const hudGoal = createElement("p", "mission-hud-goal");
   const actions = createElement("div", "mission-hud-actions");
 
-  const restartButton = createElement(
-    "button",
-    "mission-hud-button",
-    "Restart",
-  );
-  restartButton.type = "button";
-  restartButton.addEventListener("click", () => {
-    restartButton.blur();
-    callbacks.onRestart();
-  });
-
-  const backButton = createElement(
-    "button",
-    "mission-hud-button",
-    "Back to the list",
-  );
-  backButton.type = "button";
-  backButton.addEventListener("click", () => {
-    backButton.blur();
-    callbacks.onBackToList();
-  });
-
   const hudInfo = createElement("div", "mission-hud-info");
   hudInfo.append(hudTitle, hudGoal);
-  actions.append(restartButton, backButton);
+  actions.append(...buildActionButtons("mission-hud-button", callbacks));
   hud.append(hudInfo, actions);
 
   return { hud, hudTitle, hudGoal };
+}
+
+function buildResultView(
+  callbacks: Pick<PageCallbacks, "onRestart" | "onBackToList">,
+) {
+  const resultView = createElement("section", "mission-result");
+  resultView.setAttribute("aria-labelledby", "mission-result-title");
+  resultView.hidden = true;
+
+  const card = createElement("div", "mission-result-card");
+  const missionTitle = createElement("p", "mission-result-mission");
+  const heading = createElement("h1", "mission-result-heading");
+  heading.id = "mission-result-title";
+  const reason = createElement("p", "mission-result-reason");
+  reason.hidden = true;
+
+  const actions = createElement("div", "mission-result-actions");
+  actions.append(...buildActionButtons("mission-result-button", callbacks));
+
+  card.append(missionTitle, heading, reason, actions);
+  resultView.append(card);
+
+  return {
+    resultView,
+    clearResult: () => {
+      resultView.hidden = true;
+      missionTitle.textContent = "";
+      heading.textContent = "";
+      reason.textContent = "";
+      reason.hidden = true;
+      delete card.dataset["status"];
+    },
+    setResult: (mission: Mission, outcome: FinishedOutcome) => {
+      missionTitle.textContent = mission.title;
+      card.dataset["status"] = outcome.status;
+      if (outcome.status === "solved") {
+        heading.textContent = "Solved";
+        reason.textContent = "";
+        reason.hidden = true;
+      } else {
+        heading.textContent = "Failed";
+        reason.textContent = outcome.reason;
+        reason.hidden = false;
+      }
+    },
+  };
 }
 
 export function mountPageUi(
@@ -159,12 +207,14 @@ export function mountPageUi(
     callbacks,
   );
   const { hud, hudTitle, hudGoal } = buildHud(callbacks);
+  const { resultView, clearResult, setResult } = buildResultView(callbacks);
 
-  container.append(listView, hud);
+  container.append(listView, hud, resultView);
 
   return {
     showList() {
       clearError();
+      clearResult();
       listView.hidden = false;
       hud.hidden = true;
       canvas.hidden = true;
@@ -172,6 +222,7 @@ export function mountPageUi(
     },
     showLoading() {
       clearError();
+      clearResult();
       listView.hidden = true;
       hud.hidden = true;
       canvas.hidden = true;
@@ -179,12 +230,22 @@ export function mountPageUi(
     },
     showPlaying(mission) {
       clearError();
+      clearResult();
       hudTitle.textContent = mission.title;
       hudGoal.textContent = mission.goal;
       listView.hidden = true;
       loadingDisplay.hidden = true;
       canvas.hidden = false;
       hud.hidden = false;
+    },
+    showResult(mission, outcome) {
+      clearError();
+      setResult(mission, outcome);
+      listView.hidden = true;
+      loadingDisplay.hidden = true;
+      hud.hidden = true;
+      canvas.hidden = false;
+      resultView.hidden = false;
     },
     showFileError,
   };

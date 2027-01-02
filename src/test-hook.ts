@@ -16,7 +16,7 @@ export interface MissionSummary {
  * Open the app with `?paused` to stay at the initial state until `advance` is called.
  */
 export interface TestHook {
-  /** True while a Mission is loaded and playing. */
+  /** True while a Mission is loaded (playing or showing its result). */
   readonly ready: boolean;
   /** Current view of the game's page. */
   readonly view: PageView;
