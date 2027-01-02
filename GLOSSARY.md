@@ -115,3 +115,11 @@ _Avoid_: Task, job, story
 **Run**:
 One pass of the software factory over a **Ticket**, which ends with a PR or a comment there unless it breaks off. A Ticket can have several Runs, and one that still waits to be started has none.
 _Avoid_: Build, job, execution
+
+**Architecture Scan**:
+A **Run** that looks for **Architecture Findings** in the code of the game and changes none of it. Its **Ticket** can say what to focus on.
+_Avoid_: Architecture review, audit, bare "scan"
+
+**Architecture Finding**:
+One place where the architecture of the game causes friction, with a proposed improvement, recorded as a **Ticket**. It is open, done or rejected.
+_Avoid_: Issue, candidate, bare "finding", which code reviews and checks have, too

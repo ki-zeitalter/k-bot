@@ -11,7 +11,7 @@ The relay of [ADR 0006](0006-relay-between-gemini-and-google.md) cannot help her
 
 ## Considered Options
 
-- **A self-hosted runner for the label**: needs no program of our own, but GitHub advises against such runners for public repos, because workflows of strangers could reach the Mac. Our program only asks for tickets and accepts nothing from outside.
+- **A self-hosted runner for the label**: needs no program of our own, but GitHub advises against such runners for public repos, because workflows of strangers could reach the Mac: a PR from a fork can change a workflow so that it asks for this runner. GitHub can hold such PRs until somebody approves them, but then one wrong click would expose the Google login and the App's key. Checked again on 2027-01-02 for Architecture Scans, with the same result; in a private repo, it would be different. Our program only asks for tickets and accepts nothing from outside.
 - **Only the command**: the safest reading of Google's rules, but no automatic process.
 - **One label and a setting that chooses the route**: a second label shows on the ticket what a run costs, and needs no change of the workflow.
 - **Copying the login to GitHub's runners**: not supported by Google, and a login that works from any computer would be stored with a third party.
@@ -28,6 +28,7 @@ The relay of [ADR 0006](0006-relay-between-gemini-and-google.md) cannot help her
 - If a run finds the login in its results, no other run starts until the login is revoked.
 - When the quota is used up, the run ends as `limit reached`. It never switches to the API by itself, and AI credits stay off, so that this route cannot cost money unnoticed.
 - **Addition of 2026-12-30:** a run can cost money after all, if its ticket has an `Assets:` line: then it may generate assets on fal.ai, up to the asset limit of the run ([ADR 0008](0008-factory-runs-generate-assets-through-a-relay.md)). The model itself still costs nothing.
+- **Addition of 2027-01-02:** Architecture Scans use this route only, because the API is too expensive for them. They have no schedule: the code owner starts each one with the label `factory:scan-mac` on a ticket, so the risk with Google's rules stays the one accepted above.
 - The run publishes as the factory's GitHub App ([ADR 0004](0004-factory-acts-as-one-github-app.md)), because text under the code owner's name would count as trusted. A second key of the App is in the macOS keychain, outside the container.
 - The login stays on the Mac between runs, in a volume that only containers of this route mount. Google does not list it among the account's connected apps, so the factory has a command that revokes it.
 - A flaw in `agy` or in the separation of the users could still expose the login. This is accepted, because only tickets by a trusted author reach the agent. The code owner's API project is in the same Google account and would be exposed, too.
