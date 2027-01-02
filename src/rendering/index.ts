@@ -17,6 +17,7 @@ import {
 } from "./character-animation.ts";
 import { createGameCamera, VIEW_HEIGHT } from "./game-camera.ts";
 import type { Interpolation } from "./interpolation.ts";
+import { buildLuminanceMask } from "./luminance-mask.ts";
 import { createNightView } from "./night-view.ts";
 import {
   createObjectClipPlayer,
@@ -24,15 +25,12 @@ import {
 } from "./object-animation.ts";
 import {
   createPartLightSystem,
-  disposePartLightRig,
-  type PartLightEntry,
-  type PartLightRig,
+  type PartLightHandle,
   type PartLightSystem,
 } from "./part-lights.ts";
 import { toScreen } from "./screen-position.ts";
 
 export {
-  createPlaceholderBox,
   loadMissionModels,
   loadModel,
   type LoadedMissionModels,
@@ -55,7 +53,7 @@ interface Moment {
 
 interface PartNode {
   readonly group: Group;
-  readonly lightRig: PartLightRig;
+  readonly lightHandle: PartLightHandle;
   readonly clipPlayer?: ObjectClipPlayer;
 }
 
@@ -108,7 +106,7 @@ function buildPartGroup(
     return {
       node: {
         group: partGroup,
-        lightRig: lightSystem.preparePart(null, false),
+        lightHandle: lightSystem.addPart(partGroup, null, false),
       },
     };
   }
@@ -117,7 +115,7 @@ function buildPartGroup(
   const visual = loaded ? cloneSkeleton(loaded.object) : createPlaceholderBox();
   partGroup.add(visual);
 
-  const lightRig = lightSystem.preparePart(visual, !loaded);
+  const lightHandle = lightSystem.addPart(partGroup, visual, !loaded);
   const animation =
     isAndroid && loaded
       ? createCharacterAnimation({ object: visual, clips: loaded.clips })
@@ -128,8 +126,8 @@ function buildPartGroup(
       : undefined;
 
   const node: PartNode = clipPlayer
-    ? { group: partGroup, lightRig, clipPlayer }
-    : { group: partGroup, lightRig };
+    ? { group: partGroup, lightHandle, clipPlayer }
+    : { group: partGroup, lightHandle };
   return animation ? { node, animation } : { node };
 }
 
@@ -156,9 +154,12 @@ function buildObjectNode(
     : { node: { group: objectGroup, parts: partNodes } };
 }
 
-function disposeObjectNode(node: ObjectNodes): void {
+function disposeObjectNode(
+  node: ObjectNodes,
+  lightSystem: PartLightSystem | undefined,
+): void {
   for (const part of node.parts.values()) {
-    disposePartLightRig(part.lightRig);
+    lightSystem?.removePart(part.lightHandle);
     part.clipPlayer?.dispose();
   }
   node.group.removeFromParent();
@@ -212,7 +213,6 @@ function updateObjectNode(
   prevObj: ObjectState | undefined,
   moment: Moment,
   lightSystem: PartLightSystem | undefined,
-  lightEntries: PartLightEntry[],
 ): void {
   const { alpha, effectiveStep } = moment;
   const position = prevObj
@@ -226,16 +226,8 @@ function updateObjectNode(
     const partNode = node.parts.get(part.name);
     if (!partNode) continue;
     updatePartGroup(partNode.group, part, prevObj?.parts[part.name], alpha);
-    lightSystem?.applyGlow(partNode.lightRig, part.light, effectiveStep);
+    lightSystem?.setPartLight(partNode.lightHandle, part.light, obj.visible);
     partNode.clipPlayer?.apply(effectiveStep);
-    if (part.light) {
-      lightEntries.push({
-        group: partNode.group,
-        rig: partNode.lightRig,
-        light: part.light,
-        visible: obj.visible,
-      });
-    }
   }
 }
 
@@ -262,7 +254,7 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
     animation?.dispose();
     animation = undefined;
     for (const node of objectNodes.values()) {
-      disposeObjectNode(node);
+      disposeObjectNode(node, lightSystem);
     }
     objectNodes.clear();
     lightSystem?.dispose();
@@ -279,7 +271,9 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
     night.setGround(state.bounds);
 
     const root = new Group();
-    const system = createPartLightSystem(root);
+    const system = createPartLightSystem(root, {
+      createLuminanceMask: buildLuminanceMask,
+    });
     for (const obj of state.objects) {
       const built = buildObjectNode(obj, state.android.id, models, system);
       root.add(built.node.group);
@@ -313,7 +307,7 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
         const activeIds = new Set(state.objects.map((obj) => obj.id));
         for (const [id, node] of objectNodes) {
           if (!activeIds.has(id)) {
-            disposeObjectNode(node);
+            disposeObjectNode(node, lightSystem);
             objectNodes.delete(id);
           }
         }
@@ -330,7 +324,6 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
         }
       }
 
-      const lightEntries: PartLightEntry[] = [];
       for (const obj of state.objects) {
         const node = objectNodes.get(obj.id);
         if (!node) continue;
@@ -340,7 +333,6 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
           previousObjects?.get(obj.id),
           moment,
           lightSystem,
-          lightEntries,
         );
       }
 
@@ -353,12 +345,7 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
       if (missionRoot && lightSystem) {
         missionRoot.updateMatrixWorld(true);
         focusVector.set(cameraTarget.x, cameraTarget.y, cameraTarget.z);
-        lightSystem.updateSurroundingLights(
-          lightEntries,
-          effectiveStep,
-          gameCamera.camera,
-          focusVector,
-        );
+        lightSystem.update(effectiveStep, gameCamera.camera, focusVector);
       }
 
       night.draw(gameCamera.camera);

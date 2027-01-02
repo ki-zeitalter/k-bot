@@ -1,6 +1,5 @@
 import {
   Box3,
-  CanvasTexture,
   Color,
   Frustum,
   Matrix4,
@@ -31,6 +30,41 @@ const MIN_FLOOR_LIGHT_HEIGHT = 0.25;
 /** One full flash cycle lasts 1 second (60 Simulation Steps): on for the first half, off for the second. */
 const FLASH_PERIOD_STEPS = STEPS_PER_SECOND;
 
+const PART_LIGHT_HANDLE: unique symbol = Symbol("PartLightHandle");
+
+/** Opaque handle identifying a Part registered with a `PartLightSystem`. */
+export interface PartLightHandle {
+  readonly [PART_LIGHT_HANDLE]: true;
+}
+
+export type LuminanceMaskBuilder = (texture: Texture) => Texture | null;
+
+export interface PartLightSystemOptions {
+  /** Adapter that turns a colored emissive texture into a tintable white-on-black mask. */
+  readonly createLuminanceMask?: LuminanceMaskBuilder;
+}
+
+export interface PartLightSystem {
+  /** Registers a newly mounted Part, cloning any glowing materials unless it is a placeholder. */
+  addPart(
+    group: Group,
+    visual: Object3D | null,
+    isPlaceholder: boolean,
+  ): PartLightHandle;
+  /** Records the Part's current light state and visibility for the next `update` pass. */
+  setPartLight(
+    handle: PartLightHandle,
+    light: PartLight | null,
+    visible: boolean,
+  ): void;
+  /** Unregisters a Part and disposes its cloned glowing materials. */
+  removePart(handle: PartLightHandle): void;
+  /** Updates all glowing materials and assigns pooled PointLights in a single pass. */
+  update(effectiveStep: number, camera: Camera, focusPoint: Vector3): void;
+  /** Disposes remaining cloned materials, pooled lights, and cached luminance masks. */
+  dispose(): void;
+}
+
 interface GlowingMaterialHandle {
   readonly material: MeshStandardMaterial;
   readonly originalEmissive: Color;
@@ -39,13 +73,16 @@ interface GlowingMaterialHandle {
   readonly maskTexture: Texture | null;
 }
 
-export interface PartLightRig {
+interface PartLightRecord {
+  readonly group: Group;
   readonly glowingMaterials: readonly GlowingMaterialHandle[];
   /** Local-space offset inside the Part where its surrounding PointLight originates. */
   readonly lightOffset: Vector3;
   readonly hasModel: boolean;
   /** True once this Part has had a PartLight, so switching it to `null` darkens its glow. */
   controlled: boolean;
+  light: PartLight | null;
+  visible: boolean;
 }
 
 interface SurroundingLightCandidate {
@@ -53,96 +90,6 @@ interface SurroundingLightCandidate {
   readonly color: string;
   readonly strength: number;
   readonly range: number;
-}
-
-export interface PartLightEntry {
-  readonly group: Group;
-  readonly rig: PartLightRig;
-  readonly light: PartLight | null;
-  readonly visible: boolean;
-}
-
-export interface PartLightSystem {
-  /** Prepares glowing material clones and light origin for a newly mounted Part. */
-  preparePart(visual: Object3D | null, isPlaceholder: boolean): PartLightRig;
-  /** Updates a Part's glowing materials for the current Simulation Step. */
-  applyGlow(
-    rig: PartLightRig,
-    light: PartLight | null,
-    effectiveStep: number,
-  ): void;
-  /** Assigns pooled PointLights to the most important active Part lights in view. */
-  updateSurroundingLights(
-    entries: readonly PartLightEntry[],
-    effectiveStep: number,
-    camera: Camera,
-    focusPoint: Vector3,
-  ): void;
-  /** Disposes pooled lights and per-Mission luminance mask textures. */
-  dispose(): void;
-}
-
-type DrawableImage = ImageBitmap | HTMLImageElement | HTMLCanvasElement;
-
-function asDrawableImage(source: unknown): DrawableImage | null {
-  if (
-    source instanceof ImageBitmap ||
-    source instanceof HTMLImageElement ||
-    source instanceof HTMLCanvasElement
-  ) {
-    return source.width > 0 && source.height > 0 ? source : null;
-  }
-  return null;
-}
-
-function toLuminancePixels(data: Uint8ClampedArray): void {
-  for (let i = 0; i < data.length; i += 4) {
-    const maxChannel = Math.max(
-      data[i] ?? 0,
-      data[i + 1] ?? 0,
-      data[i + 2] ?? 0,
-    );
-    data[i] = maxChannel;
-    data[i + 1] = maxChannel;
-    data[i + 2] = maxChannel;
-  }
-}
-
-/**
- * Converts a colored emissive map (e.g. cyan/amber pixels on black) into a white-on-black mask
- * so that `material.emissive` can tint those glowing areas to any color without multiplying to black.
- */
-function buildLuminanceMask(texture: Texture): CanvasTexture | null {
-  const image = asDrawableImage(texture.image);
-  if (!image) return null;
-
-  const canvas = document.createElement("canvas");
-  canvas.width = image.width;
-  canvas.height = image.height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-
-  try {
-    ctx.drawImage(image, 0, 0);
-  } catch {
-    return null;
-  }
-
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  toLuminancePixels(imageData.data);
-  ctx.putImageData(imageData, 0, 0);
-
-  const mask = new CanvasTexture(canvas);
-  mask.flipY = texture.flipY;
-  mask.wrapS = texture.wrapS;
-  mask.wrapT = texture.wrapT;
-  mask.repeat.copy(texture.repeat);
-  mask.offset.copy(texture.offset);
-  mask.rotation = texture.rotation;
-  mask.center.copy(texture.center);
-  mask.colorSpace = texture.colorSpace;
-  mask.needsUpdate = true;
-  return mask;
 }
 
 function isGlowingMaterial(material: MeshStandardMaterial): boolean {
@@ -167,27 +114,65 @@ function effectiveLightStrength(light: PartLight, flashOn: boolean): number {
   return light.strength;
 }
 
-function computeLightWorldPosition(
-  partGroup: Group,
-  rig: PartLightRig,
-): Vector3 {
-  const worldPosition = rig.lightOffset
+function computeLocalLightOffset(group: Group, visual: Object3D): Vector3 {
+  if (visual.parent === group) {
+    group.updateMatrixWorld(true);
+    const box = new Box3().setFromObject(visual);
+    if (box.isEmpty()) return new Vector3(0, 0, 0);
+    return group.worldToLocal(box.getCenter(new Vector3()));
+  }
+  visual.updateMatrixWorld(true);
+  const box = new Box3().setFromObject(visual);
+  return box.isEmpty() ? new Vector3(0, 0, 0) : box.getCenter(new Vector3());
+}
+
+function computeLightWorldPosition(record: PartLightRecord): Vector3 {
+  const worldPosition = record.lightOffset
     .clone()
-    .applyMatrix4(partGroup.matrixWorld);
-  if (!rig.hasModel && worldPosition.y < MIN_FLOOR_LIGHT_HEIGHT) {
+    .applyMatrix4(record.group.matrixWorld);
+  if (!record.hasModel && worldPosition.y < MIN_FLOOR_LIGHT_HEIGHT) {
     worldPosition.y = MIN_FLOOR_LIGHT_HEIGHT;
   }
   return worldPosition;
 }
 
-export function disposePartLightRig(rig: PartLightRig): void {
-  for (const handle of rig.glowingMaterials) {
+function applyRecordGlow(record: PartLightRecord, flashOn: boolean): void {
+  if (record.glowingMaterials.length === 0) return;
+
+  const { light } = record;
+  if (light === null) {
+    for (const handle of record.glowingMaterials) {
+      if (record.controlled) {
+        handle.material.emissiveIntensity = 0;
+      } else {
+        handle.material.emissive.copy(handle.originalEmissive);
+        handle.material.emissiveMap = handle.originalEmissiveMap;
+        handle.material.emissiveIntensity = handle.originalEmissiveIntensity;
+      }
+    }
+    return;
+  }
+
+  const strength = effectiveLightStrength(light, flashOn);
+  for (const handle of record.glowingMaterials) {
+    handle.material.emissive.set(light.color);
+    handle.material.emissiveMap = handle.maskTexture;
+    handle.material.emissiveIntensity = strength * EMISSIVE_INTENSITY_SCALE;
+  }
+}
+
+function disposeRecordMaterials(record: PartLightRecord): void {
+  for (const handle of record.glowingMaterials) {
     handle.material.dispose();
   }
 }
 
 /** Owns per-Mission glowing mask textures and the pooled PointLights attached to the Mission root. */
-export function createPartLightSystem(root: Group): PartLightSystem {
+export function createPartLightSystem(
+  root: Group,
+  options?: PartLightSystemOptions,
+): PartLightSystem {
+  const createLuminanceMask = options?.createLuminanceMask;
   const lights: PointLight[] = [];
   for (let i = 0; i < MAX_SURROUNDING_LIGHTS; i++) {
     const light = new PointLight(0xffffff, 0, 0.01, 2);
@@ -196,8 +181,9 @@ export function createPartLightSystem(root: Group): PartLightSystem {
     lights.push(light);
   }
 
+  const parts = new Map<PartLightHandle, PartLightRecord>();
   const maskCache = new Map<Texture, Texture>();
-  const createdMasks: CanvasTexture[] = [];
+  const createdMasks: Texture[] = [];
   const frustum = new Frustum();
   const projectionView = new Matrix4();
   const sphere = new Sphere();
@@ -205,25 +191,31 @@ export function createPartLightSystem(root: Group): PartLightSystem {
   function getLuminanceMask(texture: Texture): Texture {
     const cached = maskCache.get(texture);
     if (cached) return cached;
-    const built = buildLuminanceMask(texture);
+    const built = createLuminanceMask?.(texture) ?? null;
     if (!built) {
       maskCache.set(texture, texture);
       return texture;
     }
     maskCache.set(texture, built);
-    createdMasks.push(built);
+    if (built !== texture) createdMasks.push(built);
     return built;
   }
 
   return {
-    preparePart(visual, isPlaceholder) {
+    addPart(group, visual, isPlaceholder) {
+      const handle: PartLightHandle = { [PART_LIGHT_HANDLE]: true };
+
       if (!visual) {
-        return {
+        parts.set(handle, {
+          group,
           glowingMaterials: [],
           lightOffset: new Vector3(0, 0, 0),
           hasModel: false,
           controlled: false,
-        };
+          light: null,
+          visible: true,
+        });
+        return handle;
       }
 
       const glowingMaterials: GlowingMaterialHandle[] = [];
@@ -265,47 +257,34 @@ export function createPartLightSystem(root: Group): PartLightSystem {
         });
       }
 
-      visual.updateMatrixWorld(true);
-      const box = new Box3().setFromObject(visual);
-      const lightOffset = box.isEmpty()
-        ? new Vector3(0, 0, 0)
-        : box.getCenter(new Vector3());
-
-      return {
+      parts.set(handle, {
+        group,
         glowingMaterials,
-        lightOffset,
+        lightOffset: computeLocalLightOffset(group, visual),
         hasModel: true,
         controlled: false,
-      };
+        light: null,
+        visible: true,
+      });
+      return handle;
     },
 
-    applyGlow(rig, light, effectiveStep) {
-      if (light !== null) rig.controlled = true;
-      if (rig.glowingMaterials.length === 0) return;
-
-      if (light === null) {
-        for (const handle of rig.glowingMaterials) {
-          if (rig.controlled) {
-            handle.material.emissiveIntensity = 0;
-          } else {
-            handle.material.emissive.copy(handle.originalEmissive);
-            handle.material.emissiveMap = handle.originalEmissiveMap;
-            handle.material.emissiveIntensity =
-              handle.originalEmissiveIntensity;
-          }
-        }
-        return;
-      }
-
-      const strength = effectiveLightStrength(light, isFlashOn(effectiveStep));
-      for (const handle of rig.glowingMaterials) {
-        handle.material.emissive.set(light.color);
-        handle.material.emissiveMap = handle.maskTexture;
-        handle.material.emissiveIntensity = strength * EMISSIVE_INTENSITY_SCALE;
-      }
+    setPartLight(handle, light, visible) {
+      const record = parts.get(handle);
+      if (!record) return;
+      record.light = light;
+      record.visible = visible;
+      if (light !== null) record.controlled = true;
     },
 
-    updateSurroundingLights(entries, effectiveStep, camera, focusPoint) {
+    removePart(handle) {
+      const record = parts.get(handle);
+      if (!record) return;
+      parts.delete(handle);
+      disposeRecordMaterials(record);
+    },
+
+    update(effectiveStep, camera, focusPoint) {
       const flashOn = isFlashOn(effectiveStep);
       camera.updateMatrixWorld();
       projectionView.multiplyMatrices(
@@ -316,22 +295,23 @@ export function createPartLightSystem(root: Group): PartLightSystem {
 
       const visible: { candidate: SurroundingLightCandidate; score: number }[] =
         [];
-      for (const entry of entries) {
-        if (!entry.visible || !entry.light) continue;
-        const strength = effectiveLightStrength(entry.light, flashOn);
-        if (strength <= 0 || entry.light.range <= 0) continue;
-        const worldPosition = computeLightWorldPosition(entry.group, entry.rig);
-        sphere.set(worldPosition, entry.light.range);
+      for (const record of parts.values()) {
+        applyRecordGlow(record, flashOn);
+        if (!record.visible || !record.light) continue;
+        const strength = effectiveLightStrength(record.light, flashOn);
+        if (strength <= 0 || record.light.range <= 0) continue;
+        const worldPosition = computeLightWorldPosition(record);
+        sphere.set(worldPosition, record.light.range);
         if (!frustum.intersectsSphere(sphere)) continue;
         const distSq = worldPosition.distanceToSquared(focusPoint);
         const score =
-          (strength * Math.max(1, entry.light.range)) / (1 + distSq * 0.05);
+          (strength * Math.max(1, record.light.range)) / (1 + distSq * 0.05);
         visible.push({
           candidate: {
             worldPosition,
-            color: entry.light.color,
+            color: record.light.color,
             strength,
-            range: entry.light.range,
+            range: record.light.range,
           },
           score,
         });
@@ -354,6 +334,10 @@ export function createPartLightSystem(root: Group): PartLightSystem {
     },
 
     dispose() {
+      for (const record of parts.values()) {
+        disposeRecordMaterials(record);
+      }
+      parts.clear();
       for (const light of lights) {
         light.removeFromParent();
         light.dispose();
