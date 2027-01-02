@@ -95,6 +95,23 @@ function readOptionalNumber(handle: JSValueHandle): number | null {
   return handle.isNull || handle.isUndefined ? null : handle.toNumber();
 }
 
+function withHandles(
+  fn: (own: <T extends JSValueHandle>(handle: T) => T) => void,
+): void {
+  const owned: JSValueHandle[] = [];
+  const own = <T extends JSValueHandle>(handle: T): T => {
+    owned.push(handle);
+    return handle;
+  };
+  try {
+    fn(own);
+  } finally {
+    for (let i = owned.length - 1; i >= 0; i--) {
+      owned[i]!.dispose();
+    }
+  }
+}
+
 function parseValuesJson(handle: JSValueHandle): Record<string, unknown> {
   const parsed: unknown = JSON.parse(handle.toString());
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -532,18 +549,22 @@ export async function createObjectCodeRunner(
   function drainPendingRoutines(): void {
     for (;;) {
       if (disposed) return;
-      const next = callBridge("takeNextPendingRoutine");
-      if (next.isNull || next.isUndefined) {
-        next.dispose();
-        return;
-      }
-      const objectId = next.getProp("objectId").consume((h) => h.toString());
+      const entry = withoutMemoryLimit(() => {
+        const next = callBridge("takeNextPendingRoutine");
+        if (next.isNull || next.isUndefined) {
+          next.dispose();
+          return null;
+        }
+        const objectId = next.getProp("objectId").consume((h) => h.toString());
+        return { next, objectId };
+      });
+      if (!entry) return;
       try {
-        runWithBudget(objectId, () => {
-          callBridge("runPendingRoutine", next).dispose();
+        runWithBudget(entry.objectId, () => {
+          callBridge("runPendingRoutine", entry.next).dispose();
         });
       } finally {
-        next.dispose();
+        entry.next.dispose();
       }
     }
   }
@@ -629,29 +650,28 @@ export async function createObjectCodeRunner(
         );
         if (!compiled) continue;
 
-        const idHandle = vm.newString(instance.id);
-        try {
-          runWithBudget(instance.id, () => {
-            callBridge("initializeObject", idHandle, compiled).dispose();
+        runWithBudget(instance.id, () => {
+          withHandles((own) => {
+            callBridge(
+              "initializeObject",
+              own(vm.newString(instance.id)),
+              compiled,
+            ).dispose();
           });
-          drainPendingRoutines();
-        } finally {
-          idHandle.dispose();
-        }
+        });
+        drainPendingRoutines();
       }
     },
 
     dispatchObjectEvent(objectId, name, sender, values) {
       if (disposed) return;
       runWithBudget(objectId, () => {
-        const idHandle = vm.newString(objectId);
-        let nameHandle: JSValueHandle | undefined;
-        let senderHandle: JSValueHandle | undefined;
-        let valuesHandle: JSValueHandle | undefined;
-        try {
-          nameHandle = vm.newString(name);
-          senderHandle = sender === null ? vm.null : vm.newString(sender);
-          valuesHandle = vm.hostToHandle(values);
+        withHandles((own) => {
+          const idHandle = own(vm.newString(objectId));
+          const nameHandle = own(vm.newString(name));
+          const senderHandle =
+            sender === null ? vm.null : own(vm.newString(sender));
+          const valuesHandle = own(vm.hostToHandle(values));
           callBridge(
             "dispatchObjectEvent",
             idHandle,
@@ -659,12 +679,7 @@ export async function createObjectCodeRunner(
             senderHandle,
             valuesHandle,
           ).dispose();
-        } finally {
-          valuesHandle?.dispose();
-          if (sender !== null) senderHandle?.dispose();
-          nameHandle?.dispose();
-          idHandle.dispose();
-        }
+        });
       });
       drainPendingRoutines();
     },
@@ -674,27 +689,15 @@ export async function createObjectCodeRunner(
         return { status: "refused", reason: "Object Code is switched off" };
       }
       const fatalError = runWithBudget(call.target, () => {
-        const targetHandle = vm.newString(call.target);
-        let actionHandle: JSValueHandle | undefined;
-        let callerHandle: JSValueHandle | undefined;
-        let valuesHandle: JSValueHandle | undefined;
-        try {
-          actionHandle = vm.newString(call.action);
-          callerHandle = vm.newString(call.caller);
-          valuesHandle = vm.hostToHandle(call.values);
+        withHandles((own) => {
           callBridge(
             "startActionCall",
-            targetHandle,
-            actionHandle,
-            callerHandle,
-            valuesHandle,
+            own(vm.newString(call.target)),
+            own(vm.newString(call.action)),
+            own(vm.newString(call.caller)),
+            own(vm.hostToHandle(call.values)),
           ).dispose();
-        } finally {
-          valuesHandle?.dispose();
-          callerHandle?.dispose();
-          actionHandle?.dispose();
-          targetHandle.dispose();
-        }
+        });
       });
       const outcome = withoutMemoryLimit((): ActionCallOutcome => {
         const resultHandle = callBridge("finishActionCall");
@@ -723,15 +726,12 @@ export async function createObjectCodeRunner(
     resumeWait({ waitId, objectId, routineId }: Waiter, value) {
       if (disposed) return;
       runWithBudget(objectId, () => {
-        const waitIdHandle = vm.newNumber(waitId);
-        let objectIdHandle: JSValueHandle | undefined;
-        let routineIdHandle: JSValueHandle | undefined;
-        let valueHandle: JSValueHandle | undefined;
-        try {
-          objectIdHandle = vm.newString(objectId);
-          routineIdHandle =
-            routineId === null ? vm.null : vm.newNumber(routineId);
-          valueHandle = vm.hostToHandle(value);
+        withHandles((own) => {
+          const waitIdHandle = own(vm.newNumber(waitId));
+          const objectIdHandle = own(vm.newString(objectId));
+          const routineIdHandle =
+            routineId === null ? vm.null : own(vm.newNumber(routineId));
+          const valueHandle = own(vm.hostToHandle(value));
           callBridge(
             "resolveWait",
             waitIdHandle,
@@ -739,12 +739,7 @@ export async function createObjectCodeRunner(
             routineIdHandle,
             valueHandle,
           ).dispose();
-        } finally {
-          valueHandle?.dispose();
-          if (routineId !== null) routineIdHandle?.dispose();
-          objectIdHandle?.dispose();
-          waitIdHandle.dispose();
-        }
+        });
       });
       drainPendingRoutines();
     },

@@ -3309,24 +3309,28 @@ test("interface functions and accessors cannot be mutated through .prototype or 
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
 });
 
+const CYCLE_HOG_LINES = [
+  "let root = null;",
+  "on(MISSION_STARTED, async () => {",
+  "  for (let w = 0; w < 5000; w++) wait(100);",
+  "  for (let s = 0; s < 500; s++) {",
+  "    for (let i = 0; i < 4000; i++) {",
+  "      const a = { next: root };",
+  "      const b = { peer: a };",
+  "      a.peer = b;",
+  "      root = a;",
+  "    }",
+  "    await wait(0);",
+  "  }",
+  "});",
+];
+
 test("out of memory with cyclic references, pending waits and queued Routines switches off only the offending object and releases its memory for reuse", async () => {
   const mission = makeMission({
     definitions: {
       cycleHog: {
         ...doorDefinition([
-          "let root = null;",
-          "on(MISSION_STARTED, async () => {",
-          "  for (let w = 0; w < 5000; w++) wait(100);",
-          "  for (let s = 0; s < 500; s++) {",
-          "    for (let i = 0; i < 4000; i++) {",
-          "      const a = { next: root };",
-          "      const b = { peer: a };",
-          "      a.peer = b;",
-          "      root = a;",
-          "    }",
-          "    await wait(0);",
-          "  }",
-          "});",
+          ...CYCLE_HOG_LINES,
           'on("after-oom", () => { log("hog-should-be-off"); });',
           'action("ping", () => { log("hog-action-should-be-off"); });',
         ]),
@@ -3414,8 +3418,8 @@ test("out of memory with cyclic references, pending waits and queued Routines sw
     }),
   ]);
 
-  // Now ask trig-1 to trigger an event, hog-2's queued-Routine OOM, and work-1's ~20 MB allocation,
-  // plus call an action on hog-1.
+  // Now ask trig-1 to send the follow-up Object Events, hog-2's queued-Routine OOM, and work-1's ~20 MB allocation,
+  // plus call an Object Action on hog-1.
   runner.step({
     ...IDLE,
     actionCalls: [
@@ -3449,21 +3453,7 @@ test("out of memory on a completely full cyclic heap with many pending waits sti
         builtIn: {},
         properties: {},
         actions: {},
-        code: [
-          "let root = null;",
-          "on(MISSION_STARTED, async () => {",
-          "  for (let w = 0; w < 5000; w++) wait(100);",
-          "  for (let s = 0; s < 500; s++) {",
-          "    for (let i = 0; i < 4000; i++) {",
-          "      const a = { next: root };",
-          "      const b = { peer: a };",
-          "      a.peer = b;",
-          "      root = a;",
-          "    }",
-          "    await wait(0);",
-          "  }",
-          "});",
-        ],
+        code: CYCLE_HOG_LINES,
       },
     },
     extraObjects: [
@@ -3488,7 +3478,63 @@ test("out of memory on a completely full cyclic heap with many pending waits sti
   ]);
 });
 
-test("mistakes at the start, in a handler, in an action and in a Routine are logged with object, definition and line, end only that piece of code, and let the object and others go on", async () => {
+test("out of memory during startup initialization or draining queued Routines switches off only the running object instead of crashing", async () => {
+  const mission = makeMission({
+    definitions: {
+      startupFill: doorDefinition([
+        "const stash = [];",
+        'if (self.id === "fill-1") {',
+        "  for (let i = 0; i < 160000; i++) stash.push([i, i + 1, i + 2]);",
+        '  behave(() => { log("fill-1-routine", stash.length > 0); });',
+        "} else {",
+        "  while (true) stash.push([1, 2, 3]);",
+        "}",
+      ]),
+      survivor: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  log("survivor-after-startup-oom");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      {
+        id: "fill-1",
+        definition: "startupFill",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      {
+        id: "fill-2",
+        definition: "startupFill",
+        position: { x: 1, y: 0, z: 0 },
+      },
+      {
+        id: "surv-1",
+        definition: "survivor",
+        position: { x: 2, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  runner.step(IDLE);
+
+  expect(runner.state.disabledObjects).toEqual(["fill-2"]);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([
+    expect.objectContaining({
+      step: 0,
+      object: "fill-2",
+      definition: "startupFill",
+      text: expect.stringMatching(/out of memory/),
+    }),
+  ]);
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e): readonly [string | undefined, string] => [e.object, e.text]);
+  expect(codeLogs).toContainEqual(["fill-1", "fill-1-routine true"]);
+  expect(codeLogs).toContainEqual(["surv-1", "survivor-after-startup-oom"]);
+});
+
+test("mistakes at the start, in a handler, in an Object Action and in a Routine are logged with object, definition and line, end only that piece of code, and let the object and others go on", async () => {
   const mission = makeMission({
     definitions: {
       startFault: doorDefinition([
@@ -3622,7 +3668,7 @@ test("mistakes at the start, in a handler, in an action and in a Routine are log
     }),
   ]);
 
-  // Step 1: MISSION_STARTED + failing action calls on act-1.
+  // Step 1: MISSION_STARTED + failing Object Action calls on act-1.
   runner.step({
     ...IDLE,
     actionCalls: [
@@ -3631,17 +3677,17 @@ test("mistakes at the start, in a handler, in an action and in a Routine are log
       { caller: "bys-1", target: "act-1", action: "asyncFailAfterWait" },
     ],
   });
-  // Step 2..3: deliver step-1 events, sync routine, and resume asyncFailAfterWait.
+  // Step 2..3: deliver step-1 Object Events, sync Routine, and resume asyncFailAfterWait.
   advance(runner, 2, IDLE);
 
-  // Wave 2: async handler mistake + async routine mistake.
+  // Wave 2: async handler mistake + async Routine mistake.
   runner.step({
     ...IDLE,
     actionCalls: [{ caller: "android-1", target: "bys-1", action: "wave2" }],
   });
   advance(runner, 3, IDLE);
 
-  // Wave 3: every previously faulty object still reacts to events, actions, and new Routines.
+  // Wave 3: every previously faulty object still reacts to Object Events, Object Actions, and new Routines.
   runner.step({
     ...IDLE,
     actionCalls: [
@@ -3726,7 +3772,7 @@ test("mistakes at the start, in a handler, in an action and in a Routine are log
   expect(codeLogs).toContainEqual(["act-1", "action-recovered"]);
   expect(codeLogs).toContainEqual(["rtn-1", "routine-recovered"]);
 
-  // Failing actions before waiting were refused; the one that waited first and ok() were performed.
+  // Failing Object Actions before waiting were refused; the one that waited first and ok() were performed.
   expect(codeLogs).toContainEqual(["bys-1", "ref syncFail"]);
   expect(codeLogs).toContainEqual(["bys-1", "ref asyncFailBeforeWait"]);
   expect(codeLogs).toContainEqual(["bys-1", "perf asyncFailAfterWait"]);
@@ -3736,7 +3782,7 @@ test("mistakes at the start, in a handler, in an action and in a Routine are log
   expect(codeLogs.some(([, text]) => text.startsWith("never-"))).toBe(false);
 });
 
-test("actions are refused when an object is switched off at start, in a Routine, or during an action OOM, while healthy instances keep working", async () => {
+test("Object Actions are refused when an object is switched off at start, in a Routine, or during an Object Action OOM, while healthy instances keep working", async () => {
   const mission = makeMission({
     definitions: {
       initLooper: {
@@ -3806,7 +3852,7 @@ test("actions are refused when an object is switched off at start, in a Routine,
   runner.step(IDLE);
   expect(runner.state.disabledObjects).toEqual(["init-bad", "rtn-bad"]);
 
-  // Step 2: call "use" on all four; oom-act switches off during the action and refuses it.
+  // Step 2: call "use" on all four; oom-act switches off during the Object Action and refuses it.
   runner.step({
     ...IDLE,
     actionCalls: [
