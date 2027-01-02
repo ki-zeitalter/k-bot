@@ -475,11 +475,6 @@ export function collectUsedAssets(
       if (part.model) models.add(part.model);
     }
     if (!knownAssets) continue;
-    for (const decl of Object.values(def.properties)) {
-      if (decl.type === "asset" && decl.default) {
-        addKnownAsset(decl.default, knownAssets, models, sounds);
-      }
-    }
     for (const action of Object.values(def.actions)) {
       for (const decl of Object.values(action.values)) {
         if (decl.type === "asset" && decl.default) {

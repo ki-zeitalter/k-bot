@@ -9,13 +9,13 @@ import { STEPS_PER_SECOND } from "../simulation/index.ts";
 
 export interface ObjectClipPlayer {
   /** Starts playing `clipName` once from game time `startStep`, if this Part's model has it. */
-  trigger(clipName: string, startStep: number): void;
+  play(clipName: string, startStep: number): void;
   /** Advances the playing clip to `effectiveStep`, stopping once finished. */
   apply(effectiveStep: number): void;
   dispose(): void;
 }
 
-/** Plays decorative one-shot animation clips triggered by `self.playAnimation(clip)` on game time. */
+/** Plays decorative one-shot animation clips started by `self.playAnimation(clip)` on game time. */
 export function createObjectClipPlayer(
   object: Object3D,
   clips: readonly AnimationClip[],
@@ -33,7 +33,7 @@ export function createObjectClipPlayer(
   } | null = null;
 
   return {
-    trigger(clipName, startStep) {
+    play(clipName, startStep) {
       const action = actions.get(clipName);
       if (!action) return;
       active?.action.stop();

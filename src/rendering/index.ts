@@ -23,16 +23,11 @@ import {
   type ObjectClipPlayer,
 } from "./object-animation.ts";
 import {
-  applyPartGlow,
-  computeLightWorldPosition,
-  createSurroundingLightPool,
+  createPartLightSystem,
   disposePartLightRig,
-  effectiveLightStrength,
-  isFlashOn,
-  preparePartLightRig,
+  type PartLightEntry,
   type PartLightRig,
-  type SurroundingLightCandidate,
-  type SurroundingLightPool,
+  type PartLightSystem,
 } from "./part-lights.ts";
 import { toScreen } from "./screen-position.ts";
 
@@ -55,6 +50,7 @@ interface Moment {
   readonly state: SimulationState;
   readonly previous: SimulationState | undefined;
   readonly alpha: number;
+  readonly effectiveStep: number;
 }
 
 interface PartNode {
@@ -102,6 +98,7 @@ function buildPartGroup(
   part: PartState,
   models: ReadonlyMap<string, LoadedModel>,
   isAndroid: boolean,
+  lightSystem: PartLightSystem,
 ): { node: PartNode; animation?: CharacterAnimation } {
   const partGroup = new Group();
   partGroup.position.set(part.position.x, part.position.y, part.position.z);
@@ -111,7 +108,7 @@ function buildPartGroup(
     return {
       node: {
         group: partGroup,
-        lightRig: preparePartLightRig(null, false),
+        lightRig: lightSystem.preparePart(null, false),
       },
     };
   }
@@ -120,7 +117,7 @@ function buildPartGroup(
   const visual = loaded ? cloneSkeleton(loaded.object) : createPlaceholderBox();
   partGroup.add(visual);
 
-  const lightRig = preparePartLightRig(visual, !loaded);
+  const lightRig = lightSystem.preparePart(visual, !loaded);
   const animation =
     isAndroid && loaded
       ? createCharacterAnimation({ object: visual, clips: loaded.clips })
@@ -140,6 +137,7 @@ function buildObjectNode(
   obj: ObjectState,
   androidId: string,
   models: ReadonlyMap<string, LoadedModel>,
+  lightSystem: PartLightSystem,
 ): { node: ObjectNodes; animation?: CharacterAnimation } {
   const objectGroup = new Group();
   const partNodes = new Map<string, PartNode>();
@@ -147,7 +145,7 @@ function buildObjectNode(
   let animation: CharacterAnimation | undefined;
 
   for (const part of Object.values(obj.parts)) {
-    const built = buildPartGroup(part, models, isAndroid);
+    const built = buildPartGroup(part, models, isAndroid, lightSystem);
     objectGroup.add(built.node.group);
     partNodes.set(part.name, built.node);
     if (!animation && built.animation) animation = built.animation;
@@ -213,8 +211,10 @@ function updateObjectNode(
   obj: ObjectState,
   prevObj: ObjectState | undefined,
   moment: Moment,
+  lightSystem: PartLightSystem | undefined,
+  lightEntries: PartLightEntry[],
 ): void {
-  const { alpha } = moment;
+  const { alpha, effectiveStep } = moment;
   const position = prevObj
     ? lerpPosition(prevObj.position, obj.position, alpha)
     : obj.position;
@@ -224,8 +224,17 @@ function updateObjectNode(
 
   for (const part of Object.values(obj.parts)) {
     const partNode = node.parts.get(part.name);
-    if (partNode) {
-      updatePartGroup(partNode.group, part, prevObj?.parts[part.name], alpha);
+    if (!partNode) continue;
+    updatePartGroup(partNode.group, part, prevObj?.parts[part.name], alpha);
+    lightSystem?.applyGlow(partNode.lightRig, part.light, effectiveStep);
+    partNode.clipPlayer?.apply(effectiveStep);
+    if (part.light) {
+      lightEntries.push({
+        group: partNode.group,
+        rig: partNode.lightRig,
+        light: part.light,
+        visible: obj.visible,
+      });
     }
   }
 }
@@ -235,7 +244,7 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
   const gameCamera = createGameCamera();
 
   let missionRoot: Group | undefined;
-  let lightPool: SurroundingLightPool | undefined;
+  let lightSystem: PartLightSystem | undefined;
   let animation: CharacterAnimation | undefined;
   const objectNodes = new Map<string, ObjectNodes>();
   const focusVector = new Vector3();
@@ -252,12 +261,12 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
   function unmount() {
     animation?.dispose();
     animation = undefined;
-    lightPool?.dispose();
-    lightPool = undefined;
     for (const node of objectNodes.values()) {
       disposeObjectNode(node);
     }
     objectNodes.clear();
+    lightSystem?.dispose();
+    lightSystem = undefined;
     missionRoot?.removeFromParent();
     missionRoot = undefined;
   }
@@ -270,14 +279,15 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
     night.setGround(state.bounds);
 
     const root = new Group();
+    const system = createPartLightSystem(root);
     for (const obj of state.objects) {
-      const built = buildObjectNode(obj, state.android.id, models);
+      const built = buildObjectNode(obj, state.android.id, models, system);
       root.add(built.node.group);
       objectNodes.set(obj.id, built.node);
       if (built.animation) animation = built.animation;
     }
 
-    lightPool = createSurroundingLightPool(root);
+    lightSystem = system;
     missionRoot = root;
     night.scene.add(root);
   }
@@ -293,12 +303,11 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
         ? Math.min(1, Math.max(0, interpolation.alpha))
         : 1;
       const previous = alpha < 1 ? interpolation?.previous : undefined;
-      const moment: Moment = { state, previous, alpha };
-      const previousObjects = previous ? indexObjects(previous) : undefined;
       const effectiveStep = previous
         ? previous.step + (state.step - previous.step) * alpha
         : state.step;
-      const flashOn = isFlashOn(effectiveStep);
+      const moment: Moment = { state, previous, alpha, effectiveStep };
+      const previousObjects = previous ? indexObjects(previous) : undefined;
 
       if (objectNodes.size !== state.objects.length) {
         const activeIds = new Set(state.objects.map((obj) => obj.id));
@@ -316,21 +325,23 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
           const node = objectNodes.get(event.object);
           if (!node) continue;
           for (const part of node.parts.values()) {
-            part.clipPlayer?.trigger(event.clip, state.step);
+            part.clipPlayer?.play(event.clip, event.step);
           }
         }
       }
 
+      const lightEntries: PartLightEntry[] = [];
       for (const obj of state.objects) {
         const node = objectNodes.get(obj.id);
         if (!node) continue;
-        updateObjectNode(node, obj, previousObjects?.get(obj.id), moment);
-        for (const part of Object.values(obj.parts)) {
-          const partNode = node.parts.get(part.name);
-          if (!partNode) continue;
-          applyPartGlow(partNode.lightRig, part.light, flashOn);
-          partNode.clipPlayer?.apply(effectiveStep);
-        }
+        updateObjectNode(
+          node,
+          obj,
+          previousObjects?.get(obj.id),
+          moment,
+          lightSystem,
+          lightEntries,
+        );
       }
 
       animation?.apply(state, previous ? { previous, alpha } : undefined);
@@ -339,32 +350,15 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
         : state.android.position;
       gameCamera.follow(cameraTarget);
 
-      if (missionRoot && lightPool) {
+      if (missionRoot && lightSystem) {
         missionRoot.updateMatrixWorld(true);
-        const candidates: SurroundingLightCandidate[] = [];
-        for (const obj of state.objects) {
-          if (!obj.visible) continue;
-          const node = objectNodes.get(obj.id);
-          if (!node) continue;
-          for (const part of Object.values(obj.parts)) {
-            if (!part.light) continue;
-            const strength = effectiveLightStrength(part.light, flashOn);
-            if (strength <= 0 || part.light.range <= 0) continue;
-            const partNode = node.parts.get(part.name);
-            if (!partNode) continue;
-            candidates.push({
-              worldPosition: computeLightWorldPosition(
-                partNode.group,
-                partNode.lightRig,
-              ),
-              color: part.light.color,
-              strength,
-              range: part.light.range,
-            });
-          }
-        }
         focusVector.set(cameraTarget.x, cameraTarget.y, cameraTarget.z);
-        lightPool.apply(candidates, gameCamera.camera, focusVector);
+        lightSystem.updateSurroundingLights(
+          lightEntries,
+          effectiveStep,
+          gameCamera.camera,
+          focusVector,
+        );
       }
 
       night.draw(gameCamera.camera);

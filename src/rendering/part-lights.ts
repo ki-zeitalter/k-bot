@@ -17,7 +17,7 @@ import {
 import { STEPS_PER_SECOND, type PartLight } from "../simulation/index.ts";
 
 /** Maximum number of real PointLights illuminating surroundings at once; others only glow. */
-export const MAX_SURROUNDING_LIGHTS = 8;
+const MAX_SURROUNDING_LIGHTS = 8;
 
 /** Matches `scripts/assets/model-glow.ts` so `strength: 1` blooms cleanly above threshold 1.0. */
 const EMISSIVE_INTENSITY_SCALE = 2.5;
@@ -31,7 +31,7 @@ const MIN_FLOOR_LIGHT_HEIGHT = 0.25;
 /** One full flash cycle lasts 1 second (60 Simulation Steps): on for the first half, off for the second. */
 const FLASH_PERIOD_STEPS = STEPS_PER_SECOND;
 
-export interface GlowingMaterialHandle {
+interface GlowingMaterialHandle {
   readonly material: MeshStandardMaterial;
   readonly originalEmissive: Color;
   readonly originalEmissiveMap: Texture | null;
@@ -44,25 +44,49 @@ export interface PartLightRig {
   /** Local-space offset inside the Part where its surrounding PointLight originates. */
   readonly lightOffset: Vector3;
   readonly hasModel: boolean;
+  /** True once this Part has had a PartLight, so switching it to `null` darkens its glow. */
+  controlled: boolean;
 }
 
-export interface SurroundingLightCandidate {
+interface SurroundingLightCandidate {
   readonly worldPosition: Vector3;
   readonly color: string;
   readonly strength: number;
   readonly range: number;
 }
 
-const luminanceMaskCache = new WeakMap<Texture, Texture>();
+export interface PartLightEntry {
+  readonly group: Group;
+  readonly rig: PartLightRig;
+  readonly light: PartLight | null;
+  readonly visible: boolean;
+}
+
+export interface PartLightSystem {
+  /** Prepares glowing material clones and light origin for a newly mounted Part. */
+  preparePart(visual: Object3D | null, isPlaceholder: boolean): PartLightRig;
+  /** Updates a Part's glowing materials for the current Simulation Step. */
+  applyGlow(
+    rig: PartLightRig,
+    light: PartLight | null,
+    effectiveStep: number,
+  ): void;
+  /** Assigns pooled PointLights to the most important active Part lights in view. */
+  updateSurroundingLights(
+    entries: readonly PartLightEntry[],
+    effectiveStep: number,
+    camera: Camera,
+    focusPoint: Vector3,
+  ): void;
+  /** Disposes pooled lights and per-Mission luminance mask textures. */
+  dispose(): void;
+}
 
 /**
  * Converts a colored emissive map (e.g. cyan/amber pixels on black) into a white-on-black mask
  * so that `material.emissive` can tint those glowing areas to any color without multiplying to black.
  */
-function getLuminanceMask(texture: Texture): Texture {
-  const cached = luminanceMaskCache.get(texture);
-  if (cached) return cached;
-
+function buildLuminanceMask(texture: Texture): CanvasTexture | null {
   const source: unknown = texture.image;
   if (
     !source ||
@@ -74,14 +98,14 @@ function getLuminanceMask(texture: Texture): Texture {
     source.width <= 0 ||
     source.height <= 0
   ) {
-    return texture;
+    return null;
   }
 
   const canvas = document.createElement("canvas");
   canvas.width = source.width;
   canvas.height = source.height;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return texture;
+  if (!ctx) return null;
 
   try {
     // Three.js glTF textures store ImageBitmap, HTMLImageElement or HTMLCanvasElement in `image`.
@@ -92,10 +116,10 @@ function getLuminanceMask(texture: Texture): Texture {
     ) {
       ctx.drawImage(source, 0, 0);
     } else {
-      return texture;
+      return null;
     }
   } catch {
-    return texture;
+    return null;
   }
 
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -121,7 +145,6 @@ function getLuminanceMask(texture: Texture): Texture {
   mask.center.copy(texture.center);
   mask.colorSpace = texture.colorSpace;
   mask.needsUpdate = true;
-  luminanceMaskCache.set(texture, mask);
   return mask;
 }
 
@@ -134,115 +157,20 @@ function isGlowingMaterial(material: MeshStandardMaterial): boolean {
   );
 }
 
-/**
- * Clones any glowing materials on a Part's visual hierarchy so each Part can change color and
- * intensity independently, and computes the local light origin from the model's bounds.
- */
-export function preparePartLightRig(
-  visual: Object3D | null,
-  isPlaceholder: boolean,
-): PartLightRig {
-  if (!visual) {
-    return {
-      glowingMaterials: [],
-      lightOffset: new Vector3(0, 0, 0),
-      hasModel: false,
-    };
-  }
-
-  const glowingMaterials: GlowingMaterialHandle[] = [];
-  const clonedBySource = new Map<MeshStandardMaterial, MeshStandardMaterial>();
-
-  const cloneIfGlowing = (
-    material: MeshStandardMaterial,
-  ): MeshStandardMaterial => {
-    if (!isGlowingMaterial(material)) return material;
-    const existing = clonedBySource.get(material);
-    if (existing) return existing;
-    const copy = material.clone();
-    clonedBySource.set(material, copy);
-    glowingMaterials.push({
-      material: copy,
-      originalEmissive: copy.emissive.clone(),
-      originalEmissiveMap: copy.emissiveMap,
-      originalEmissiveIntensity: copy.emissiveIntensity,
-      maskTexture: copy.emissiveMap ? getLuminanceMask(copy.emissiveMap) : null,
-    });
-    return copy;
-  };
-
-  if (!isPlaceholder) {
-    visual.traverse((node) => {
-      if (!(node instanceof Mesh)) return;
-      if (Array.isArray(node.material)) {
-        node.material = node.material.map((mat) =>
-          mat instanceof MeshStandardMaterial ? cloneIfGlowing(mat) : mat,
-        );
-      } else if (node.material instanceof MeshStandardMaterial) {
-        node.material = cloneIfGlowing(node.material);
-      }
-    });
-  }
-
-  visual.updateMatrixWorld(true);
-  const box = new Box3().setFromObject(visual);
-  const lightOffset = box.isEmpty()
-    ? new Vector3(0, 0, 0)
-    : box.getCenter(new Vector3());
-
-  return { glowingMaterials, lightOffset, hasModel: true };
-}
-
-export function disposePartLightRig(rig: PartLightRig): void {
-  for (const handle of rig.glowingMaterials) {
-    handle.material.dispose();
-  }
-}
-
 /** Deterministic flash phase from Simulation Steps (on for the first half of each 1 s cycle). */
-export function isFlashOn(effectiveStep: number): boolean {
+function isFlashOn(effectiveStep: number): boolean {
   const phase =
     ((effectiveStep % FLASH_PERIOD_STEPS) + FLASH_PERIOD_STEPS) %
     FLASH_PERIOD_STEPS;
   return phase < FLASH_PERIOD_STEPS / 2;
 }
 
-/** Effective strength of a Part light at the current game time (0 during the off half of flashing). */
-export function effectiveLightStrength(
-  light: PartLight,
-  flashOn: boolean,
-): number {
+function effectiveLightStrength(light: PartLight, flashOn: boolean): number {
   if (light.flashing && !flashOn) return 0;
   return light.strength;
 }
 
-/** Updates a Part's glowing materials to reflect `light` (or restores its model default when null). */
-export function applyPartGlow(
-  rig: PartLightRig,
-  light: PartLight | null,
-  flashOn: boolean,
-): void {
-  if (rig.glowingMaterials.length === 0) return;
-
-  if (light === null) {
-    for (const handle of rig.glowingMaterials) {
-      handle.material.emissive.copy(handle.originalEmissive);
-      handle.material.emissiveMap = handle.originalEmissiveMap;
-      handle.material.emissiveIntensity = handle.originalEmissiveIntensity;
-    }
-    return;
-  }
-
-  const strength = effectiveLightStrength(light, flashOn);
-  for (const handle of rig.glowingMaterials) {
-    handle.material.emissive.set(light.color);
-    handle.material.emissiveMap = handle.maskTexture;
-    handle.material.emissiveIntensity = strength * EMISSIVE_INTENSITY_SCALE;
-  }
-}
-
-/** Computes the world-space position of a Part's surrounding light. */
-export function computeLightWorldPosition(
+function computeLightWorldPosition(
   partGroup: Group,
   rig: PartLightRig,
 ): Vector3 {
@@ -255,18 +183,14 @@ export function computeLightWorldPosition(
   return worldPosition;
 }
 
-export interface SurroundingLightPool {
-  /** Assigns pooled PointLights to the most important in-view Part lights. */
-  apply(
-    candidates: readonly SurroundingLightCandidate[],
-    camera: Camera,
-    focusPoint: Vector3,
-  ): void;
-  dispose(): void;
+export function disposePartLightRig(rig: PartLightRig): void {
+  for (const handle of rig.glowingMaterials) {
+    handle.material.dispose();
+  }
 }
 
-/** Fixed pool of PointLights attached to the Mission root to avoid shader recompilation. */
-export function createSurroundingLightPool(root: Group): SurroundingLightPool {
+/** Owns per-Mission glowing mask textures and the pooled PointLights attached to the Mission root. */
+export function createPartLightSystem(root: Group): PartLightSystem {
   const lights: PointLight[] = [];
   for (let i = 0; i < MAX_SURROUNDING_LIGHTS; i++) {
     const light = new PointLight(0xffffff, 0, 0.01, 2);
@@ -275,12 +199,117 @@ export function createSurroundingLightPool(root: Group): SurroundingLightPool {
     lights.push(light);
   }
 
+  const maskCache = new Map<Texture, Texture>();
+  const createdMasks: CanvasTexture[] = [];
   const frustum = new Frustum();
   const projectionView = new Matrix4();
   const sphere = new Sphere();
 
+  function getLuminanceMask(texture: Texture): Texture {
+    const cached = maskCache.get(texture);
+    if (cached) return cached;
+    const built = buildLuminanceMask(texture);
+    if (!built) {
+      maskCache.set(texture, texture);
+      return texture;
+    }
+    maskCache.set(texture, built);
+    createdMasks.push(built);
+    return built;
+  }
+
   return {
-    apply(candidates, camera, focusPoint) {
+    preparePart(visual, isPlaceholder) {
+      if (!visual) {
+        return {
+          glowingMaterials: [],
+          lightOffset: new Vector3(0, 0, 0),
+          hasModel: false,
+          controlled: false,
+        };
+      }
+
+      const glowingMaterials: GlowingMaterialHandle[] = [];
+      const clonedBySource = new Map<
+        MeshStandardMaterial,
+        MeshStandardMaterial
+      >();
+
+      const cloneIfGlowing = (
+        material: MeshStandardMaterial,
+      ): MeshStandardMaterial => {
+        if (!isGlowingMaterial(material)) return material;
+        const existing = clonedBySource.get(material);
+        if (existing) return existing;
+        const copy = material.clone();
+        clonedBySource.set(material, copy);
+        glowingMaterials.push({
+          material: copy,
+          originalEmissive: copy.emissive.clone(),
+          originalEmissiveMap: copy.emissiveMap,
+          originalEmissiveIntensity: copy.emissiveIntensity,
+          maskTexture: copy.emissiveMap
+            ? getLuminanceMask(copy.emissiveMap)
+            : null,
+        });
+        return copy;
+      };
+
+      if (!isPlaceholder) {
+        visual.traverse((node) => {
+          if (!(node instanceof Mesh)) return;
+          if (Array.isArray(node.material)) {
+            node.material = node.material.map((mat) =>
+              mat instanceof MeshStandardMaterial ? cloneIfGlowing(mat) : mat,
+            );
+          } else if (node.material instanceof MeshStandardMaterial) {
+            node.material = cloneIfGlowing(node.material);
+          }
+        });
+      }
+
+      visual.updateMatrixWorld(true);
+      const box = new Box3().setFromObject(visual);
+      const lightOffset = box.isEmpty()
+        ? new Vector3(0, 0, 0)
+        : box.getCenter(new Vector3());
+
+      return {
+        glowingMaterials,
+        lightOffset,
+        hasModel: true,
+        controlled: false,
+      };
+    },
+
+    applyGlow(rig, light, effectiveStep) {
+      if (light !== null) rig.controlled = true;
+      if (rig.glowingMaterials.length === 0) return;
+
+      if (light === null) {
+        for (const handle of rig.glowingMaterials) {
+          if (rig.controlled) {
+            handle.material.emissiveIntensity = 0;
+          } else {
+            handle.material.emissive.copy(handle.originalEmissive);
+            handle.material.emissiveMap = handle.originalEmissiveMap;
+            handle.material.emissiveIntensity =
+              handle.originalEmissiveIntensity;
+          }
+        }
+        return;
+      }
+
+      const strength = effectiveLightStrength(light, isFlashOn(effectiveStep));
+      for (const handle of rig.glowingMaterials) {
+        handle.material.emissive.set(light.color);
+        handle.material.emissiveMap = handle.maskTexture;
+        handle.material.emissiveIntensity = strength * EMISSIVE_INTENSITY_SCALE;
+      }
+    },
+
+    updateSurroundingLights(entries, effectiveStep, camera, focusPoint) {
+      const flashOn = isFlashOn(effectiveStep);
       camera.updateMatrixWorld();
       projectionView.multiplyMatrices(
         camera.projectionMatrix,
@@ -290,14 +319,25 @@ export function createSurroundingLightPool(root: Group): SurroundingLightPool {
 
       const visible: { candidate: SurroundingLightCandidate; score: number }[] =
         [];
-      for (const candidate of candidates) {
-        sphere.set(candidate.worldPosition, candidate.range);
+      for (const entry of entries) {
+        if (!entry.visible || !entry.light) continue;
+        const strength = effectiveLightStrength(entry.light, flashOn);
+        if (strength <= 0 || entry.light.range <= 0) continue;
+        const worldPosition = computeLightWorldPosition(entry.group, entry.rig);
+        sphere.set(worldPosition, entry.light.range);
         if (!frustum.intersectsSphere(sphere)) continue;
-        const distSq = candidate.worldPosition.distanceToSquared(focusPoint);
+        const distSq = worldPosition.distanceToSquared(focusPoint);
         const score =
-          (candidate.strength * Math.max(1, candidate.range)) /
-          (1 + distSq * 0.05);
-        visible.push({ candidate, score });
+          (strength * Math.max(1, entry.light.range)) / (1 + distSq * 0.05);
+        visible.push({
+          candidate: {
+            worldPosition,
+            color: entry.light.color,
+            strength,
+            range: entry.light.range,
+          },
+          score,
+        });
       }
 
       visible.sort((a, b) => b.score - a.score);
@@ -315,12 +355,18 @@ export function createSurroundingLightPool(root: Group): SurroundingLightPool {
         poolLight.intensity = chosen.strength * POINT_LIGHT_INTENSITY_SCALE;
       }
     },
+
     dispose() {
       for (const light of lights) {
         light.removeFromParent();
         light.dispose();
       }
       lights.length = 0;
+      for (const mask of createdMasks) {
+        mask.dispose();
+      }
+      createdMasks.length = 0;
+      maskCache.clear();
     },
   };
 }

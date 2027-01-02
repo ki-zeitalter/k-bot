@@ -972,9 +972,19 @@ describe("collectUsedAssets", () => {
             parts: {},
             builtIn: {},
             properties: {
-              chime: { type: "asset", default: "door-sound" },
+              chime: { type: "asset", default: "overridden-default-sound" },
+              kept: { type: "asset", default: "door-sound" },
             },
-            actions: {},
+            actions: {
+              ping: {
+                label: "Ping",
+                player: false,
+                available: true,
+                values: {
+                  tone: { type: "asset", default: "action-default-sound" },
+                },
+              },
+            },
             code: [
               '// comment mentioning "unused-sound" should be ignored',
               "on(MISSION_STARTED, () => {",
@@ -1018,12 +1028,15 @@ describe("collectUsedAssets", () => {
       ["click", { kind: "sound" }],
       ["siren", { kind: "sound" }],
       ["door-sound", { kind: "sound" }],
+      ["action-default-sound", { kind: "sound" }],
+      ["overridden-default-sound", { kind: "sound" }],
       ["extra-sound", { kind: "sound" }],
       ["unused-sound", { kind: "sound" }],
     ]);
     const used = collectUsedAssets(result.mission, catalog);
     expect([...used.models].toSorted()).toEqual(["android"]);
     expect([...used.sounds].toSorted()).toEqual([
+      "action-default-sound",
       "click",
       "door-sound",
       "extra-sound",

@@ -22,7 +22,7 @@ export interface SoundOptions {
   readonly sounds: ReadonlyMap<string, AudioBuffer>;
   readonly backgroundSound?: string;
   readonly muted?: boolean;
-  /** Whether a user gesture has already unlocked Web Audio on this page. */
+  /** Whether a user gesture has already unlocked Sound on this page. */
   readonly unlocked?: boolean;
   /** Asset catalog for lazy-loading sounds named dynamically at runtime. */
   readonly catalog?: ReadonlyMap<string, AssetEntry>;
@@ -57,6 +57,12 @@ interface LastingObjectHandle {
   readonly source: AudioBufferSourceNode;
   readonly panner: PannerNode;
   position: Position;
+}
+
+interface PendingOneShot {
+  readonly name: SoundName;
+  readonly position: Position;
+  readonly objectId?: string;
 }
 
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Meta"]);
@@ -117,6 +123,7 @@ export function createSound(
   const loadedSounds = new Map<string, AudioBuffer>(options.sounds);
   const loggedMissing = new Set<string>(options.failedSounds);
   const pendingLoads = new Set<string>();
+  const pendingOneShots = new Map<string, PendingOneShot[]>();
   const started: StartedSound[] = [];
   const lastingHandles = new Map<string, LastingObjectHandle>();
 
@@ -129,32 +136,71 @@ export function createSound(
   let listenerPosition: Position = { x: 0, y: 0, z: 0 };
   let lastState: SimulationState | undefined;
 
+  function playPositional(
+    name: SoundName,
+    buffer: AudioBuffer | undefined,
+    position: Position,
+    objectId?: string,
+  ) {
+    if (!unlocked || !context || !masterGain || !buffer) return;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    const panner = createPositionalPanner(context, position);
+    source.connect(panner);
+    panner.connect(masterGain);
+    source.addEventListener("ended", () => panner.disconnect(), { once: true });
+    source.start();
+    started.push({
+      name,
+      loop: false,
+      position: { ...position },
+      ...(objectId !== undefined ? { object: objectId } : {}),
+    });
+  }
+
   function ensureSoundLoaded(
     name: string,
     step: number,
     objectId?: string,
+    pendingShot?: PendingOneShot,
   ): AudioBuffer | undefined {
     const existing = loadedSounds.get(name);
     if (existing) return existing;
-    if (loggedMissing.has(name) || pendingLoads.has(name)) return undefined;
+    if (loggedMissing.has(name)) return undefined;
 
     const asset = catalog?.get(name);
     if (asset?.kind === "sound") {
-      pendingLoads.add(name);
-      void loadSound(asset.url, name, (message) => {
-        loggedMissing.add(name);
-        onLog?.({
-          step,
-          kind: "error",
-          text: message,
-          ...(objectId ? { object: objectId } : {}),
+      if (pendingShot && unlocked) {
+        const queued = pendingOneShots.get(name);
+        if (queued) queued.push(pendingShot);
+        else pendingOneShots.set(name, [pendingShot]);
+      }
+      if (!pendingLoads.has(name)) {
+        pendingLoads.add(name);
+        void loadSound(asset.url, name, (message) => {
+          if (disposed) return;
+          loggedMissing.add(name);
+          pendingOneShots.delete(name);
+          onLog?.({
+            step,
+            kind: "error",
+            text: message,
+            ...(objectId ? { object: objectId } : {}),
+          });
+        }).then((buffer) => {
+          pendingLoads.delete(name);
+          const queuedShots = pendingOneShots.get(name);
+          pendingOneShots.delete(name);
+          if (disposed || !buffer) return;
+          loadedSounds.set(name, buffer);
+          if (queuedShots) {
+            for (const shot of queuedShots) {
+              playPositional(shot.name, buffer, shot.position, shot.objectId);
+            }
+          }
+          if (unlocked && lastState) syncLastingSounds(lastState);
         });
-      }).then((buffer) => {
-        pendingLoads.delete(name);
-        if (disposed || !buffer) return;
-        loadedSounds.set(name, buffer);
-        if (unlocked && lastState) syncLastingSounds(lastState);
-      });
+      }
       return undefined;
     }
 
@@ -184,30 +230,6 @@ export function createSound(
     source.start();
     backgroundHandle = { name: backgroundSound, source, gain };
     started.push({ name: backgroundSound, loop: true });
-  }
-
-  function playPositional(
-    audioContext: AudioContext,
-    destination: AudioNode,
-    name: SoundName,
-    buffer: AudioBuffer | undefined,
-    position: Position,
-    objectId?: string,
-  ) {
-    if (!buffer) return;
-    const source = audioContext.createBufferSource();
-    source.buffer = buffer;
-    const panner = createPositionalPanner(audioContext, position);
-    source.connect(panner);
-    panner.connect(destination);
-    source.addEventListener("ended", () => panner.disconnect(), { once: true });
-    source.start();
-    started.push({
-      name,
-      loop: false,
-      position: { ...position },
-      ...(objectId !== undefined ? { object: objectId } : {}),
-    });
   }
 
   function stopLastingFor(objectId: string) {
@@ -278,7 +300,7 @@ export function createSound(
     target.removeEventListener("click", onGesture, true);
   }
 
-  function unlockAudio() {
+  function unlockSound() {
     if (unlocked || disposed) return;
     unlocked = true;
     context = new AudioContext();
@@ -293,7 +315,7 @@ export function createSound(
 
   function onGesture(event: Event) {
     if (disposed || isShortcutKey(event)) return;
-    unlockAudio();
+    unlockSound();
     resumeIfActive();
     if (context?.state === "running") removeUnlockListeners();
   }
@@ -305,7 +327,7 @@ export function createSound(
   }
 
   if (options.unlocked) {
-    unlockAudio();
+    unlockSound();
     resumeIfActive();
   }
   if (!unlocked || context?.state !== "running") {
@@ -356,27 +378,19 @@ export function createSound(
             event.asset,
             state.step,
             event.object,
+            {
+              name: event.asset,
+              position: { ...event.position },
+              objectId: event.object,
+            },
           );
-          if (unlocked && context && masterGain) {
-            playPositional(
-              context,
-              masterGain,
-              event.asset,
-              buffer,
-              event.position,
-              event.object,
-            );
-          }
+          playPositional(event.asset, buffer, event.position, event.object);
         } else if (event.type === "landing") {
-          if (unlocked && context && masterGain) {
-            playPositional(
-              context,
-              masterGain,
-              "landing",
-              loadedSounds.get("landing"),
-              event.position,
-            );
-          }
+          playPositional(
+            "landing",
+            loadedSounds.get("landing"),
+            event.position,
+          );
         }
       }
 
@@ -385,6 +399,7 @@ export function createSound(
     dispose() {
       if (disposed) return;
       disposed = true;
+      pendingOneShots.clear();
       removeUnlockListeners();
       target.document.removeEventListener(
         "visibilitychange",

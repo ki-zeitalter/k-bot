@@ -4684,7 +4684,7 @@ test("Object Code controls lasting self.sound state, reports self.playSound and 
   const step1 = runner.step(IDLE);
   expect(emitterSound()).toBe("siren");
   expect(step1.events).toEqual([
-    { type: "animation", object: "em-1", clip: "pulse" },
+    { type: "animation", object: "em-1", clip: "pulse", step: 1 },
     {
       type: "sound",
       object: "em-1",

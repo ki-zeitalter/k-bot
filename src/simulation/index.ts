@@ -178,6 +178,7 @@ export interface AnimationEvent {
   readonly type: "animation";
   readonly object: string;
   readonly clip: string;
+  readonly step: number;
 }
 
 /** Something that happened during a Simulation Step, reported for Rendering and Sound. */
@@ -542,6 +543,27 @@ export function createSimulation(
     return { index, obj, declaration: definition.actions[action]! };
   }
 
+  function updateObject(
+    objectId: string,
+    patch: Partial<Pick<ObjectState, "visible" | "sound">>,
+  ): void {
+    if (isInactiveObject(objectId)) return;
+    const index = objectIndexById.get(objectId);
+    if (index === undefined) return;
+    const obj = currentObjects[index]!;
+    if (
+      (patch.visible === undefined || obj.visible === patch.visible) &&
+      (patch.sound === undefined || obj.sound === patch.sound)
+    ) {
+      return;
+    }
+    currentObjects = currentObjects.slice();
+    currentObjects[index] = {
+      ...obj,
+      ...patch,
+    };
+  }
+
   function updatePart(
     objectId: string,
     partName: string,
@@ -685,16 +707,7 @@ export function createSimulation(
     },
 
     setObjectSound(objectId, sound) {
-      if (isInactiveObject(objectId)) return;
-      const index = objectIndexById.get(objectId);
-      if (index === undefined) return;
-      const obj = currentObjects[index]!;
-      if (obj.sound === sound) return;
-      currentObjects = currentObjects.slice();
-      currentObjects[index] = {
-        ...obj,
-        sound,
-      };
+      updateObject(objectId, { sound });
     },
 
     playSound(objectId, asset) {
@@ -715,6 +728,7 @@ export function createSimulation(
         type: "animation",
         object: objectId,
         clip,
+        step: stepNumber,
       });
     },
 
@@ -822,16 +836,7 @@ export function createSimulation(
     },
 
     setObjectVisible(objectId, visible) {
-      if (isInactiveObject(objectId)) return;
-      const index = objectIndexById.get(objectId);
-      if (index === undefined) return;
-      const obj = currentObjects[index]!;
-      if (obj.visible === visible) return;
-      currentObjects = currentObjects.slice();
-      currentObjects[index] = {
-        ...obj,
-        visible,
-      };
+      updateObject(objectId, { visible });
     },
 
     removeObject(objectId) {
