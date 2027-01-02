@@ -5,7 +5,10 @@ import type {
   PropertyDeclaration,
   ShapeDefinition,
 } from "../simulation/index.ts";
-import { SLIDING_DOOR_DEFINITION } from "./doors.ts";
+import {
+  SLIDING_DOOR_DEFINITION,
+  THREE_LEAF_DOOR_DEFINITION,
+} from "./doors.ts";
 import {
   BUTTON_DEFINITION,
   LIGHT_DEFINITION,
@@ -15,6 +18,7 @@ import {
 export type ReadyMadeDefinitionId =
   | "button"
   | "sliding-door"
+  | "three-leaf-door"
   | "siren"
   | "light"
   | "wall-1m"
@@ -24,6 +28,7 @@ export type ReadyMadeDefinitionId =
 export const READY_MADE_DEFINITION_IDS: readonly ReadyMadeDefinitionId[] = [
   "button",
   "sliding-door",
+  "three-leaf-door",
   "siren",
   "light",
   "wall-1m",
@@ -84,6 +89,11 @@ function buildWallDefinition(
 export const READY_MADE_DEFINITIONS: readonly ReadyMadeDefinition[] = [
   { id: "button", version: 1, definition: BUTTON_DEFINITION },
   { id: "sliding-door", version: 1, definition: SLIDING_DOOR_DEFINITION },
+  {
+    id: "three-leaf-door",
+    version: 1,
+    definition: THREE_LEAF_DOOR_DEFINITION,
+  },
   { id: "siren", version: 1, definition: SIREN_DEFINITION },
   { id: "light", version: 1, definition: LIGHT_DEFINITION },
   buildWallDefinition("wall-1m", 1),

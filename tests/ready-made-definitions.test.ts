@@ -777,3 +777,286 @@ describe("ready-made sliding-door Object Definition", () => {
     ).toEqual([]);
   });
 });
+
+describe("ready-made three-leaf-door Object Definition", () => {
+  test("three-leaf door moves its three leaves one after the other, auto-closes, announces opened/closed, and locks on alarm even mid-open", async () => {
+    const entry = getReadyMadeDefinition("three-leaf-door");
+    expect(entry?.version).toBe(1);
+    expect(entry?.definition.origin).toEqual({
+      name: "three-leaf-door",
+      version: 1,
+    });
+    expect(Object.keys(entry?.definition.properties ?? {}).toSorted()).toEqual([
+      "opener",
+      "staysOpen",
+    ]);
+    expect(entry?.definition.actions["open"]?.player).toBe(false);
+    expect(entry?.definition.actions["close"]?.player).toBe(false);
+
+    const { mission, warnings } = buildMissionWithDefinitions(
+      {
+        ...copyReadyMadeDefinitions(["button", "three-leaf-door"]),
+        controller: makeControllerDefinition(),
+      },
+      [
+        {
+          id: "btn-1",
+          definition: "button",
+          position: { x: -1.5, y: 1.2, z: 0.2 },
+          rotation: 0,
+        },
+        {
+          id: "door-3",
+          definition: "three-leaf-door",
+          position: { x: 0, y: 0, z: 0 },
+          rotation: 0,
+          properties: { opener: "btn-1", staysOpen: 0.5 },
+        },
+        {
+          id: "ctrl-1",
+          definition: "controller",
+          position: { x: 0, y: 0, z: 0 },
+          rotation: 0,
+        },
+      ],
+    );
+    expect(warnings).toEqual([]);
+
+    const doorDef = mission.definitions["three-leaf-door"]!;
+    const framePart = doorDef.parts["frame"]!;
+    expect(framePart.blocks).toBe(true);
+    expect(framePart.blocksView).toBe(true);
+    expect(framePart.walkable).toBe(false);
+    expect(framePart.routesLeadThrough).toBe(false);
+    await expectPartShapesFitModel(framePart);
+    expectFrameShapesClearOpening(framePart);
+
+    // Three parallel leaves fit inside the door frame channel (z in [-0.11, +0.11]) without overlapping.
+    const leafParts = [
+      doorDef.parts["leaf1"]!,
+      doorDef.parts["leaf2"]!,
+      doorDef.parts["leaf3"]!,
+    ];
+    for (const leaf of leafParts) {
+      expect(leaf.blocks).toBe(true);
+      expect(leaf.blocksView).toBe(true);
+      expect(leaf.walkable).toBe(false);
+      expect(leaf.routesLeadThrough).toBe(true);
+      await expectPartShapesFitModel(leaf);
+      const halfDepth = leaf.shapes[0]!.size.z / 2;
+      expect(leaf.position.z - halfDepth).toBeGreaterThan(-0.11);
+      expect(leaf.position.z + halfDepth).toBeLessThan(0.11);
+    }
+    expect(leafParts[1]!.position.z - leafParts[0]!.position.z).toBeGreaterThan(
+      0.06,
+    );
+    expect(leafParts[2]!.position.z - leafParts[1]!.position.z).toBeGreaterThan(
+      0.06,
+    );
+
+    const runner = await startRunner(mission);
+    const leafXs = () => {
+      const parts = getObject(runner, "door-3").parts;
+      return [
+        parts["leaf1"]!.position.x,
+        parts["leaf2"]!.position.x,
+        parts["leaf3"]!.position.x,
+      ] as const;
+    };
+
+    // Press the opener and observe each leaf moving strictly one after the other.
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "btn-1", action: "press" }],
+    });
+
+    // Midway through leaf 1 (~0.35 s = 21 steps): only leaf 1 has moved.
+    stepMany(runner, 25);
+    let [x1, x2, x3] = leafXs();
+    expect(x1).toBeGreaterThan(0.2);
+    expect(x1).toBeLessThan(1.5);
+    expect(x2).toBe(0);
+    expect(x3).toBe(0);
+    expect(codeLogs(runner)).toEqual([]);
+
+    // Midway through leaf 2 (~42 steps later): leaf 1 is open, leaf 2 is moving, leaf 3 is still closed.
+    stepMany(runner, 42);
+    [x1, x2, x3] = leafXs();
+    expect(x1).toBeCloseTo(1.6, 5);
+    expect(x2).toBeGreaterThan(0.2);
+    expect(x2).toBeLessThan(1.5);
+    expect(x3).toBe(0);
+    expect(codeLogs(runner)).toEqual([]);
+
+    // Midway through leaf 3 (~42 steps later): leaves 1 and 2 are open, leaf 3 is moving.
+    stepMany(runner, 42);
+    [x1, x2, x3] = leafXs();
+    expect(x1).toBeCloseTo(1.6, 5);
+    expect(x2).toBeCloseTo(1.6, 5);
+    expect(x3).toBeGreaterThan(0.2);
+    expect(x3).toBeLessThan(1.5);
+    expect(codeLogs(runner)).toEqual([]);
+
+    // Once leaf 3 finishes, all three are open and "opened" is announced.
+    stepMany(runner, 30);
+    expect(leafXs()).toEqual([1.6, 1.6, 1.6]);
+    expect(codeLogs(runner)).toEqual(["heard:opened:door-3"]);
+
+    // After staysOpen (0.5 s = 30 steps), they close one after the other (leaf 3, then 2, then 1).
+    stepMany(runner, 45);
+    [x1, x2, x3] = leafXs();
+    expect(x1).toBeCloseTo(1.6, 5);
+    expect(x2).toBeCloseTo(1.6, 5);
+    expect(x3).toBeGreaterThan(0);
+    expect(x3).toBeLessThan(1.6);
+
+    stepMany(runner, 42);
+    [x1, x2, x3] = leafXs();
+    expect(x1).toBeCloseTo(1.6, 5);
+    expect(x2).toBeGreaterThan(0);
+    expect(x2).toBeLessThan(1.6);
+    expect(x3).toBeCloseTo(0, 5);
+
+    stepMany(runner, 42);
+    [x1, x2, x3] = leafXs();
+    expect(x1).toBeGreaterThan(0);
+    expect(x1).toBeLessThan(1.6);
+    expect(x2).toBeCloseTo(0, 5);
+    expect(x3).toBeCloseTo(0, 5);
+
+    stepMany(runner, 40);
+    expect(leafXs()).toEqual([0, 0, 0]);
+    expect(codeLogs(runner)).toEqual([
+      "heard:opened:door-3",
+      "heard:closed:door-3",
+    ]);
+
+    // Raise "alarm" while leaf 2 is mid-open (leaf 1 open, leaf 2 partial, leaf 3 closed).
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "btn-1", action: "press" }],
+    });
+    stepMany(runner, 67);
+    [x1, x2, x3] = leafXs();
+    expect(x1).toBeCloseTo(1.6, 5);
+    expect(x2).toBeGreaterThan(0.2);
+    expect(x2).toBeLessThan(1.5);
+    expect(x3).toBe(0);
+
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "ctrl-1", action: "raise" }],
+    });
+    stepMany(runner, 110);
+
+    // Closed without announcing "opened", announced "closed", and locked "open".
+    expect(leafXs()).toEqual([0, 0, 0]);
+    expect(getObject(runner, "door-3").available["open"]).toBe(false);
+    expect(codeLogs(runner)).toEqual([
+      "heard:opened:door-3",
+      "heard:closed:door-3",
+      "heard:closed:door-3",
+    ]);
+
+    // "alarm over" unlocks the door again.
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "ctrl-1", action: "clear" }],
+    });
+    stepMany(runner, 2);
+    expect(getObject(runner, "door-3").available["open"]).toBe(true);
+    expect(
+      runner.log.filter((e) => e.kind === "error" || e.kind === "warning"),
+    ).toEqual([]);
+  });
+});
+
+describe("all ready-made Object Definitions together", () => {
+  test("every ready-made definition loads with zero warnings or errors and remembers version 1 origin", async () => {
+    const expectedIds = [
+      "button",
+      "sliding-door",
+      "three-leaf-door",
+      "siren",
+      "light",
+      "wall-1m",
+      "wall-2m",
+      "wall-4m",
+    ];
+    expect(READY_MADE_DEFINITIONS.map((entry) => entry.id)).toEqual(
+      expectedIds,
+    );
+    for (const entry of READY_MADE_DEFINITIONS) {
+      expect(entry.version).toBe(1);
+      expect(entry.definition.origin).toEqual({ name: entry.id, version: 1 });
+    }
+
+    const definitions = copyReadyMadeDefinitions();
+    expect(Object.keys(definitions)).toEqual(expectedIds);
+
+    const { mission, warnings } = buildMissionWithDefinitions(definitions, [
+      {
+        id: "w1",
+        definition: "wall-1m",
+        position: { x: -5.5, y: 0, z: -2 },
+        rotation: 0,
+      },
+      {
+        id: "w2",
+        definition: "wall-2m",
+        position: { x: -4, y: 0, z: -2 },
+        rotation: 0,
+      },
+      {
+        id: "door-1",
+        definition: "sliding-door",
+        position: { x: -2, y: 0, z: -2 },
+        rotation: 0,
+        properties: { opener: "btn-1" },
+      },
+      {
+        id: "w4",
+        definition: "wall-4m",
+        position: { x: 1, y: 0, z: -2 },
+        rotation: 0,
+      },
+      {
+        id: "door-3",
+        definition: "three-leaf-door",
+        position: { x: 4, y: 0, z: -2 },
+        rotation: 0,
+        properties: { opener: "btn-1" },
+      },
+      {
+        id: "btn-1",
+        definition: "button",
+        position: { x: -3.4, y: 1.2, z: -1.85 },
+        rotation: 0,
+      },
+      {
+        id: "siren-1",
+        definition: "siren",
+        position: { x: -0.4, y: 2.5, z: -1.85 },
+        rotation: 0,
+      },
+      {
+        id: "lamp-1",
+        definition: "light",
+        position: { x: 1, y: 2.5, z: -1.85 },
+        rotation: 0,
+      },
+    ]);
+
+    expect(warnings).toEqual([]);
+
+    const reread = readMission(writeMission(mission), {
+      knownAssets: diskAssets,
+    });
+    expect(reread.ok).toBe(true);
+    if (!reread.ok) return;
+    expect(reread.warnings).toEqual([]);
+
+    const runner = await startRunner(reread.mission);
+    expect(runner.log.filter((entry) => entry.kind !== "info")).toEqual([]);
+  });
+});
