@@ -4161,3 +4161,270 @@ test("mission.solve() completes the current Simulation Step and the Simulation t
     runner.log.some((e) => e.text === "should-not-run-next-step"),
   ).toBe(false);
 });
+
+test("mission.fail(reason) completes the step, stands still, and restarting leaves nothing of the old result", async () => {
+  const mission = makeMission({
+    definitions: {
+      alarm: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  log("alarm-triggered");',
+        '  mission.fail("Spotted by camera");',
+        '  log("alarm-finished");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "alarm-1", definition: "alarm", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission, 10);
+  expect(runner.state.outcome).toEqual({ status: "running" });
+
+  // Step 1: MISSION_STARTED fails the Mission, finishes the handler and moves the android.
+  const step1 = runner.step(RIGHT);
+  expect(runner.state.step).toBe(1);
+  expect(runner.state.outcome).toEqual({
+    status: "failed",
+    reason: "Spotted by camera",
+  });
+  expect(runner.state.android.position.x).toBeGreaterThan(0);
+  expect(
+    step1.log.filter((e) => e.kind === "code").map((e) => e.text),
+  ).toEqual(["alarm-triggered", "alarm-finished"]);
+  expect(step1.log).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        step: 1,
+        kind: "info",
+        object: "alarm-1",
+        definition: "alarm",
+        text: "Mission failed: Spotted by camera",
+      }),
+    ]),
+  );
+
+  // Subsequent steps stand still.
+  const frozen = runner.state;
+  expect(runner.step(RUN_RIGHT)).toEqual({ state: frozen, events: [], log: [] });
+  expect(runner.state).toEqual(frozen);
+
+  // Restarting on the same Mission runner clears the old result completely.
+  await runner.start(mission, { seed: 20 });
+  expect(runner.state.step).toBe(0);
+  expect(runner.state.outcome).toEqual({ status: "running" });
+  expect(runner.state.android.position).toEqual({ x: 0, y: 0, z: 0 });
+  expect(runner.log.some((e) => e.text.includes("Spotted by camera"))).toBe(
+    false,
+  );
+});
+
+test("first call to mission.solve() or mission.fail(reason) counts, including within one Simulation Step", async () => {
+  // 1. solve() then fail() in the same handler: solve wins.
+  {
+    const mission = makeMission({
+      definitions: {
+        both: doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          "  mission.solve();",
+          '  mission.fail("Too late");',
+          "});",
+        ]),
+      },
+      extraObjects: [
+        { id: "both-1", definition: "both", position: { x: 0, y: 0, z: 0 } },
+      ],
+    });
+    const runner = await startRunner(mission);
+    runner.step(IDLE);
+    expect(runner.state.outcome).toEqual({ status: "solved" });
+  }
+
+  // 2. fail() then solve() and another fail() in the same handler: first fail wins.
+  {
+    const mission = makeMission({
+      definitions: {
+        both: doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  mission.fail("First fault");',
+          "  mission.solve();",
+          '  mission.fail("Second fault");',
+          "});",
+        ]),
+      },
+      extraObjects: [
+        { id: "both-1", definition: "both", position: { x: 0, y: 0, z: 0 } },
+      ],
+    });
+    const runner = await startRunner(mission);
+    runner.step(IDLE);
+    expect(runner.state.outcome).toEqual({
+      status: "failed",
+      reason: "First fault",
+    });
+  }
+
+  // 3. Two objects in the same Simulation Step: file order decides who runs first, and both complete.
+  {
+    const mission = makeMission({
+      definitions: {
+        solver: doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          "  mission.solve();",
+          '  log("solver-done");',
+          "});",
+        ]),
+        failer: doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  mission.fail("Guard caught android");',
+          '  log("failer-done");',
+          "});",
+        ]),
+      },
+      extraObjects: [
+        { id: "first", definition: "solver", position: { x: 0, y: 0, z: 0 } },
+        { id: "second", definition: "failer", position: { x: 1, y: 0, z: 0 } },
+      ],
+    });
+    const runner = await startRunner(mission);
+    const step1 = runner.step(IDLE);
+    expect(runner.state.outcome).toEqual({ status: "solved" });
+    expect(
+      step1.log.filter((e) => e.kind === "code").map((e) => e.text),
+    ).toEqual(["solver-done", "failer-done"]);
+  }
+
+  // 4. Reverse file order: failer first, then solver -> failer wins with its reason.
+  {
+    const mission = makeMission({
+      definitions: {
+        solver: doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          "  mission.solve();",
+          '  log("solver-done");',
+          "});",
+        ]),
+        failer: doorDefinition([
+          "on(MISSION_STARTED, () => {",
+          '  mission.fail("Door locked forever");',
+          '  log("failer-done");',
+          "});",
+        ]),
+      },
+      extraObjects: [
+        { id: "first", definition: "failer", position: { x: 0, y: 0, z: 0 } },
+        { id: "second", definition: "solver", position: { x: 1, y: 0, z: 0 } },
+      ],
+    });
+    const runner = await startRunner(mission);
+    const step1 = runner.step(IDLE);
+    expect(runner.state.outcome).toEqual({
+      status: "failed",
+      reason: "Door locked forever",
+    });
+    expect(
+      step1.log.filter((e) => e.kind === "code").map((e) => e.text),
+    ).toEqual(["failer-done", "solver-done"]);
+  }
+});
+
+test("mission.fail validates its reason, mission methods are frozen, and ended Routines or removed objects cannot end the Mission", async () => {
+  const mission = makeMission({
+    definitions: {
+      validator: doorDefinition([
+        'on("bad-empty", () => { mission.fail(""); });',
+        'on("bad-missing", () => { mission.fail(); });',
+        'on("bad-number", () => { mission.fail(42); });',
+        'on("check-frozen", () => {',
+        "  let overwriteFailed = false;",
+        "  try { mission.solve = () => {}; } catch { overwriteFailed = true; }",
+        "  let constructFailed = false;",
+        "  try { new mission.solve(); } catch { constructFailed = true; }",
+        "  let failConstructFailed = false;",
+        '  try { new mission.fail("x"); } catch { failConstructFailed = true; }',
+        '  log("frozen", overwriteFailed, constructFailed, failConstructFailed);',
+        "});",
+        'on("go-solve", () => { mission.solve(); });',
+      ]),
+      ghost: doorDefinition([
+        "let release;",
+        "const gate = new Promise((r) => { release = r; });",
+        "on(MISSION_STARTED, () => {",
+        "  behave(async () => {",
+        "    await gate;",
+        '    mission.fail("from-ended-routine");',
+        "    mission.solve();",
+        "  });",
+        "  behave(() => {",
+        "    release();",
+        "  });",
+        "});",
+        'on("remove-then-end", () => {',
+        "  self.remove();",
+        '  mission.fail("from-removed-object");',
+        "  mission.solve();",
+        "});",
+      ]),
+      driver: doorDefinition([
+        "on(MISSION_STARTED, async () => {",
+        '  send("bad-empty");',
+        '  send("bad-missing");',
+        '  send("bad-number");',
+        '  send("check-frozen");',
+        '  send("remove-then-end");',
+        "  await wait(0.05);",
+        '  send("go-solve");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "val-1", definition: "validator", position: { x: 0, y: 0, z: 0 } },
+      { id: "ghost-1", definition: "ghost", position: { x: 1, y: 0, z: 0 } },
+      { id: "drv-1", definition: "driver", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  advance(runner, 3, IDLE);
+
+  // Invalid mission.fail calls logged mistakes at lines 1..3 without ending the Mission or disabling val-1.
+  expect(runner.state.outcome).toEqual({ status: "running" });
+  expect(runner.state.disabledObjects).toEqual([]);
+  const errors = runner.log.filter((e) => e.kind === "error");
+  expect(errors.map((e) => [e.object, e.definition, e.line])).toEqual([
+    ["val-1", "validator", 1],
+    ["val-1", "validator", 2],
+    ["val-1", "validator", 3],
+  ]);
+  expect(
+    runner.log.some((e) => e.kind === "code" && e.text === "frozen true true true"),
+  ).toBe(true);
+
+  // After driver's wait, go-solve succeeds on val-1.
+  advance(runner, 5, IDLE);
+  expect(runner.state.outcome).toEqual({ status: "solved" });
+});
+
+test("solving or failing during initialization sets outcome at step 0 and stands still", async () => {
+  const mission = makeMission({
+    definitions: {
+      earlyFail: doorDefinition(['mission.fail("Broken from the start");']),
+      earlySolve: doorDefinition(["mission.solve();"]),
+    },
+    extraObjects: [
+      { id: "a", definition: "earlyFail", position: { x: 0, y: 0, z: 0 } },
+      { id: "b", definition: "earlySolve", position: { x: 1, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  expect(runner.state.step).toBe(0);
+  expect(runner.state.outcome).toEqual({
+    status: "failed",
+    reason: "Broken from the start",
+  });
+
+  const frozen = runner.state;
+  expect(runner.step(RUN_RIGHT)).toEqual({ state: frozen, events: [], log: [] });
+  expect(runner.state).toEqual(frozen);
+});
