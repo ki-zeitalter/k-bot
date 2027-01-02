@@ -62,12 +62,16 @@ let previousState: SimulationState | undefined;
 let paused = false;
 
 function formatMistake(entry: LogEntry): string {
+  const subject =
+    entry.object && entry.definition
+      ? `${entry.object} (${entry.definition})`
+      : (entry.object ?? entry.definition);
   const where = [
-    entry.object ?? entry.definition,
+    subject,
     entry.line !== undefined ? `line ${entry.line}` : undefined,
   ]
     .filter(Boolean)
-    .join(":");
+    .join(", ");
   if (entry.kind === "warning") {
     return where ? `Mission warning (${where}): ${entry.text}` : entry.text;
   }

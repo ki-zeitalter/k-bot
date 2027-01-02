@@ -2183,3 +2183,153 @@ test("Open file starts a Mission with small mistakes and writes them to the brow
   expect(warnings.some((text) => text.includes("missing-button"))).toBe(true);
   expect(warnings.some((text) => text.includes("unknownProp"))).toBe(true);
 });
+
+test.describe("when Object Code hits an endless loop or memory limit", () => {
+  test.use({ allowConsoleErrors: true });
+
+  test("switches off only the offending objects, logs object, definition and line, and does not freeze the page", async ({
+    page,
+    consoleErrors,
+  }) => {
+    const faultyMission = makeCustomMission({
+      id: "99999999-9999-4999-8999-999999999999",
+      title: "Faulty objects",
+      goal: "Stay responsive when objects misbehave.",
+      definitions: {
+        looper: {
+          name: "Looper",
+          parts: {},
+          builtIn: {},
+          properties: {},
+          actions: {},
+          code: ["on(MISSION_STARTED, () => {", "  while (true) {}", "});"],
+        },
+        memoryHog: {
+          name: "Memory hog",
+          parts: {},
+          builtIn: {},
+          properties: {},
+          actions: {},
+          code: [
+            "const stash = [];",
+            "on(MISSION_STARTED, () => {",
+            "  while (true) stash.push([1, 2, 3]);",
+            "});",
+          ],
+        },
+        healthyDoor: {
+          name: "Healthy door",
+          parts: {
+            leaf: {
+              position: { x: 0, y: 0, z: 0 },
+              rotation: 0,
+              model: "supply-crate",
+              shapes: [],
+              blocks: false,
+              blocksView: false,
+              walkable: false,
+              routesLeadThrough: false,
+              floorType: null,
+              light: null,
+            },
+          },
+          builtIn: {},
+          properties: {},
+          actions: {},
+          code: [
+            "on(MISSION_STARTED, async () => {",
+            "  await self.parts.leaf.moveTo({ x: 2 }, 0.25);",
+            '  log("door-opened");',
+            "});",
+          ],
+        },
+      },
+      objects: [
+        {
+          id: "android-1",
+          definition: "android",
+          position: { x: 0, y: 0, z: 0 },
+        },
+        {
+          id: "loop-1",
+          definition: "looper",
+          position: { x: 1, y: 0, z: 0 },
+        },
+        {
+          id: "hog-1",
+          definition: "memoryHog",
+          position: { x: 2, y: 0, z: 0 },
+        },
+        {
+          id: "door-1",
+          definition: "healthyDoor",
+          position: { x: 3, y: 0, z: 0 },
+        },
+      ],
+    });
+
+    await openMission(page, "/?paused", { mission: faultyMission, seed: 1 });
+    await page.keyboard.down("ArrowRight");
+    await page.evaluate(() => window.testHook!.advance(20));
+    await page.keyboard.up("ArrowRight");
+
+    // Only the two offending objects were switched off; the android and healthy door went on.
+    const disabled = await page.evaluate(
+      () => window.testHook!.state!.disabledObjects,
+    );
+    expect(disabled).toEqual(["loop-1", "hog-1"]);
+
+    const doorLeafX = await page.evaluate(
+      () =>
+        window.testHook!.state!.objects.find((o) => o.id === "door-1")!.parts[
+          "leaf"
+        ]!.position.x,
+    );
+    expect(doorLeafX).toBe(2);
+    expect(await distanceFromStart(page)).toBeGreaterThan(0.5);
+
+    // Runner log records both errors with object, definition and line (endless loop line can be slightly off).
+    const logErrors = await page.evaluate(() =>
+      window.testHook!.log.filter((entry) => entry.kind === "error"),
+    );
+    expect(logErrors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          object: "loop-1",
+          definition: "looper",
+          line: expect.any(Number),
+          text: expect.stringMatching(/interrupted/),
+        }),
+        expect.objectContaining({
+          object: "hog-1",
+          definition: "memoryHog",
+          line: 3,
+          text: expect.stringMatching(/out of memory/),
+        }),
+      ]),
+    );
+    const loopLine = logErrors.find((e) => e.object === "loop-1")!.line!;
+    expect(loopLine).toBeGreaterThanOrEqual(1);
+    expect(loopLine).toBeLessThanOrEqual(3);
+
+    // Browser console includes object, definition and line for both errors.
+    expect(
+      consoleErrors.some(
+        (message) =>
+          message.includes("loop-1") &&
+          message.includes("looper") &&
+          message.includes(`line ${loopLine}`) &&
+          /interrupted/.test(message),
+      ),
+    ).toBe(true);
+    expect(
+      consoleErrors.some(
+        (message) =>
+          message.includes("hog-1") &&
+          message.includes("memoryHog") &&
+          message.includes("line 3") &&
+          /out of memory/.test(message),
+      ),
+    ).toBe(true);
+  });
+});
