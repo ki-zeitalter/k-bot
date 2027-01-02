@@ -21,7 +21,6 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { DASHBOARD_URL } from "./dashboard/address.ts";
-import { listRuns } from "./dashboard/runs.ts";
 import { startDashboard } from "./dashboard/start.ts";
 import { messageOf } from "./error-message.ts";
 import { createGit } from "./git.ts";
@@ -36,6 +35,8 @@ import {
   setVariables,
   usesImage,
 } from "./mac.ts";
+import { createPhone } from "./phone.ts";
+import { createReports, describeFailure, type Reports } from "./reports.ts";
 import type { RunKind } from "./run-files.ts";
 import { LOGS, writeStatus, type ServiceStatus } from "./service-status.ts";
 
@@ -98,7 +99,7 @@ function startEngine(): void {
 }
 
 /** A ticket that waits, and for what. */
-type Waiting = { ticket: number; kind: RunKind };
+type Waiting = { ticket: number; title: string; kind: RunKind };
 
 type RunResult = {
   /** Whether the run ended as it should. */
@@ -143,12 +144,12 @@ async function startRun({ ticket, kind }: Waiting): Promise<RunResult> {
  */
 async function findLabelled(
   github: GitHub,
-  listed: { number: number }[],
+  listed: { number: number; title: string }[],
 ): Promise<Waiting | undefined> {
-  for (const { number } of listed) {
+  for (const { number, title } of listed) {
     const labels = await github.labels(number);
     for (const [label, kind] of MAC_LABELS)
-      if (labels.includes(label)) return { ticket: number, kind };
+      if (labels.includes(label)) return { ticket: number, title, kind };
   }
   return undefined;
 }
@@ -159,25 +160,17 @@ async function findLabelled(
  */
 async function isStillLabelled(
   connect: () => Promise<GitHub>,
-  ticket: number,
+  { ticket, title }: Waiting,
 ): Promise<boolean> {
   try {
     return (
-      (await findLabelled(await connect(), [{ number: ticket }])) !== undefined
+      (await findLabelled(await connect(), [{ number: ticket, title }])) !==
+      undefined
     );
   } catch {
     // Better no promise than a wrong one.
     return false;
   }
-}
-
-/** Says how the run of a ticket ended, so that the code owner knows when there is a PR to review. */
-function reportEnd(ticket: number): void {
-  const run = listRuns().runs.find((other) => other.ticket === ticket);
-  const result = run
-    ? `${run.title}: ${run.status}.${run.pullRequest || run.kind === "scan" ? "" : " There is no PR."}`
-    : "The ticket says how it ended.";
-  notify(`Ticket #${ticket} is done. ${result}`);
 }
 
 function createConnection(): () => Promise<GitHub> {
@@ -206,10 +199,12 @@ async function watch(): Promise<void> {
         `The dashboard does not start. The factory works without it. The reason is in ${join(MAC_HOME, "watch.log")}.`,
       ),
   });
+  const phone = createPhone({ log, retryMs: POLL_MS });
   try {
-    await work();
+    await work(createReports({ phone, notify, pollMs: POLL_MS }));
   } finally {
     dashboard.stop();
+    await phone.stop();
   }
 }
 
@@ -253,15 +248,9 @@ async function runAndWatch(
 }
 
 /** Looks for tickets and builds them, until there is a new version. */
-async function work(): Promise<void> {
+async function work(reports: Reports): Promise<void> {
   const connect = createConnection();
   let updatedAt = Date.now();
-  let problem = "";
-  /** Tells the code owner once, not again and again while it lasts. */
-  const report = (text: string) => {
-    if (text !== problem) notify(text);
-    problem = text;
-  };
   log(`Waiting for tickets with the label ${LABELS}.`);
   for (;;) {
     let waitMs = POLL_MS;
@@ -276,38 +265,32 @@ async function work(): Promise<void> {
       setStatus({ problem: undefined });
       // Only now, because the label may have been removed in the meantime.
       const waiting = await findLabelled(github, listed);
+      reports.serviceWorks(listed);
       if (waiting) {
-        const { ticket, kind } = waiting;
         const { isDone, log: name } = await runAndWatch(waiting, connect);
         if (isDone) {
-          reportEnd(ticket);
-          problem = "";
+          reports.runEnded(waiting.ticket);
           waitMs = 0;
         } else {
-          const failure =
-            kind === "scan"
-              ? `The Architecture Scan for ticket #${ticket} failed.`
-              : `Ticket #${ticket} could not be built.`;
           waitMs = RETRY_MS;
-          const triesAgain = await isStillLabelled(connect, ticket);
+          const triesAgain = await isStillLabelled(connect, waiting);
+          const failed = { ...waiting, triesAgain };
           setStatus({
             problem: {
-              text: failure,
+              text: describeFailure(failed),
               log: name,
               ...(triesAgain && {
                 retryAt: new Date(Date.now() + waitMs).toISOString(),
               }),
             },
           });
-          report(
-            `${failure} The reason is at ${DASHBOARD_URL}.${triesAgain ? " The factory tries again every half hour." : ""}`,
-          );
+          reports.runFailed(failed);
         }
       }
     } catch (error) {
       // For example, there is no network. The next round may work.
       const text = messageOf(error);
-      report(text);
+      reports.serviceFailed(text);
       setStatus({
         problem: {
           text,

@@ -3,7 +3,7 @@
 //
 //   node scripts/factory/fal-key.ts store    asks for both and replaces what is stored
 //   node scripts/factory/fal-key.ts delete   deletes both here; the key stays valid at fal.ai
-import { spawnSync } from "node:child_process";
+import { ask } from "./ask.ts";
 import { asText } from "./json-files.ts";
 import {
   deleteFromKeychain,
@@ -36,22 +36,6 @@ export function readAssetSecrets(): AssetSecrets {
       { cause: error },
     );
   }
-}
-
-/** Asks on the terminal. bash can hide what is typed. */
-function ask(question: string, isSecret = false): string {
-  const { stdout, error } = spawnSync(
-    "bash",
-    [
-      "-c",
-      `read -r ${isSecret ? "-s" : ""} -p "$1" answer; echo >&2; printf %s "$answer"`,
-      "bash",
-      question,
-    ],
-    { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] },
-  );
-  if (error) throw error;
-  return stdout.trim();
 }
 
 function store(): void {

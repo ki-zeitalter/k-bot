@@ -12,6 +12,7 @@ You need to be the owner of `ki-zeitalter/k-bot`. Do steps 1 to 7 on the host, i
 | 8      | no                                | yes                               | A Mac with Podman or Docker and the Node version from `package.json`, and a personal Google account with a subscription that includes `agy` |
 | 9      | no                                | only for tickets that need assets | An account at fal.ai with a prepaid balance                                                                                                 |
 | 10     | only for tickets that need assets | no                                | The same                                                                                                                                    |
+| 11     | no                                | only for messages on your phone   | The Telegram app                                                                                                                            |
 
 Finish steps 1 to 4 before the workflow is on `main`. GitHub creates an environment that a workflow names but that does not exist, and creates it without protection.
 
@@ -268,3 +269,19 @@ Only needed for tickets with [a line `Assets:`](../software-factory.md#tickets-t
 3. To try it, write a small ticket with the line, for one asset, and give it the label `factory:implement`. The run ends with a PR that lists the asset under "Assets to judge".
 
 When the key expires, create a new one and replace the secret. To revoke it, delete it at fal.ai, then delete both secrets: tickets with the line are then refused.
+
+## 11. Get messages on your phone
+
+Optional. The service on the Mac then also tells you on your phone [what its runs have done](operation.md#messages-on-your-phone). Run the command on the Mac, outside the Agent Dev Container, in a checkout of `main`.
+
+1. In Telegram, open the chat with [@BotFather](https://t.me/BotFather), send `/newbot` and answer its questions. At the end, it shows the bot's token. Use the bot for nothing else.
+2. Open the chat with your new bot and send it any message. A bot cannot write to you first.
+3. Store the token. The command asks for it without showing it, lists who has written to the bot lately, and asks for your chat. Anybody can write to a bot, so make sure that the name is yours:
+
+   ```bash
+   node scripts/factory/telegram.ts store
+   ```
+
+   It sends a test message and stores the token and the chat in the keychain only if Telegram has accepted it.
+
+The service uses the bot from the next message on. To change the bot, repeat the steps. To get no more messages, run `node scripts/factory/telegram.ts delete`.

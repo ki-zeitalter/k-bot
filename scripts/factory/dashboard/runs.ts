@@ -19,7 +19,8 @@ import {
 import { LOGS } from "../service-status.ts";
 import type { Quota, RunSummary, RunView, Stage, Step } from "./view.ts";
 
-const REPO_URL = "https://github.com/ki-zeitalter/k-bot";
+export const ticketUrl = (ticket: number) =>
+  `https://github.com/ki-zeitalter/k-bot/issues/${ticket}`;
 
 /** Of a ticket's number and a time such as `2026-12-30T07-40-59-371Z`. */
 const NAME =
@@ -253,7 +254,7 @@ function summarize(facts: Facts): RunSummary {
     kind: kindOf(facts),
     ticket,
     title: title ?? `Ticket #${ticket}`,
-    ticketUrl: `${REPO_URL}/issues/${ticket}`,
+    ticketUrl: ticketUrl(ticket),
     startedAt,
     ...(endedAt && { endedAt }),
     ...describeStatus(facts),

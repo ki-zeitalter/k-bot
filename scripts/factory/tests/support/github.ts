@@ -228,6 +228,8 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     ticketsLeft: Infinity,
     /** Whether GitHub refuses to open PRs. */
     refusesPullRequests: false,
+    /** Whether nothing answers, as without a network. */
+    isDown: false,
     /** The key of the App, for its proof; and the permissions of the tokens it got. */
     appKey: undefined as KeyObject | undefined,
     appTokens: [] as Record<string, string>[],
@@ -449,6 +451,10 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
   }
 
   const server = createServer((request, response) => {
+    if (state.isDown) {
+      request.socket.destroy();
+      return;
+    }
     let body = "";
     request.setEncoding("utf8");
     request.on("data", (chunk: string) => (body += chunk));

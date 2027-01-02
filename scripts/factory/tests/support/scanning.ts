@@ -11,6 +11,7 @@ import {
   TRUSTED_AUTHOR,
   type Ticket,
 } from "./github.ts";
+import type { Telegram } from "./telegram.ts";
 import { startWatching } from "./watching.ts";
 
 export const finding = (
@@ -57,6 +58,7 @@ export type Options = {
   ending?: string;
   prepare?: (factory: Factory) => void;
   variables?: Record<string, string>;
+  telegram?: Telegram;
 };
 
 /** Lets the program work until ticket 30 has lost its label. */
@@ -76,7 +78,11 @@ export async function scan(options: Options = {}) {
   if (options.labels) github.labels.set(30, options.labels);
   options.prepare?.(factory);
   const branches = factory.branches();
-  const program = await startWatching(factory, options.variables);
+  const program = await startWatching(
+    factory,
+    options.variables,
+    options.telegram,
+  );
   await vi.waitUntil(() => !github.labels.get(30)?.includes(SCAN_LABEL), {
     timeout: 50_000,
   });
