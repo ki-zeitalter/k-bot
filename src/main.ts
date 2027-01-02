@@ -242,7 +242,7 @@ async function startMission(
   pageUi.showLoading();
   syncInput();
 
-  const used = collectUsedAssets(mission);
+  const used = collectUsedAssets(mission, assetCatalog);
   const [loadedModels, loadedSounds, wasm] = await Promise.all([
     loadMissionModels(used.models, assetCatalog),
     loadMissionSounds(used.sounds, assetCatalog),

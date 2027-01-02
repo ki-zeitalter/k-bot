@@ -1,3 +1,4 @@
+import type { AssetKind } from "../asset-catalog/types.ts";
 import {
   definitionFor,
   KNOWN_FLOOR_TYPES,
@@ -397,8 +398,68 @@ export function readMission(
   };
 }
 
+/** Extracts plain string and template literals from Object Code, skipping comments. */
+function extractStringLiterals(source: string): string[] {
+  const literals: string[] = [];
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i]!;
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      const nl = source.indexOf("\n", i + 2);
+      i = nl < 0 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const close = source.indexOf("*/", i + 2);
+      i = close < 0 ? source.length : close + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      let text = "";
+      let interpolated = false;
+      i += 1;
+      while (i < source.length) {
+        const c = source[i]!;
+        if (c === "\\") {
+          i += 2;
+          continue;
+        }
+        if (quote === "`" && c === "$" && source[i + 1] === "{") {
+          interpolated = true;
+        }
+        if (c === quote) {
+          i += 1;
+          break;
+        }
+        text += c;
+        i += 1;
+      }
+      if (!interpolated && text.length > 0) literals.push(text);
+      continue;
+    }
+    i += 1;
+  }
+  return literals;
+}
+
+function addKnownAsset(
+  name: string,
+  catalog: ReadonlyMap<string, { readonly kind: AssetKind }>,
+  models: Set<string>,
+  sounds: Set<string>,
+): void {
+  const entry = catalog.get(name);
+  if (entry?.kind === "model") models.add(name);
+  else if (entry?.kind === "sound") sounds.add(name);
+}
+
 /** Lists all Assets that must be loaded before starting a Mission. */
-export function collectUsedAssets(mission: Mission): UsedAssets {
+export function collectUsedAssets(
+  mission: Mission,
+  knownAssets?: ReadonlyMap<string, { readonly kind: AssetKind }>,
+): UsedAssets {
   const models = new Set<string>();
   const sounds = new Set<string>(["landing"]);
 
@@ -412,6 +473,38 @@ export function collectUsedAssets(mission: Mission): UsedAssets {
     if (!def) continue;
     for (const part of Object.values(def.parts)) {
       if (part.model) models.add(part.model);
+    }
+    if (!knownAssets) continue;
+    for (const decl of Object.values(def.properties)) {
+      if (decl.type === "asset" && decl.default) {
+        addKnownAsset(decl.default, knownAssets, models, sounds);
+      }
+    }
+    for (const action of Object.values(def.actions)) {
+      for (const decl of Object.values(action.values)) {
+        if (decl.type === "asset" && decl.default) {
+          addKnownAsset(decl.default, knownAssets, models, sounds);
+        }
+      }
+    }
+    if (def.code.length > 0) {
+      for (const literal of extractStringLiterals(def.code.join("\n"))) {
+        addKnownAsset(literal, knownAssets, models, sounds);
+      }
+    }
+  }
+
+  if (knownAssets) {
+    for (const instance of mission.objects) {
+      const def = definitionFor(mission, instance.definition);
+      if (!def) continue;
+      for (const [propName, decl] of Object.entries(def.properties)) {
+        if (decl.type !== "asset") continue;
+        const value = instance.properties[propName];
+        if (typeof value === "string" && value.length > 0) {
+          addKnownAsset(value, knownAssets, models, sounds);
+        }
+      }
     }
   }
 
