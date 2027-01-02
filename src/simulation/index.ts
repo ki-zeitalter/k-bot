@@ -11,22 +11,22 @@ import {
 } from "./mission.ts";
 import { createMovementTracker } from "./movements.ts";
 import {
-  ACTION_PERFORMED,
-  ACTION_REFUSED,
   MISSION_STARTED,
-  PREDEFINED_OBJECT_EVENTS,
   type ActivePartMovement,
   type ActiveWait,
   type ObjectCodeHost,
   type ObjectCodeRunner,
   type QueueItem,
-  type QueuedActionCall,
-  type QueuedObjectEvent,
-  type QueuedResume,
   type Waiter,
 } from "./object-code.ts";
 import { createObjectStore, type ObjectState } from "./object-store.ts";
 import { createRandom } from "./random.ts";
+import {
+  createLogCollector,
+  createScheduler,
+  type ActionCallInput,
+  type LogCollector,
+} from "./scheduler.ts";
 import { STEPS_PER_SECOND } from "./step-clock.ts";
 
 export {
@@ -63,6 +63,7 @@ export {
   type ShapeKind,
   type TileRotation,
 } from "./mission.ts";
+export { lerpPosition } from "./movements.ts";
 export {
   ACTION_PERFORMED,
   ACTION_REFUSED,
@@ -85,17 +86,14 @@ export {
   type QueuedResume,
   type Waiter,
 } from "./object-code.ts";
-export { lerpPosition } from "./movements.ts";
 export { type ObjectState, type PartState } from "./object-store.ts";
 export { createRandom, type RandomGenerator } from "./random.ts";
+export { type ActionCallInput } from "./scheduler.ts";
 export {
   createStepClock,
   STEPS_PER_SECOND,
   type StepClock,
 } from "./step-clock.ts";
-
-/** Maximum Object Events and Object Action calls one Object Instance may enqueue in a single Simulation Step (ADR 0012). */
-const MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP = 100;
 
 export type MissionOutcome =
   | { readonly status: "running" }
@@ -143,13 +141,6 @@ export interface AnimationEvent {
 /** Something that happened during a Simulation Step, reported for Rendering and Sound. */
 export type SimulationEvent = LandingEvent | SoundEvent | AnimationEvent;
 
-export interface ActionCallInput {
-  readonly caller: string;
-  readonly target: string;
-  readonly action: string;
-  readonly values?: Readonly<Record<string, unknown>>;
-}
-
 /** Plain-data inputs for one Simulation Step: player movement and external action calls. */
 export interface SimulationInput {
   readonly x: number;
@@ -174,36 +165,6 @@ export interface Simulation {
   dispose(): void;
 }
 
-interface ListenerRegistration {
-  readonly objectId: string;
-  readonly objectEvent: string;
-  readonly selfOnly: boolean;
-}
-
-function clonePlainValue(value: unknown): unknown {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(clonePlainValue);
-  return clonePlainRecord(Object.fromEntries(Object.entries(value)));
-}
-
-function clonePlainRecord(
-  record: Readonly<Record<string, unknown>>,
-): Record<string, unknown> {
-  const copy: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(record)) {
-    if (entry !== undefined) copy[key] = clonePlainValue(entry);
-  }
-  return copy;
-}
-
-function cloneQueue(items: readonly QueueItem[]): QueueItem[] {
-  return items.map((item) =>
-    item.kind === "event" || item.kind === "action"
-      ? { ...item, values: clonePlainRecord(item.values) }
-      : { ...item },
-  );
-}
-
 export function createSimulation(
   mission: Mission,
   seed: number,
@@ -217,63 +178,30 @@ export function createSimulation(
     android.state.position,
   );
   const movements = createMovementTracker(objects);
+  const scheduler = createScheduler(objects, codeRunner);
+  const stepLog = createLogCollector((objectId) =>
+    objects.definitionOf(objectId),
+  );
+  const pendingEvents: SimulationEvent[] = [];
+
   let outcome: MissionOutcome = { status: "running" };
   let stepNumber = 0;
 
-  let queue: QueueItem[] = [];
-  let processingQueue: QueueItem[] = [];
-  let processingCursor = 0;
-  const routines: Record<string, number> = {};
-  const listeners: ListenerRegistration[] = [];
-  const sentCountByObject = new Map<string, number>();
-  const limitLoggedObjects = new Set<string>();
-  let nextRoutineId = 1;
-  let activeLog: LogEntry[] = [];
-  let stepEvents: SimulationEvent[] = [];
-
-  function removeMatchingWaitsAndMovements(
+  function cancelWaitsAndMovements(
     predicate: (entry: Waiter) => boolean,
-  ): number[] {
-    const trackerWaitIds = movements.cancelMatching(predicate);
-
-    const keptQueue: QueueItem[] = [];
-    const queuedWaitIds: number[] = [];
-    for (const item of queue) {
-      if (item.kind === "resume" && predicate(item)) {
-        queuedWaitIds.push(item.waitId);
-      } else {
-        keptQueue.push(item);
-      }
-    }
-    queue = keptQueue;
-
-    const inFlightWaitIds: number[] = [];
-    for (let i = processingCursor; i < processingQueue.length; i++) {
-      const item = processingQueue[i]!;
-      if (item.kind === "resume" && predicate(item)) {
-        inFlightWaitIds.push(item.waitId);
-      }
-    }
-
-    return [...trackerWaitIds, ...queuedWaitIds, ...inFlightWaitIds];
-  }
-
-  /** Lets waiting code go on in the next Simulation Step. */
-  function queueResume(
-    { waitId, objectId, routineId }: Waiter,
-    value: unknown,
   ): void {
-    queue.push({ kind: "resume", waitId, objectId, routineId, value });
+    const cancelled = [
+      ...movements.cancelMatching(predicate),
+      ...scheduler.cancelMatchingResumes(predicate),
+    ];
+    if (cancelled.length > 0) codeRunner?.cancelWaits(cancelled);
   }
 
   function cleanupObjectActivity(objectId: string): void {
-    delete routines[objectId];
-    for (let i = listeners.length - 1; i >= 0; i--) {
-      if (listeners[i]!.objectId === objectId) listeners.splice(i, 1);
-    }
-    const cancelled = removeMatchingWaitsAndMovements(
-      (entry) => entry.objectId === objectId,
-    );
+    const cancelled = [
+      ...movements.cancelMatching((entry) => entry.objectId === objectId),
+      ...scheduler.clearObject(objectId),
+    ];
     if (cancelled.length > 0) codeRunner?.cancelWaits(cancelled);
   }
 
@@ -283,77 +211,28 @@ export function createSimulation(
     codeRunner?.disableObject(objectId);
   }
 
-  function consumeObjectSendBudget(objectId: string): boolean {
-    const count = sentCountByObject.get(objectId) ?? 0;
-    if (count >= MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP) {
-      if (!limitLoggedObjects.has(objectId)) {
-        limitLoggedObjects.add(objectId);
-        const def = objects.definitionOf(objectId);
-        activeLog.push({
-          step: stepNumber,
-          kind: "warning",
-          text: `Object "${objectId}" exceeded the limit of ${MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP} Object Events and Object Action calls in one Simulation Step; dropping the rest`,
-          object: objectId,
-          ...(def ? { definition: def } : {}),
-        });
-      }
-      return false;
-    }
-    sentCountByObject.set(objectId, count + 1);
-    return true;
-  }
-
   function finishMission(
     objectId: string,
     nextOutcome: Exclude<MissionOutcome, { status: "running" }>,
     text: string,
+    log: LogCollector,
   ): void {
     if (objects.isInactive(objectId) || outcome.status !== "running") return;
     outcome = nextOutcome;
-    const definition = objects.definitionOf(objectId);
-    activeLog.push({
-      step: stepNumber,
-      kind: "info",
-      text,
-      object: objectId,
-      ...(definition ? { definition } : {}),
-    });
+    log.record(stepNumber, "info", text, { object: objectId });
   }
 
   const host: ObjectCodeHost = {
     registerListener(objectId, objectEvent, selfOnly) {
-      if (objects.isInactive(objectId)) return;
-      listeners.push({ objectId, objectEvent, selfOnly });
+      scheduler.registerListener(objectId, objectEvent, selfOnly);
     },
 
     sendObjectEvent(senderId, name, values) {
-      if (objects.isInactive(senderId)) return;
-      if (PREDEFINED_OBJECT_EVENTS.has(name)) {
-        host.reportError(
-          senderId,
-          `Object Code cannot send predefined Object Event "${name}"`,
-        );
-        return;
-      }
-      if (!consumeObjectSendBudget(senderId)) return;
-      queue.push({
-        kind: "event",
-        name,
-        sender: senderId,
-        values: clonePlainRecord(values),
-      });
+      scheduler.enqueueObjectEvent(senderId, name, values, stepNumber, stepLog);
     },
 
     callObjectAction(call) {
-      if (objects.isInactive(call.caller)) return;
-      if (!consumeObjectSendBudget(call.caller)) return;
-      queue.push({
-        kind: "action",
-        caller: call.caller,
-        target: call.target,
-        action: call.action,
-        values: clonePlainRecord(call.values),
-      });
+      scheduler.enqueueActionCall(call, stepNumber, stepLog);
     },
 
     setActionAvailable(objectId, action, available) {
@@ -388,7 +267,7 @@ export function createSimulation(
       if (objects.isInactive(objectId)) return;
       const obj = objects.lookup(objectId);
       if (!obj) return;
-      stepEvents.push({
+      pendingEvents.push({
         type: "sound",
         object: objectId,
         asset,
@@ -398,7 +277,7 @@ export function createSimulation(
 
     playAnimation(objectId, clip) {
       if (objects.isInactive(objectId)) return;
-      stepEvents.push({
+      pendingEvents.push({
         type: "animation",
         object: objectId,
         clip,
@@ -433,7 +312,7 @@ export function createSimulation(
     },
 
     solveMission(objectId) {
-      finishMission(objectId, { status: "solved" }, "Mission solved");
+      finishMission(objectId, { status: "solved" }, "Mission solved", stepLog);
     },
 
     failMission(objectId, reason) {
@@ -441,6 +320,7 @@ export function createSimulation(
         objectId,
         { status: "failed", reason },
         `Mission failed: ${reason}`,
+        stepLog,
       );
     },
 
@@ -456,7 +336,7 @@ export function createSimulation(
         partialTarget,
         seconds,
       );
-      if (replaced) queueResume(replaced, false);
+      if (replaced) scheduler.queueResume(replaced, false);
       return waitId;
     },
 
@@ -468,7 +348,7 @@ export function createSimulation(
         angle,
         seconds,
       );
-      if (replaced) queueResume(replaced, false);
+      if (replaced) scheduler.queueResume(replaced, false);
       return waitId;
     },
 
@@ -482,31 +362,24 @@ export function createSimulation(
     },
 
     beginRoutine(objectId) {
-      const prevRoutineId = routines[objectId];
-      if (prevRoutineId !== undefined) {
-        const cancelled = removeMatchingWaitsAndMovements(
+      const { routineId, previousRoutineId } = scheduler.beginRoutine(objectId);
+      if (previousRoutineId !== undefined) {
+        cancelWaitsAndMovements(
           (entry) =>
-            entry.objectId === objectId && entry.routineId === prevRoutineId,
+            entry.objectId === objectId &&
+            entry.routineId === previousRoutineId,
         );
-        if (cancelled.length > 0) codeRunner?.cancelWaits(cancelled);
-      }
-      const routineId = nextRoutineId++;
-      if (!objects.isInactive(objectId)) {
-        routines[objectId] = routineId;
       }
       return routineId;
     },
 
     log(objectId, text, line) {
-      const definition = objects.definitionOf(objectId);
-      activeLog.push({
-        step: stepNumber,
-        kind: "code",
+      stepLog.record(
+        stepNumber,
+        "code",
         text,
-        object: objectId,
-        ...(definition ? { definition } : {}),
-        ...(line !== undefined ? { line } : {}),
-      });
+        line !== undefined ? { object: objectId, line } : { object: objectId },
+      );
     },
 
     random() {
@@ -514,15 +387,14 @@ export function createSimulation(
     },
 
     reportError(objectId, text, options) {
-      const definition = objects.definitionOf(objectId);
-      activeLog.push({
-        step: stepNumber,
-        kind: "error",
+      stepLog.record(
+        stepNumber,
+        "error",
         text,
-        object: objectId,
-        ...(definition ? { definition } : {}),
-        ...(options?.line !== undefined ? { line: options.line } : {}),
-      });
+        options?.line !== undefined
+          ? { object: objectId, line: options.line }
+          : { object: objectId },
+      );
       if (options?.disable) {
         disableObject(objectId);
       }
@@ -537,210 +409,23 @@ export function createSimulation(
       android: android.state,
       objects: objects.snapshotObjects(),
       randomState: random.state,
-      queue: cloneQueue(queue),
+      queue: scheduler.snapshotQueue(),
       movements: movements.snapshotMovements(),
       waits: movements.snapshotWaits(),
-      routines: { ...routines },
+      routines: scheduler.snapshotRoutines(),
       disabledObjects: objects.snapshotDisabled(),
       removedObjects: objects.snapshotRemoved(),
       nextWaitId: movements.nextWaitId,
-      nextRoutineId,
+      nextRoutineId: scheduler.nextRoutineId,
     };
-  }
-
-  function findReceivers(objectEvent: string, sender: string | null): string[] {
-    const matched = new Set<string>();
-    for (const reg of listeners) {
-      if (reg.objectEvent !== objectEvent) continue;
-      if (reg.selfOnly && reg.objectId !== sender) continue;
-      if (!objects.isInactive(reg.objectId)) matched.add(reg.objectId);
-    }
-    return objects.objectOrder.filter((id) => matched.has(id));
-  }
-
-  function dispatchQueuedObjectEvent(item: QueuedObjectEvent): void {
-    const receivers = findReceivers(item.name, item.sender);
-    const senderDef =
-      item.sender !== null ? objects.definitionOf(item.sender) : undefined;
-    activeLog.push({
-      step: stepNumber,
-      kind: "event",
-      text:
-        receivers.length > 0
-          ? `Object Event "${item.name}" -> ${receivers.join(", ")}`
-          : `Object Event "${item.name}" -> nobody listened`,
-      ...(item.sender !== null ? { object: item.sender } : {}),
-      ...(senderDef ? { definition: senderDef } : {}),
-    });
-    for (const receiverId of receivers) {
-      if (objects.isInactive(receiverId)) continue;
-      codeRunner?.dispatchObjectEvent(
-        receiverId,
-        item.name,
-        item.sender,
-        item.values,
-      );
-    }
-  }
-
-  function queueActionPerformed(
-    item: QueuedActionCall,
-    values: Record<string, unknown>,
-  ): void {
-    queue.push({
-      kind: "event",
-      name: ACTION_PERFORMED,
-      sender: item.target,
-      values: {
-        caller: item.caller,
-        action: item.action,
-        values: clonePlainRecord(values),
-      },
-    });
-  }
-
-  function refuseActionCall(
-    item: QueuedActionCall,
-    values: Record<string, unknown>,
-    reason: string,
-  ): void {
-    const targetDef = objects.definitionOf(item.target);
-    activeLog.push({
-      step: stepNumber,
-      kind: "refusal",
-      text: `Object Action "${item.action}" on "${item.target}" refused: ${reason}`,
-      object: item.target,
-      ...(targetDef ? { definition: targetDef } : {}),
-    });
-    queue.push({
-      kind: "event",
-      name: ACTION_REFUSED,
-      sender: item.target,
-      values: {
-        caller: item.caller,
-        action: item.action,
-        values: clonePlainRecord(values),
-        reason,
-      },
-    });
-  }
-
-  function dispatchQueuedActionCall(item: QueuedActionCall): void {
-    const targetDef = objects.definitionOf(item.target);
-    activeLog.push({
-      step: stepNumber,
-      kind: "action",
-      text: `Object Action "${item.action}" on "${item.target}" by "${item.caller}"`,
-      object: item.target,
-      ...(targetDef ? { definition: targetDef } : {}),
-    });
-
-    if (!objects.hasActive(item.target)) {
-      refuseActionCall(
-        item,
-        clonePlainRecord(item.values),
-        objects.isRemoved(item.target)
-          ? `Object "${item.target}" has been removed`
-          : `Object "${item.target}" does not exist`,
-      );
-      return;
-    }
-
-    const found = objects.findDeclaredAction(item.target, item.action);
-    if (!found) {
-      refuseActionCall(
-        item,
-        clonePlainRecord(item.values),
-        `Object Action "${item.action}" is not declared`,
-      );
-      return;
-    }
-
-    const resolvedValues: Record<string, unknown> = {};
-    for (const [key, decl] of Object.entries(found.declaration.values)) {
-      resolvedValues[key] = Array.isArray(decl.default)
-        ? [...decl.default]
-        : decl.default;
-    }
-    for (const [key, value] of Object.entries(item.values)) {
-      if (value !== undefined) resolvedValues[key] = clonePlainValue(value);
-    }
-
-    if (found.obj.available[item.action] !== true) {
-      refuseActionCall(
-        item,
-        resolvedValues,
-        `Object Action "${item.action}" is not available`,
-      );
-      return;
-    }
-
-    if (objects.isDisabled(item.target)) {
-      refuseActionCall(item, resolvedValues, "Object Code is switched off");
-      return;
-    }
-
-    if (!codeRunner) {
-      queueActionPerformed(item, resolvedValues);
-      return;
-    }
-
-    const result = codeRunner.dispatchActionCall({
-      caller: item.caller,
-      target: item.target,
-      action: item.action,
-      values: resolvedValues,
-    });
-    if (result.status === "performed") {
-      queueActionPerformed(item, resolvedValues);
-    } else {
-      refuseActionCall(item, resolvedValues, result.reason);
-    }
-  }
-
-  function dispatchQueuedResume(item: QueuedResume): void {
-    if (objects.isInactive(item.objectId)) return;
-    if (item.routineId !== null && routines[item.objectId] !== item.routineId) {
-      return;
-    }
-    codeRunner?.resumeWait(item, item.value);
-  }
-
-  function processQueuePhase(): void {
-    processingQueue = queue;
-    processingCursor = 0;
-    queue = [];
-
-    for (
-      processingCursor = 0;
-      processingCursor < processingQueue.length;
-      processingCursor++
-    ) {
-      const item = processingQueue[processingCursor]!;
-      if (item.kind === "event") {
-        dispatchQueuedObjectEvent(item);
-      } else if (item.kind === "action") {
-        dispatchQueuedActionCall(item);
-      } else if (item.kind === "resume") {
-        dispatchQueuedResume(item);
-      }
-    }
-    processingQueue = [];
-    processingCursor = 0;
   }
 
   // Run each instance's definition code once before "mission started".
   codeRunner?.initialize(mission, host);
-  queue.push({
-    kind: "event",
-    name: MISSION_STARTED,
-    sender: null,
-    values: {},
-  });
+  scheduler.enqueueSystemEvent(MISSION_STARTED, null, {});
 
-  const initialLog: readonly LogEntry[] = activeLog.slice();
-  activeLog = [];
-  stepEvents = [];
+  const initialLog = stepLog.drain();
+  pendingEvents.length = 0;
   let state: SimulationState = snapshotState();
 
   return {
@@ -754,43 +439,29 @@ export function createSimulation(
       if (outcome.status !== "running") return { events: [], log: [] };
 
       stepNumber += 1;
-      activeLog = [];
-      stepEvents = [];
-      sentCountByObject.clear();
-      limitLoggedObjects.clear();
+      scheduler.resetStepLimits();
 
       // 1. Inputs: player movement (used in phase 4) and external action calls.
       if (input.actionCalls) {
-        for (const call of input.actionCalls) {
-          queue.push({
-            kind: "action",
-            caller: call.caller,
-            target: call.target,
-            action: call.action,
-            values: call.values ? clonePlainRecord(call.values) : {},
-          });
-        }
+        scheduler.enqueueExternalActionCalls(input.actionCalls);
       }
 
       // 2. Queue from the previous step.
-      processQueuePhase();
+      scheduler.processQueue(stepNumber, stepLog);
 
       // 3. Movements of Parts and waiting times.
       for (const { waiter, value } of movements.advance()) {
-        queueResume(waiter, value);
+        scheduler.queueResume(waiter, value);
       }
 
       // 4. The android.
       const androidStep = android.step(input);
       objects.setAndroidPose(androidStep.state.position, androidStep.rotation);
-      if (androidStep.events.length > 0) stepEvents.push(...androidStep.events);
 
-      const events = stepEvents;
-      const stepLog = activeLog;
-      activeLog = [];
-      stepEvents = [];
+      const events = [...pendingEvents.splice(0), ...androidStep.events];
+      const log = stepLog.drain();
       state = snapshotState();
-      return { events, log: stepLog };
+      return { events, log };
     },
     dispose() {
       codeRunner?.dispose();
