@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { cloneForChecks, runChecks } from "../checks.ts";
 import { isRegularFileIn } from "../container-files.ts";
 import { parseResult, resultSchema } from "../result.ts";
-import { runFiles, type AgentRun, type Run } from "../run-files.ts";
+import { runFiles, type BuildRun, type Run } from "../run-files.ts";
 import type { AgentEnd, AgentPart } from "../run-kind.ts";
 import { runInSandbox } from "../sandbox.ts";
 import { COLLECT_LIMIT_MS } from "../time-limits.ts";
@@ -37,7 +37,7 @@ async function collectCommits(run: Run): Promise<void> {
 }
 
 /** The outcome before the checks, without regard to the asset limit. */
-function readOutcome({ work, subAgents }: AgentEnd): AgentRun {
+function readOutcome({ work, subAgents }: AgentEnd): BuildRun {
   if (work.outcome !== "finished") return work;
   try {
     const result = parseResult(work.resultFile);
@@ -59,7 +59,7 @@ function readOutcome({ work, subAgents }: AgentEnd): AgentRun {
  * on without it, but its ticket cannot be complete, whatever it says. If something else ended its work,
  * that stays the outcome.
  */
-function withAssetLimit(agentRun: AgentRun): AgentRun {
+function withAssetLimit(agentRun: BuildRun): BuildRun {
   const { outcome } = agentRun;
   if (outcome === "done" || outcome === "gave up")
     return {
@@ -76,7 +76,7 @@ function withAssetLimit(agentRun: AgentRun): AgentRun {
   return agentRun;
 }
 
-async function checkWork(run: Run, agentRun: AgentRun): Promise<AgentRun> {
+async function checkWork(run: Run, agentRun: BuildRun): Promise<BuildRun> {
   if (agentRun.outcome !== "done") return agentRun;
   console.log("Stage: Checks");
   try {
@@ -93,7 +93,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export const ticketBuild: AgentPart<AgentRun> = {
+export const ticketBuild: AgentPart<BuildRun> = {
   prompt: new URL("../run-prompt.md", import.meta.url),
   promptValues: ({ startCommit }, { canMakeAssets }) => ({
     parent: files.parent,

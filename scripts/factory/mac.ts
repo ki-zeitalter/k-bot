@@ -2,7 +2,9 @@
 import { fileURLToPath } from "node:url";
 import { createAppToken } from "./github-app.ts";
 import { connectToGitHub, type GitHub } from "./github.ts";
+import { MAC_LABEL, SCAN_LABEL } from "./actions.ts";
 import { ENGINE } from "./image.ts";
+import type { RunKind } from "./run-files.ts";
 import { AGENT_LIMIT_MINUTES } from "./time-limits.ts";
 
 /** The repo on GitHub. Only tests use another one. */
@@ -18,6 +20,12 @@ export const LOCAL_REPO =
 /** Tests replace the container, and then there is no image. */
 export const usesImage = process.env["FACTORY_SANDBOX"] === undefined;
 
+/** The labels that start a run on this Mac, and what that run does. */
+export const MAC_LABELS: ReadonlyMap<string, RunKind> = new Map([
+  [MAC_LABEL, "implement"],
+  [SCAN_LABEL, "scan"],
+]);
+
 /** Sets what the scripts of the stages get from GitHub Actions and the workflow otherwise. */
 export function setVariables(): void {
   const api = process.env["FACTORY_TEST_API"] ?? "https://api.github.com";
@@ -28,7 +36,8 @@ export function setVariables(): void {
     GITHUB_GRAPHQL_URL: `${api}/graphql`,
     FACTORY_ON_MAC: "true",
     FACTORY_AGENT: "gemini-login",
-    FACTORY_AGENT_TIME_LIMIT_MINUTES: String(AGENT_LIMIT_MINUTES),
+    FACTORY_AGENT_TIME_LIMIT_MINUTES:
+      process.env["FACTORY_TEST_AGENT_MINUTES"] ?? String(AGENT_LIMIT_MINUTES),
     FACTORY_ENGINE: ENGINE,
   });
   // A token of the code owner must not be used by accident.

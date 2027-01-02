@@ -3,6 +3,7 @@ import {
   INTERACTIVE_LABEL,
   MAC_LABEL,
   requireEnv,
+  SCAN_LABEL,
   TRIGGER_LABEL,
 } from "./actions.ts";
 import type { Blocker, GitHub } from "./github.ts";
@@ -15,10 +16,11 @@ function reference({ number, repository }: Blocker): string {
     : `${nameWithOwner}#${number}`;
 }
 
-/** The labels that start a run, and where. A ticket must not be built in both places at once. */
-const PLACES = new Map([
-  [TRIGGER_LABEL, "on GitHub"],
-  [MAC_LABEL, "on the code owner's Mac"],
+/** The labels that start a run, and what that run may be doing. A ticket must have only one of them. */
+const RUNS = new Map([
+  [TRIGGER_LABEL, "a run on GitHub may be building it"],
+  [MAC_LABEL, "a run on the code owner's Mac may be building it"],
+  [SCAN_LABEL, "an Architecture Scan on the code owner's Mac may be using it"],
 ]);
 
 /** Returns one full sentence for each reason to refuse the ticket. */
@@ -58,11 +60,9 @@ export async function findStateRefusals(
     );
 
   for (const name of labels) {
-    const place = PLACES.get(name);
-    if (place && name !== label)
-      refusals.push(
-        `The ticket has the label \`${name}\`, so a run ${place} may be building it.`,
-      );
+    const other = RUNS.get(name);
+    if (other && name !== label)
+      refusals.push(`The ticket has the label \`${name}\`, so ${other}.`);
   }
 
   return refusals;

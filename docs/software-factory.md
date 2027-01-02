@@ -1,6 +1,6 @@
 # Software Factory
 
-The software factory builds a ticket without a human present. You write the ticket, read it and give it a label. An agent builds it in a sealed-off container, the factory checks the result, and you get a PR to review. Nothing is merged without you.
+The software factory builds a ticket without a human present. You write the ticket, read it and give it a label. An agent builds it in a sealed-off container, the factory checks the result, and you get a PR to review. Nothing is merged without you. It can also [look for weak spots in the architecture](#architecture-scans) of the game and file them as tickets.
 
 - **This page**: how it works and how to use it
 - [Setup](software-factory/setup.md): what to do once, on GitHub and on the Mac
@@ -38,7 +38,7 @@ The label decides where a ticket is built and what that costs:
 | Limit              | the quota; if none is left, the ticket waits with its label. For assets, a limit for each run | a spend limit for each run, and another for assets      |
 | Transcript and log | stay on the Mac                                                                               | public, on the Actions run                              |
 
-A ticket with both labels is refused. To switch, replace the label.
+A ticket with more than one `factory:` label is refused. To switch, replace the label. The third one, `factory:scan-mac`, builds nothing: it starts an [Architecture Scan](#architecture-scans).
 
 Google asks for an API key for runs that nobody starts by hand. You start each run on the Mac with the label, but whether Google sees it that way is not certain; see [ADR 0007](adr/0007-subscription-runs-on-the-code-owners-mac.md).
 
@@ -76,6 +76,29 @@ Assets: supply-crate, door-sound
 
 Before the first such ticket, store the factory's fal.ai key [on the Mac](software-factory/setup.md#9-allow-runs-on-the-mac-to-generate-assets) or [on GitHub](software-factory/setup.md#10-allow-runs-on-github-to-generate-assets).
 
+### Architecture Scans
+
+An [Architecture Scan](../GLOSSARY.md) looks for places where the architecture of the game causes friction. It changes no code. It files up to three Architecture Findings as tickets, and you decide what becomes of them.
+
+1. **Create a ticket.** Its text can say what to focus on, such as "focus on large files". If you leave the text empty, the scan chooses its own focus. An instruction can only narrow the scan: it never looks at the factory or other scripts.
+2. **Apply the label `factory:scan-mac`.** Your Mac runs the scan with the Google subscription, never with the paid API, and there is no schedule. Builds and scans run one after the other, the oldest ticket first.
+3. **Read the comment on the ticket.** It lists the new findings, and what was left out and why. The ticket is then closed.
+4. **Triage the findings.** Each is a ticket of its own with the labels `architecture-finding` and `needs-triage`, and says how strong the scan rates it: `Strong` or `Worth exploring`. To have one built, read it, edit it if you like, and apply `factory:implement-mac` or `factory:implement`, as for any other ticket.
+
+The ticket of a scan follows the same rules as one that the Mac builds: you wrote and last edited it, you applied the label, and its text has not changed since. [The reasons to refuse a ticket](#tickets-that-are-not-ready) apply, too, except those about assets: a scan makes none, and ignores a line `Assets:`. An Architecture Finding cannot itself start a scan.
+
+| What happened                                                                    | Findings filed         | The scan's ticket                                              |
+| -------------------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------- |
+| The scan finished                                                                | up to three, or none   | A comment; closed as completed                                 |
+| It was refused                                                                   | none                   | A comment with the reason; stays open                          |
+| The quota or the time was used up, the agent failed, or its result was not valid | none                   | A comment with the reason; stays open                          |
+| A credential was in the result                                                   | none                   | Only [that the run was blocked](#rules-for-humans); stays open |
+| GitHub refused something while the findings were filed                           | those before the error | A comment that names them; stays open                          |
+
+The label is removed in all cases, and a scan never tries again by itself. To repeat it, apply the label again.
+
+Findings that the agent itself rates as `Speculative` are never filed, whatever the agent says. If it reports more than three others, the factory files the first three in the agent's order, and the comment names the rest.
+
 ### The size rule
 
 A ticket is small enough if all three are true:
@@ -93,7 +116,7 @@ A run also refuses a ticket, before the agent starts, if it
 - **has open blockers**: wait until they are closed, or remove the relationship
 - **has sub-issues**, open or closed: label those instead
 - **already has an open PR from the factory**: merge or close it first. PRs from forks do not count.
-- **also has the label of the other kind of run**: use only one of `factory:implement` and `factory:implement-mac`.
+- **also has another `factory:` label**: use only one of `factory:implement`, `factory:implement-mac` and `factory:scan-mac`.
 - **has a line `Assets:`, but its agent cannot make assets**: use `factory:implement-mac`, or the agent `gemini` on GitHub
 - **has a line `Assets:` that is not written as [described](#tickets-that-need-assets)**, or the fal.ai key or the asset limit is not stored: the comment says what to do
 - **has the label `interactive-only`**: build it in an interactive session, or remove the label if the factory may build it after all
@@ -124,7 +147,7 @@ After `refused changes`, nothing is pushed either. The comment lists the files, 
 
 ### What happens in a run
 
-1. **Trust check**: decides whether the run starts at all. On GitHub, a second run for the same ticket then waits until the first has ended, and runs for different tickets work in parallel. Only one run per ticket can wait: a third replaces it. The Mac builds one ticket at a time.
+1. **Trust check**: decides whether the run starts at all. On GitHub, a second run for the same ticket then waits until the first has ended, and runs for different tickets work in parallel. Only one run per ticket can wait: a third replaces it. The Mac works on one ticket at a time.
 2. **Prepare**: reads the ticket, or refuses it.
 3. **Agent**: builds the factory image from `main` and checks it, installs the dependencies, lets the agent work and runs the checks. All of this except the build happens in containers. They reach the npm registry, and nothing else, with these exceptions:
 
@@ -136,6 +159,8 @@ After `refused changes`, nothing is pushed either. The comment lists the files, 
    The agent follows `scripts/factory/run-prompt.md`, which names the skills it has to read and wins over them. With the API, Gemini never gets the model key: its container has only a dummy, and `agy` cannot search the web, because the relay refuses that. Claude Code gets the model key, but the commands it runs do not get it in their environment; a command that searches for it can still find it. It loads neither the settings in `.claude/` nor any `CLAUDE.md`, because they are for work in the Agent Dev Container, and it has no web search, which would bypass the firewall.
 
 4. **Publish**: starts after the last container has stopped, and only then gets the App's token. It opens the PR or reports to the ticket.
+
+An Architecture Scan has the same stages, but its agent follows `scripts/factory/architecture-scan/prompt.md`, which names the skill `improve-codebase-architecture`. Commits by the agent are ignored, and there are no checks after it. Publish decides which findings are filed, and its token can only write issues.
 
 On GitHub, a run ends after 75 minutes at the latest. The agent stage is stopped after 70, so that publish can still report. On the Mac, the agent always gets up to 60 minutes, and the checks come after that.
 
@@ -219,6 +244,8 @@ The reasons are in the ADRs:
 | `.github/workflows/factory-implement.yml`        | The run on GitHub                                                  |
 | `scripts/factory/watch-tickets.ts`               | Looks for labelled tickets on the Mac and starts `build-ticket.ts` |
 | `scripts/factory/build-ticket.ts`                | The run on the Mac                                                 |
+| `scripts/factory/ticket-build/`                  | What the stages do only to build a ticket                          |
+| `scripts/factory/architecture-scan/`             | What they do only for an Architecture Scan, and its prompt         |
 | `scripts/factory/{prepare,agent-run,publish}.ts` | The three stages                                                   |
 | `scripts/factory/agents/`                        | One adapter for each agent                                         |
 | `scripts/factory/relay/`                         | The relay between Gemini and Google, with the spend limit          |

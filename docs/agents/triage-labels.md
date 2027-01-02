@@ -23,6 +23,10 @@ Add this label beside the triage label when you write or triage a ticket that a 
 
 The factory reads only the label, so a sentence in the ticket does not stop a run.
 
+## `architecture-finding`
+
+The factory gives this label to the tickets that an [Architecture Scan](../software-factory.md#architecture-scans) files, beside `needs-triage`. Triage them like all other tickets, and leave the label on: it lets the factory build the ticket although its own App wrote it. Never add it to another ticket.
+
 ## `factory:` labels
 
-`factory:` labels are not triage labels: they start runs that cost money or quota, and agents never apply them. See [Software Factory](../software-factory.md).
+`factory:` labels are not triage labels: they start runs that cost money or quota, and agents never apply them. `factory:implement` and `factory:implement-mac` build the ticket; `factory:scan-mac` starts an Architecture Scan, which the ticket can give a focus. See [Software Factory](../software-factory.md).

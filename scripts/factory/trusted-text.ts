@@ -3,12 +3,7 @@
 // it, with the label or, on their Mac, by confirming it (ADR 0007). If it cannot be determined who
 // edited a text, it is not trusted. The exception is an Architecture Finding, which the factory's App
 // writes: there, nobody else except trusted authors may ever have edited the title or body.
-import {
-  FINDING_LABEL,
-  MAC_LABEL,
-  readLabelEvent,
-  TRIGGER_LABEL,
-} from "./actions.ts";
+import { FINDING_LABEL, readLabelEvent, TRIGGER_LABEL } from "./actions.ts";
 import type {
   GitHub,
   Edit,
@@ -45,6 +40,8 @@ export type Approval = {
   name: string;
   /** When a change of the ticket was not approved; the end of a sentence. */
   unapprovedChange: string;
+  /** Whether the ticket may be an Architecture Finding by the factory's App. */
+  acceptsFindings: boolean;
 };
 
 export function approvalByLabel(github: GitHub): Approval {
@@ -55,6 +52,7 @@ export function approvalByLabel(github: GitHub): Approval {
       findLabelTime(events, await github.runCreatedAt(), sender.login),
     name: "the label was applied",
     unapprovedChange: "while the label was applied",
+    acceptsFindings: true,
   };
 }
 
@@ -63,9 +61,11 @@ const lastLabel = (events: TicketEvent[], name: string) =>
     (event) => event.type === "LabeledEvent" && event.label.name === name,
   );
 
-/** When MAC_LABEL was last applied, and by whom does not matter. */
-export const macLabelTime = (events: TicketEvent[]): string | undefined =>
-  lastLabel(events, MAC_LABEL)?.createdAt;
+/** When a label was last applied, and by whom does not matter. */
+export const labelTime = (
+  events: TicketEvent[],
+  label: string,
+): string | undefined => lastLabel(events, label)?.createdAt;
 
 /**
  * For runs on the code owner's Mac by label. There is no event with the text as it was, so `ticket` is
@@ -75,17 +75,19 @@ export function approvalByMacLabel(
   number: number,
   ticket: Ticket,
   trusted: TrustedAuthors,
+  { name, acceptsFindings }: { name: string; acceptsFindings: boolean },
 ): Approval {
   return {
     issue: { number, title: ticket.title, body: ticket.body },
     findTime: (events) => {
-      const label = lastLabel(events, MAC_LABEL);
+      const label = lastLabel(events, name);
       return Promise.resolve(
         label && trusted.includes(label.actor) ? label.createdAt : undefined,
       );
     },
-    name: `a trusted author applied the label \`${MAC_LABEL}\``,
+    name: `a trusted author applied the label \`${name}\``,
     unapprovedChange: "after the label was applied",
+    acceptsFindings,
   };
 }
 
@@ -266,7 +268,8 @@ export async function readTrustedText(
     approvedAt,
     { ticket, edits, events },
     trusted,
-    isFactoryApp(ticket.author) &&
+    approval.acceptsFindings &&
+      isFactoryApp(ticket.author) &&
       (await github.labels(issue.number)).includes(FINDING_LABEL),
   );
   const { parent } = ticket;

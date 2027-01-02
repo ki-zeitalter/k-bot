@@ -1,17 +1,17 @@
-// Builds a ticket on the code owner's Mac with their Google subscription (ADR 0007):
+// Builds a ticket on the code owner's Mac with their Google subscription (ADR 0007), or runs an
+// Architecture Scan for it if its label says so:
 //
 //   node scripts/factory/build-ticket.ts <ticket number> [--by-label]
 //
 // Does what the workflow does for its label, in the same three stages. The code owner approves the text
-// of the ticket by confirming what is shown here or, with `--by-label`, by the label MAC_LABEL. The
-// second way asks nothing and is for watch-tickets.ts.
+// of the ticket by confirming what is shown here or, with `--by-label`, by one of the
+// MAC_LABELS. The second way asks nothing and is for watch-tickets.ts. Only it can start a scan.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { MAC_LABEL } from "./actions.ts";
 import { findAssetRefusals, namedAssets } from "./assets-line.ts";
 import { readAssetSecrets, type AssetSecrets } from "./fal-key.ts";
 import { createGit } from "./git.ts";
@@ -22,13 +22,14 @@ import { LEAK_MARKER, MAC_HOME, takeLock } from "./mac-lock.ts";
 import {
   connectAsApp,
   LOCAL_REPO,
+  MAC_LABELS,
   REMOTE,
   setVariables,
   usesImage,
 } from "./mac.ts";
 import { branchOf, writeRun } from "./prepared-run.ts";
 import { describeBrokenRun } from "./report.ts";
-import { readAgentRun, runFiles, type Run } from "./run-files.ts";
+import { readAgentRun, runFiles, type Run, type RunKind } from "./run-files.ts";
 import { createRunLog, RUNS, type RunLog } from "./run-log.ts";
 import { runSource } from "./run-source.ts";
 import { findStateRefusals } from "./ticket-state.ts";
@@ -36,7 +37,7 @@ import { STAGE_LIMIT_MS } from "./time-limits.ts";
 import { readTrustedAuthors } from "./trusted-authors.ts";
 import {
   approvalByMacLabel,
-  macLabelTime,
+  labelTime,
   readTrustedText,
   type TrustedText,
 } from "./trusted-text.ts";
@@ -133,6 +134,7 @@ async function readTicket(
     findTime: () => Promise.resolve(now),
     name: "this run started",
     unapprovedChange: "while this run started",
+    acceptsFindings: true,
   });
   const refusals = findRefusals(text, await findObstacles(github, number));
   const renames = (await github.events(number)).filter(
@@ -298,11 +300,11 @@ function keepAwake(): void {
 }
 
 /** Creates the folder of this run, with a clone of `main`. */
-function createFolder(ticket: number): string {
+function createFolder(ticket: number, kind: RunKind): string {
   const time = new Date().toISOString().replaceAll(/[:.]/g, "-");
   const folder = join(RUNS, `${ticket}-${time}`);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  runLog = createRunLog(folder, ticket);
+  runLog = createRunLog(folder, ticket, kind);
   announce("Stage", "Prepare");
   announce("Step", "Reading the ticket");
   process.env["FACTORY_RUN_DIR"] = join(folder, "run");
@@ -317,49 +319,86 @@ async function prepareByConfirmation(ticket: number): Promise<Run> {
   if (!(await isConfirmed(shown))) throw new Stop("Nothing was started.");
   // Again and with a new token, because the question may have waited for hours.
   stopIfRefused(await findObstacles(await connectForReading(), ticket));
-  return writeRun({ ticket, text: shown.text, refusals: [] });
+  return writeRun({
+    kind: "implement",
+    ticket,
+    text: shown.text,
+    refusals: [],
+    labels: [],
+  });
+}
+
+/** The labels of a ticket that start a run here. The first one counts, and any other is a refusal. */
+type MacStart = { label: string; kind: RunKind; labels: string[] };
+
+async function findMacStart(
+  github: GitHub,
+  ticket: number,
+): Promise<MacStart | undefined> {
+  const ofTicket = await github.labels(ticket);
+  const labels = [...MAC_LABELS.keys()].filter((name) =>
+    ofTicket.includes(name),
+  );
+  const [label = ""] = labels;
+  const kind = MAC_LABELS.get(label);
+  return kind && { label, kind, labels };
 }
 
 /** Refusals are for the ticket, because nobody watches the terminal. */
-async function prepareByLabel(github: GitHub, number: number): Promise<Run> {
+async function prepareByLabel(
+  github: GitHub,
+  number: number,
+  { label, kind, labels }: MacStart,
+): Promise<Run> {
   const trusted = readTrustedAuthors();
   const ticket = await github.ticket(number);
   runLog?.setTitle(ticket.title);
-  const approval = approvalByMacLabel(number, ticket, trusted);
+  const approval = approvalByMacLabel(number, ticket, trusted, {
+    name: label,
+    acceptsFindings: kind === "implement",
+  });
   const text = await readTrustedText(github, trusted, approval);
-  const obstacles = await findObstacles(github, number, MAC_LABEL);
+  const obstacles = await findObstacles(github, number, label);
   return writeRun({
+    kind,
     ticket: number,
     text,
-    refusals: findRefusals(text, obstacles),
-    label: MAC_LABEL,
+    refusals:
+      // A scan makes no assets, whatever its ticket says.
+      kind === "scan"
+        ? [...text.refusals, ...obstacles]
+        : findRefusals(text, obstacles),
+    labels,
   });
 }
 
 /** Remembers for which label the agent has started, so that no label can start it twice. */
-function rememberStart(ticket: number, labelTime: string) {
+function rememberStart(ticket: number, time: string) {
   const file = join(MAC_HOME, "started", String(ticket));
   return {
-    wasStarted: existsSync(file) && readFileSync(file, "utf8") === labelTime,
+    wasStarted: existsSync(file) && readFileSync(file, "utf8") === time,
     onStart: (): void => {
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, labelTime);
+      writeFileSync(file, time);
     },
   };
 }
 
 /** Publishes the run, or the reasons why it was refused. */
-async function publish(secrets: Partial<AssetSecrets> = {}): Promise<void> {
+async function publish(
+  { kind }: Run,
+  secrets: Partial<AssetSecrets> = {},
+): Promise<void> {
   announce("Stage", "Publish");
   const isPublished = await runStage("publish.ts", {
     variables: {
       // Only to keep them out of everything that is published.
       ...secrets,
-      GITHUB_TOKEN: await createAppToken({
-        contents: "write",
-        issues: "write",
-        pull_requests: "write",
-      }),
+      GITHUB_TOKEN: await createAppToken(
+        kind === "scan"
+          ? { issues: "write" }
+          : { contents: "write", issues: "write", pull_requests: "write" },
+      ),
     },
   });
   if (isPublished) return;
@@ -391,7 +430,7 @@ async function work(
     throw new Stop("Cancelled. Nothing was published.");
   }
   try {
-    await publish(secrets);
+    await publish(run, secrets);
     runLog?.end("published");
   } finally {
     if (existsSync(runFiles().agentRun))
@@ -403,21 +442,24 @@ async function work(
 
 async function buildByLabel(ticket: number): Promise<void> {
   const github = await connectForReading();
-  const labelTime = macLabelTime(await github.events(ticket));
-  if (!labelTime || !(await github.labels(ticket)).includes(MAC_LABEL))
-    throw new Stop(`Ticket #${ticket} does not have the label ${MAC_LABEL}.`);
-  const { wasStarted, onStart } = rememberStart(ticket, labelTime);
+  const start = await findMacStart(github, ticket);
+  const time = start && labelTime(await github.events(ticket), start.label);
+  if (!time)
+    throw new Stop(
+      `Ticket #${ticket} has none of the labels ${[...MAC_LABELS.keys()].join(" and ")}.`,
+    );
+  const { wasStarted, onStart } = rememberStart(ticket, time);
   if (wasStarted) {
     const writing = await connectAsApp({ issues: "write" });
-    await writing.comment(ticket, describeBrokenRun(runSource()));
-    await writing.removeLabel(ticket, MAC_LABEL);
+    await writing.comment(ticket, describeBrokenRun(runSource(), start.kind));
+    for (const label of start.labels) await writing.removeLabel(ticket, label);
     console.log(`The last run of ticket #${ticket} broke off. Said so there.`);
     return;
   }
-  const folder = createFolder(ticket);
-  const run = await prepareByLabel(github, ticket);
+  const folder = createFolder(ticket, start.kind);
+  const run = await prepareByLabel(github, ticket, start);
   if (run.refusals.length > 0) {
-    await publish();
+    await publish(run);
     runLog?.end("refused");
   } else await work(run, folder, onStart);
 }
@@ -431,7 +473,7 @@ async function build({ ticket, byLabel }: Start): Promise<void> {
   // Those of a run that was killed: its agent may still be at work, with the same login.
   removeContainers();
   if (byLabel) return buildByLabel(ticket);
-  const folder = createFolder(ticket);
+  const folder = createFolder(ticket, "implement");
   const run = await prepareByConfirmation(ticket);
   return work(run, folder, () => {});
 }

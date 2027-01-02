@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isRegularFileIn } from "../container-files.ts";
 import { readSteps } from "../agents/gemini/steps.ts";
 import { runningPid } from "../mac-lock.ts";
-import type { AgentRun, Run } from "../run-files.ts";
+import type { AgentRun, Run, RunKind } from "../run-files.ts";
 import {
   readLog,
   readRecord,
@@ -129,6 +129,8 @@ function readFacts(id: string): Facts | undefined {
   };
 }
 
+const kindOf = ({ record }: Facts): RunKind => record.kind ?? "implement";
+
 const hasStage = ({ log }: Facts, stage: StageName) =>
   log.some(({ line }) => line === `Stage: ${stage}`);
 
@@ -175,8 +177,11 @@ const ENDS: Record<Exclude<RunEnd, "published">, Status> = {
   },
 };
 
-/** For a run that has published a comment instead of a PR. */
-function describeNoPullRequest(agentRun: AgentRun | undefined): Status {
+/** For a run that has published a comment and no PR. */
+function describeNoPullRequest(
+  agentRun: AgentRun | undefined,
+  findings: string[],
+): Status {
   switch (agentRun?.outcome) {
     case "limit reached":
       return {
@@ -194,6 +199,14 @@ function describeNoPullRequest(agentRun: AgentRun | undefined): Status {
           .map(({ name, problem }) => `${name}: ${problem}`)
           .join("\n"),
       };
+    case "scanned": {
+      const { length } = findings;
+      return {
+        status: `${length || "No"} ${length === 1 ? "finding" : "findings"} filed`,
+        tone: "good",
+        ...(length === 0 && { reason: ON_TICKET }),
+      };
+    }
     case "gave up":
       return { status: "Agent gave up", tone: "warning", reason: ON_TICKET };
     default:
@@ -201,11 +214,16 @@ function describeNoPullRequest(agentRun: AgentRun | undefined): Status {
   }
 }
 
-/** The factory writes this line itself; the bar at the start of lines marks those of others. */
-const findPullRequest = ({ log }: Facts): string | undefined =>
-  log
-    .map(({ line }) => /^Opened (https:\/\/github\.com\/\S+)$/.exec(line)?.[1])
-    .find(Boolean);
+/**
+ * The addresses of what a run has published. The factory writes these lines itself; the bar at the start
+ * of lines marks those of others.
+ */
+const findPublished = ({ log }: Facts, verb: "Opened" | "Filed"): string[] =>
+  log.flatMap(({ line }) => {
+    const [, word, url] =
+      /^(Opened|Filed) (https:\/\/github\.com\/\S+)$/.exec(line) ?? [];
+    return word === verb && url ? [url] : [];
+  });
 
 function describeStatus(facts: Facts): Status {
   const end = endOf(facts);
@@ -214,22 +232,26 @@ function describeStatus(facts: Facts): Status {
     return { status: RUNNING[stage], tone: "running" };
   }
   if (end !== "published") return ENDS[end];
-  const pullRequest = findPullRequest(facts);
+  const [pullRequest] = findPublished(facts, "Opened");
   return pullRequest
     ? { status: "PR ready", tone: "good", pullRequest }
-    : describeNoPullRequest(facts.agentRun);
+    : describeNoPullRequest(facts.agentRun, findPublished(facts, "Filed"));
 }
 
 function summarize(facts: Facts): RunSummary {
   const { ticket, title, startedAt, endedAt } = facts.record;
+  // Also if publishing failed after some of them.
+  const findings = findPublished(facts, "Filed");
   return {
     id: facts.id,
+    kind: kindOf(facts),
     ticket,
     title: title ?? `Ticket #${ticket}`,
     ticketUrl: `${REPO_URL}/issues/${ticket}`,
     startedAt,
     ...(endedAt && { endedAt }),
     ...describeStatus(facts),
+    ...(findings.length > 0 && { findings }),
   };
 }
 
@@ -390,7 +412,12 @@ function view(facts: Facts): RunView {
     [`${agentDir}/`, ""],
   ];
   const logged = readStages(facts);
-  const stages = STAGES.map((name): Stage => {
+  // A scan changes nothing that could be checked.
+  const names =
+    kindOf(facts) === "scan"
+      ? STAGES.filter((name) => name !== "Checks")
+      : STAGES;
+  const stages = names.map((name): Stage => {
     const stage = logged.get(name);
     const state = stateOf(name, facts, logged);
     const steps = [

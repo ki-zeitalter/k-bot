@@ -1,10 +1,10 @@
 // What a run does, apart from how it runs. Every run goes through the same stages: agent-run.ts and
 // publish.ts have what all runs need, such as the container, the relays, the time limits, the transcript
-// and the search for credentials. A kind of run adds one part to each of the two. The only kind is the
-// building of a ticket, in `ticket-build/`.
+// and the search for credentials. A kind of run adds one part to each of the two: the building
+// of a ticket in `ticket-build/`, and the Architecture Scan in `architecture-scan/`.
 import type { Credential } from "./secrets.ts";
-import type { Outgoing } from "./outgoing.ts";
-import type { Run, Stopped } from "./run-files.ts";
+import type { Outgoing, Sent } from "./outgoing.ts";
+import type { AgentRun, Run, Stopped } from "./run-files.ts";
 
 /** What the agent stage knows once the agent has ended and its container and relays have stopped. */
 export type AgentEnd = {
@@ -22,7 +22,7 @@ export type AgentEnd = {
  * A kind's part of the agent stage. The stage's rule applies here, too: no git in the agent's repo
  * outside the container once the agent has run.
  */
-export type AgentPart<AgentRun extends { outcome: string }> = {
+export type AgentPart<KindOfRun extends AgentRun> = {
   /** The template of the prompt, with placeholders such as `{{ticket}}`. */
   prompt: URL;
   /** The values for the placeholders that not every kind has. */
@@ -38,7 +38,7 @@ export type AgentPart<AgentRun extends { outcome: string }> = {
    * Collects what the agent left apart from the transcript, checks it and decides the outcome. Also
    * runs if the agent was stopped, but not if it never started.
    */
-  afterAgent: (run: Run, end: AgentEnd) => Promise<AgentRun>;
+  afterAgent: (run: Run, end: AgentEnd) => Promise<KindOfRun>;
 };
 
 /** What a kind wants to publish, before anything of it is out. */
@@ -53,8 +53,8 @@ export type Work = {
 };
 
 /** A kind's part of publish. It sends nothing itself: that would skip the search for credentials. */
-export type PublishPart<AgentRun extends { outcome: string }> = {
-  takeWork: (run: Run, agentRun: AgentRun) => Promise<Work>;
+export type PublishPart = {
+  takeWork: (run: Run) => Promise<Work>;
   /** The comment if publishing fails. It must have nothing from the agent. */
-  describeFailure: (run: Run, sent: { pushed: boolean }) => string;
+  describeFailure: (run: Run, sent: Sent) => string;
 };

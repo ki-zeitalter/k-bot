@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { MAC_HOME } from "./mac-lock.ts";
 import { replaceFile } from "./replace-file.ts";
+import type { RunKind } from "./run-files.ts";
 
 /** Has a folder for each run, named `<ticket>-<time>`. */
 export const RUNS = join(MAC_HOME, "runs");
@@ -25,6 +26,8 @@ export type RunEnd =
 
 export type RunRecord = {
   ticket: number;
+  /** Missing for runs from before there were scans. */
+  kind?: RunKind;
   title?: string;
   /** Of the program that works on the run. */
   pid: number;
@@ -58,9 +61,10 @@ export function readLog(folder: string): LogLine[] {
 
 export type RunLog = ReturnType<typeof createRunLog>;
 
-export function createRunLog(folder: string, ticket: number) {
+export function createRunLog(folder: string, ticket: number, kind: RunKind) {
   let record: RunRecord = {
     ticket,
+    kind,
     pid: process.pid,
     startedAt: new Date().toISOString(),
   };

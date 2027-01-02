@@ -21,7 +21,13 @@ import {
   describeFailedPublishing,
   describeUnsuccessfulRun,
 } from "../report.ts";
-import { PATCH_NAME, runFiles, type AgentRun, type Run } from "../run-files.ts";
+import {
+  PATCH_NAME,
+  runFiles,
+  readBuildRun,
+  type BuildRun,
+  type Run,
+} from "../run-files.ts";
 import type { PublishPart } from "../run-kind.ts";
 import { runSource } from "../run-source.ts";
 
@@ -85,8 +91,8 @@ function importAgentCommits(git: Git, run: Run): AgentCommits {
 }
 
 /** What the agent stage reported, with the ids that its commits have after they were rewritten. */
-function updateAgentRun(agentRun: AgentRun, updateIds: UpdateIds): AgentRun {
-  const updated: AgentRun = JSON.parse(
+function updateAgentRun(agentRun: BuildRun, updateIds: UpdateIds): BuildRun {
+  const updated: BuildRun = JSON.parse(
     JSON.stringify(agentRun),
     (_, value: unknown) =>
       typeof value === "string" ? updateIds(value) : value,
@@ -132,8 +138,9 @@ function compose(
   return outgoing;
 }
 
-export const ticketBuild: PublishPart<AgentRun> = {
-  async takeWork(run, agentRun) {
+export const ticketBuild: PublishPart = {
+  async takeWork(run) {
+    const agentRun = readBuildRun();
     const git = cloneMain();
     const commits = importAgentCommits(git, run);
     const situation: Situation = {

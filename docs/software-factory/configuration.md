@@ -87,16 +87,16 @@ The limit counts for one run. For all runs together, the prepaid balance at fal.
 
 Agents may not change them, so each change needs a PR of your own.
 
-| What                                            | File                                                                      |
-| ----------------------------------------------- | ------------------------------------------------------------------------- |
-| Whose tickets and labels count                  | `scripts/factory/trusted-authors.json`                                    |
-| What the agent is told to do                    | `scripts/factory/run-prompt.md`                                           |
-| Which files agents may not change               | `scripts/factory/refused-changes.ts`, and `package-rules.ts` for packages |
-| Which hosts an agent on GitHub may reach        | `scripts/factory/agents.ts`                                               |
-| Which hosts `agy` may reach with a Google login | `scripts/factory/login/hosts.ts`                                          |
-| Prices for the spend limit                      | `scripts/factory/relay/prices.ts`                                         |
-| Models for assets, and their maximum prices     | `scripts/assets/generators.json`                                          |
-| Which hosts the asset relay may reach           | `scripts/factory/asset-relay/start.ts`                                    |
+| What                                            | File                                                                                        |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Whose tickets and labels count                  | `scripts/factory/trusted-authors.json`                                                      |
+| What the agent is told to do                    | `scripts/factory/run-prompt.md`, and `architecture-scan/prompt.md` for an Architecture Scan |
+| Which files agents may not change               | `scripts/factory/refused-changes.ts`, and `package-rules.ts` for packages                   |
+| Which hosts an agent on GitHub may reach        | `scripts/factory/agents.ts`                                                                 |
+| Which hosts `agy` may reach with a Google login | `scripts/factory/login/hosts.ts`                                                            |
+| Prices for the spend limit                      | `scripts/factory/relay/prices.ts`                                                           |
+| Models for assets, and their maximum prices     | `scripts/assets/generators.json`                                                            |
+| Which hosts the asset relay may reach           | `scripts/factory/asset-relay/start.ts`                                                      |
 
 After a new version of `agy` or a change in `.devcontainer/factory/login/`, check on the Mac that the login is still protected. Go on only if it says `PASSED`:
 

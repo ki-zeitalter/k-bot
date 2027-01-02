@@ -12,6 +12,7 @@ import {
   usesLogin,
   usesRelay,
 } from "./agents.ts";
+import { architectureScan } from "./architecture-scan/agent-part.ts";
 import { startAssetRelay } from "./asset-relay/start.ts";
 import { isRegularFileIn } from "./container-files.ts";
 import { LOGIN_VOLUME, NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
@@ -34,7 +35,7 @@ import { agentTime, INSTALL_LIMIT_MS, type AgentTime } from "./time-limits.ts";
 import { ticketBuild } from "./ticket-build/agent-part.ts";
 import { readTranscript } from "./transcript.ts";
 
-const kind = ticketBuild;
+const kind = { implement: ticketBuild, scan: architectureScan }[readRun().kind];
 const files = runFiles();
 const outputs = {
   result: join(files.output, "result.json"),

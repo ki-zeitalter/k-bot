@@ -305,6 +305,26 @@ export function connectToGitHub() {
       return html_url;
     },
 
+    /** Creates a ticket. */
+    async createTicket(ticket: {
+      title: string;
+      body: string;
+      labels: string[];
+    }): Promise<{ number: number; url: string }> {
+      const response = await request("POST", "/issues", ticket);
+      const { number, html_url }: { number: number; html_url: string } =
+        JSON.parse(await response.text());
+      return { number, url: html_url };
+    },
+
+    /** Closes a ticket as completed. */
+    async closeTicket(ticket: number): Promise<void> {
+      await request("PATCH", `/issues/${ticket}`, {
+        state: "closed",
+        state_reason: "completed",
+      });
+    },
+
     /** Writes a comment on a ticket. */
     async comment(ticket: number, body: string): Promise<void> {
       await request("POST", `/issues/${ticket}/comments`, { body });

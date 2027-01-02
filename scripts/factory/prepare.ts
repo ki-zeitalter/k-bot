@@ -25,6 +25,7 @@ const stateRefusals = await findStateRefusals(
   TRIGGER_LABEL,
 );
 const run = writeRun({
+  kind: "implement",
   ticket: issue.number,
   text,
   refusals: [
@@ -32,7 +33,7 @@ const run = writeRun({
     ...findAssetRefusalsOnGitHub(text.ticket),
     ...stateRefusals,
   ],
-  label: TRIGGER_LABEL,
+  labels: [TRIGGER_LABEL],
 });
 const refused = run.refusals.length > 0;
 setOutput("refused", String(refused));

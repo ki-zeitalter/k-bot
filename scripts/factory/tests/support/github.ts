@@ -11,6 +11,7 @@ export const APP = "k-bot-factory[bot]";
 export const FINDING_LABEL = "architecture-finding";
 export const TRIGGER_LABEL = "factory:implement";
 export const MAC_LABEL = "factory:implement-mac";
+export const SCAN_LABEL = "factory:scan-mac";
 
 /** A time on the day of the run, such as `11:30` or `11:30:05`. */
 export function at(time: string): string {
@@ -46,6 +47,8 @@ export type Ticket = Text & {
   /** `repository` is given if it is not this one. */
   blockedBy?: { number: number; closed?: boolean; repository?: string }[];
   subIssues?: { number: number; closed?: boolean }[];
+  /** How it was closed; missing if it is open. */
+  closedAs?: string;
 };
 
 export type PullRequest = {
@@ -166,9 +169,20 @@ function asPage(list: unknown[], after?: string | null) {
   };
 }
 
+/** The fields of all requests that the factory sends. */
+type Fields = {
+  title?: string;
+  body?: string;
+  head?: string;
+  base?: string;
+  labels?: string[];
+  state?: string;
+  state_reason?: string;
+};
+
 type Handler = (
   match: string[],
-  body: Record<string, string>,
+  body: Fields,
 ) => { status: number; body?: unknown };
 
 /**
@@ -190,6 +204,8 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     pullRequests: [] as PullRequest[],
     /** Faulty answers to queries, by the query's name: the `page` and `errors` to send instead. */
     faultyAnswers: new Map<string, { page: unknown; errors?: unknown }>(),
+    /** How many more tickets GitHub lets the factory create. */
+    ticketsLeft: Infinity,
     /** Whether GitHub refuses to open PRs. */
     refusesPullRequests: false,
     /** The key of the App, for its proof; and the permissions of the tokens it got. */
@@ -254,7 +270,8 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
         const found = [...state.labels]
           .filter(
             ([number, names]) =>
-              names.includes(label) || state.listedWithoutLabel.has(number),
+              !state.tickets.get(number)?.closedAs &&
+              (names.includes(label) || state.listedWithoutLabel.has(number)),
           )
           .map(([number]) => ({
             number,
@@ -265,6 +282,32 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
           status: 200,
           body: [{ number: 1, pull_request: {} }, ...found],
         };
+      },
+    ],
+    [
+      "POST",
+      /^\/issues$/,
+      (_, { title = "", body = "", labels = [] }) => {
+        if (state.ticketsLeft-- <= 0) return { status: 403 };
+        if (title === "" || Array.from(title).length > 256)
+          return { status: 422 };
+        if (body.length > 65_536) return { status: 422 };
+        const number = Math.max(...state.tickets.keys()) + 1;
+        state.tickets.set(number, { number, title, body, author: APP });
+        state.labels.set(number, labels);
+        const html_url = `https://github.com/${REPOSITORY}/issues/${number}`;
+        return { status: 201, body: { number, html_url } };
+      },
+    ],
+    [
+      "PATCH",
+      /^\/issues\/(\d+)$/,
+      ([number], fields) => {
+        const ticket = state.tickets.get(Number(number));
+        if (!ticket) return { status: 404 };
+        if (fields.state === "closed")
+          ticket.closedAs = fields.state_reason ?? "completed";
+        return { status: 200, body: {} };
       },
     ],
     [
@@ -352,7 +395,7 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       const match = pattern.exec(path);
       if (routeMethod !== method || !match) continue;
       if (method !== "GET" && token !== APP_TOKEN) return { status: 403 };
-      const fields: Record<string, string> = JSON.parse(body || "{}");
+      const fields: Fields = JSON.parse(body || "{}");
       return handler(match.slice(1), fields);
     }
     state.unknownRequests.push(`${method} ${url}`);

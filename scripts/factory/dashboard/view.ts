@@ -1,4 +1,5 @@
 // What the dashboard's server tells its page.
+import type { RunKind } from "../run-files.ts";
 import type { StageName } from "../run-log.ts";
 import type { ServiceStatus } from "../service-status.ts";
 
@@ -25,6 +26,7 @@ export type Tone = "running" | "good" | "warning" | "bad";
 export type RunSummary = {
   /** The name of its folder. */
   id: string;
+  kind: RunKind;
   ticket: number;
   title: string;
   ticketUrl: string;
@@ -35,6 +37,8 @@ export type RunSummary = {
   /** Why there is no PR. */
   reason?: string;
   pullRequest?: string;
+  /** The Architecture Findings that a scan has filed. */
+  findings?: string[];
 };
 
 export type RunView = RunSummary & {

@@ -37,18 +37,23 @@ function writeAgentFiles(run: Run, text: TrustedText): void {
 
 /** Writes the run for the next stages, and the agent's files unless there are refusals. */
 export function writeRun({
+  kind,
   ticket,
   text,
   refusals,
-  label,
-}: Pick<Run, "ticket" | "refusals" | "label"> & { text: TrustedText }): Run {
+  labels,
+}: Pick<Run, "kind" | "ticket" | "refusals" | "labels"> & {
+  text: TrustedText;
+}): Run {
   const run: Run = {
+    kind,
+    labels,
     ticket,
     branch: branchOf(ticket),
     startCommit: createGit(requireEnv("GITHUB_WORKSPACE"))("rev-parse", "HEAD"),
     refusals,
-    assets: namedAssets(text.ticket),
-    ...(label && { label }),
+    // A scan changes nothing, so it must not spend money on assets either.
+    assets: kind === "scan" ? [] : namedAssets(text.ticket),
   };
   if (refusals.length === 0) writeAgentFiles(run, text);
   const file = runFiles().run;

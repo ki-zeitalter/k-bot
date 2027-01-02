@@ -1,4 +1,5 @@
-// Builds tickets on the code owner's Mac as soon as they have the label MAC_LABEL (ADR 0007):
+// Builds tickets and runs Architecture Scans on the code owner's Mac as soon as a ticket has one of the
+// MAC_LABELS (ADR 0007):
 //
 //   node scripts/factory/watch-tickets.ts install     starts it now and at each login on this Mac
 //   node scripts/factory/watch-tickets.ts uninstall   ends it, with a run that is going on
@@ -19,7 +20,6 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { MAC_LABEL } from "./actions.ts";
 import { DASHBOARD_URL } from "./dashboard/address.ts";
 import { listRuns } from "./dashboard/runs.ts";
 import { startDashboard } from "./dashboard/start.ts";
@@ -30,11 +30,15 @@ import { MAC_HOME } from "./mac-lock.ts";
 import {
   connectAsApp,
   LOCAL_REPO,
+  MAC_LABELS,
   REMOTE,
   setVariables,
   usesImage,
 } from "./mac.ts";
+import type { RunKind } from "./run-files.ts";
 import { LOGS, writeStatus, type ServiceStatus } from "./service-status.ts";
+
+const LABELS = [...MAC_LABELS.keys()].join(" or ");
 
 const SERVICE = "k-bot-factory";
 const CLONE = join(MAC_HOME, "main");
@@ -92,6 +96,9 @@ function startEngine(): void {
   if (!engineAnswers()) throw new Error(`${ENGINE} is not running.`);
 }
 
+/** A ticket that waits, and for what. */
+type Waiting = { ticket: number; kind: RunKind };
+
 type Build = {
   /** Whether the run ended as it should. */
   isDone: boolean;
@@ -99,13 +106,15 @@ type Build = {
   log: string;
 };
 
-/** Builds one ticket, with a log of its own. */
-async function build(ticket: number): Promise<Build> {
+/** Builds one ticket or scans for it, with a log of its own. */
+async function build({ ticket, kind }: Waiting): Promise<Build> {
   mkdirSync(LOGS, { recursive: true, mode: 0o700 });
   const time = new Date().toISOString().replaceAll(/[:.]/g, "-");
   const name = `${ticket}-${time}.log`;
   const file = join(LOGS, name);
-  log(`Building ticket #${ticket}. Log: ${file}`);
+  log(
+    `${kind === "scan" ? "Scanning for" : "Building"} ticket #${ticket}. Log: ${file}`,
+  );
   const output = openSync(file, "w", 0o600);
   try {
     const child = spawn(
@@ -128,15 +137,18 @@ async function build(ticket: number): Promise<Build> {
 }
 
 /**
- * The first of the listed tickets that has the label now. GitHub's list can lag behind, so a ticket
+ * The first of the listed tickets that has one of the labels now. GitHub's list can lag behind, so a ticket
  * that was just built may still be in it.
  */
 async function findLabelled(
   github: GitHub,
   listed: { number: number }[],
-): Promise<number | undefined> {
-  for (const { number } of listed)
-    if ((await github.labels(number)).includes(MAC_LABEL)) return number;
+): Promise<Waiting | undefined> {
+  for (const { number } of listed) {
+    const labels = await github.labels(number);
+    for (const [label, kind] of MAC_LABELS)
+      if (labels.includes(label)) return { ticket: number, kind };
+  }
   return undefined;
 }
 
@@ -144,7 +156,7 @@ async function findLabelled(
 function reportEnd(ticket: number): void {
   const run = listRuns().runs.find((other) => other.ticket === ticket);
   const result = run
-    ? `${run.title}: ${run.status}.${run.pullRequest ? "" : " There is no PR."}`
+    ? `${run.title}: ${run.status}.${run.pullRequest || run.kind === "scan" ? "" : " There is no PR."}`
     : "The ticket says how it ended.";
   notify(`Ticket #${ticket} is done. ${result}`);
 }
@@ -182,9 +194,13 @@ async function watch(): Promise<void> {
   }
 }
 
-/** The tickets that have the label, for the dashboard, too. */
+/** The tickets that have one of the labels, oldest first, for the dashboard, too. */
 async function askForTickets(github: GitHub, building?: number) {
-  const listed = await github.ticketsWith(MAC_LABEL);
+  const tickets = new Map<number, { number: number; title: string }>();
+  for (const label of MAC_LABELS.keys())
+    for (const ticket of await github.ticketsWith(label))
+      tickets.set(ticket.number, ticket);
+  const listed = [...tickets.values()].toSorted((a, b) => a.number - b.number);
   setStatus({
     checkedAt: new Date().toISOString(),
     waiting: listed.filter(({ number }) => number !== building),
@@ -192,11 +208,12 @@ async function askForTickets(github: GitHub, building?: number) {
   return listed;
 }
 
-/** Builds a ticket and keeps the dashboard up to date meanwhile. */
+/** Lets a run work on a ticket and keeps the dashboard up to date meanwhile. */
 async function buildAndWatch(
-  ticket: number,
+  waiting: Waiting,
   connect: () => Promise<GitHub>,
 ): Promise<Build> {
+  const { ticket } = waiting;
   setStatus({
     building: ticket,
     problem: undefined,
@@ -209,7 +226,7 @@ async function buildAndWatch(
       .catch(() => {});
   }, POLL_MS);
   try {
-    return await build(ticket);
+    return await build(waiting);
   } finally {
     clearInterval(timer);
     setStatus({ building: undefined });
@@ -226,7 +243,7 @@ async function work(): Promise<void> {
     if (text !== problem) notify(text);
     problem = text;
   };
-  log(`Waiting for tickets with the label ${MAC_LABEL}.`);
+  log(`Waiting for tickets with the label ${LABELS}.`);
   for (;;) {
     let waitMs = POLL_MS;
     try {
@@ -239,21 +256,26 @@ async function work(): Promise<void> {
       if (listed.length > 0) startEngine();
       setStatus({ problem: undefined });
       // Only now, because the label may have been removed in the meantime.
-      const ticket = await findLabelled(github, listed);
-      if (ticket !== undefined) {
-        const { isDone, log: name } = await buildAndWatch(ticket, connect);
+      const waiting = await findLabelled(github, listed);
+      if (waiting) {
+        const { ticket, kind } = waiting;
+        const { isDone, log: name } = await buildAndWatch(waiting, connect);
         if (isDone) {
           reportEnd(ticket);
           problem = "";
           waitMs = 0;
         } else {
+          const failure =
+            kind === "scan"
+              ? `The Architecture Scan for ticket #${ticket} failed.`
+              : `Ticket #${ticket} could not be built.`;
           report(
-            `Ticket #${ticket} could not be built. The reason is at ${DASHBOARD_URL}. The factory tries again every half hour.`,
+            `${failure} The reason is at ${DASHBOARD_URL}. The factory tries again every half hour.`,
           );
           waitMs = RETRY_MS;
           setStatus({
             problem: {
-              text: `Ticket #${ticket} could not be built.`,
+              text: failure,
               log: name,
               retryAt: new Date(Date.now() + waitMs).toISOString(),
             },
@@ -341,7 +363,7 @@ async function install(): Promise<void> {
     if (error) throw new Error("This works only on a Mac.");
     if (status === 0) {
       console.log(
-        `The factory now builds tickets with the label ${MAC_LABEL}, also after a restart.\nThe dashboard is at ${DASHBOARD_URL}`,
+        `The factory now works on tickets with the label ${LABELS}, also after a restart.\nThe dashboard is at ${DASHBOARD_URL}`,
       );
       return;
     }

@@ -12,6 +12,8 @@ import { findCredentials, type Credential } from "./secrets.ts";
 /** A file for the Actions run. */
 export type Attachment = { name: string; content: string | Buffer };
 
+export type NewTicket = { title: string; body: string; labels: string[] };
+
 export type Outgoing = {
   /**
    * The clone from which the ticket's branch is pushed; missing if nothing is. Its commits are searched
@@ -19,26 +21,42 @@ export type Outgoing = {
    */
   pushFrom?: Git;
   pullRequest?: { title: string; body: string };
-  /** For the ticket. */
-  comment?: string;
+  /** New tickets, in this order. */
+  newTickets?: NewTicket[];
+  /** For the ticket, or how to write it once the numbers of the new tickets are known. */
+  comment?: string | ((filed: number[]) => string);
+  /** Whether the ticket is closed as completed, after everything else. */
+  closesTicket?: boolean;
   attachments: Attachment[];
 };
 
 export function findCredentialsInOutgoing(outgoing: Outgoing): Credential[] {
-  const { attachments, pushFrom: _, ...texts } = outgoing;
+  const { attachments, pushFrom: _, comment, ...texts } = outgoing;
+  // The numbers do not matter, but there have to be as many as there will be.
+  const numbers = (outgoing.newTickets ?? []).map((_ticket, index) => index);
   return [
     JSON.stringify(texts),
+    JSON.stringify(
+      typeof comment === "function" ? comment(numbers) : comment,
+    ) ?? "",
     ...attachments.flatMap(({ name, content }) => [name, content]),
   ].flatMap(findCredentials);
 }
 
+/** What of the result got out. */
+export type Sent = {
+  pushed: boolean;
+  /** The numbers of the new tickets. */
+  filed: number[];
+};
+
 /** Sending failed. Says what got out before that. */
 export class SendingFailed extends Error {
-  readonly pushed: boolean;
+  readonly sent: Sent;
 
-  constructor(pushed: boolean, cause: unknown) {
+  constructor(sent: Sent, cause: unknown) {
     super("The result of the run was not fully published.", { cause });
-    this.pushed = pushed;
+    this.sent = sent;
   }
 }
 
@@ -47,7 +65,7 @@ export async function send(
   outgoing: Outgoing,
   { github, run }: { github: GitHub; run: Run },
 ): Promise<void> {
-  const { pushFrom, pullRequest, comment, attachments } = outgoing;
+  const { pushFrom, pullRequest, newTickets, comment, attachments } = outgoing;
   const { branch, ticket } = run;
 
   const folder = runFiles().attachments;
@@ -57,12 +75,12 @@ export async function send(
   for (const { name, content } of attachments)
     writeFileSync(join(folder, basename(name)), content);
 
-  let pushed = false;
+  const sent: Sent = { pushed: false, filed: [] };
   try {
     if (pushFrom) {
       // Replaces the branch of an earlier run.
       pushFrom("push", "--quiet", "--force", "origin", `refs/heads/${branch}`);
-      pushed = true;
+      sent.pushed = true;
     }
     if (pullRequest) {
       const url = await github.openPullRequest({
@@ -72,11 +90,20 @@ export async function send(
       });
       console.log(`Opened ${url}`);
     }
-    if (comment !== undefined) {
-      await github.comment(ticket, comment);
-      console.log("Opened no PR. The comment on the ticket says why.");
+    for (const newTicket of newTickets ?? []) {
+      const { number, url } = await github.createTicket(newTicket);
+      sent.filed.push(number);
+      console.log(`Filed ${url}`);
     }
+    if (comment !== undefined) {
+      await github.comment(
+        ticket,
+        typeof comment === "function" ? comment(sent.filed) : comment,
+      );
+      console.log("The comment on the ticket says how the run ended.");
+    }
+    if (outgoing.closesTicket) await github.closeTicket(ticket);
   } catch (error) {
-    throw new SendingFailed(pushed, error);
+    throw new SendingFailed(sent, error);
   }
 }

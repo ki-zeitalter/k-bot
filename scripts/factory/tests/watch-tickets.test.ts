@@ -1,9 +1,7 @@
 // Tickets that the code owner's Mac builds by itself once they have the label.
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createFactory, type Factory } from "./support/factory.ts";
 import {
@@ -17,10 +15,9 @@ import {
   type Ticket,
 } from "./support/github.ts";
 import { createMac, start } from "./support/mac.ts";
+import { startWatching, WATCH } from "./support/watching.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
-
-const WATCH = fileURLToPath(new URL("../watch-tickets.ts", import.meta.url));
 
 function addTicket(factory: Factory, number: number, more: Partial<Ticket>) {
   factory.github.tickets.set(number, {
@@ -31,31 +28,6 @@ function addTicket(factory: Factory, number: number, more: Partial<Ticket>) {
     ...more,
   });
   factory.github.labels.set(number, ["ready-for-agent", MAC_LABEL]);
-}
-
-/** Starts the program as macOS does, from its own clone of `main`. */
-async function startWatching(
-  factory: Factory,
-  variables: Record<string, string> = {},
-) {
-  const home = join(factory.baseEnv.HOME, ".k-bot-factory");
-  const clone = join(home, "main");
-  execFileSync("git", ["clone", "--quiet", factory.remote, clone]);
-  const env = await createMac(factory);
-  const program = start(WATCH, ["run"], {
-    ...env,
-    FACTORY_TEST_REPO: clone,
-    FACTORY_TEST_POLL_MS: "100",
-    // Any free one, because tests run at the same time.
-    FACTORY_TEST_DASHBOARD_PORT: "0",
-    ...variables,
-  });
-  onTestFinished(program.stop);
-  const notifications = () => {
-    const file = join(factory.root, "notifications");
-    return existsSync(file) ? readFileSync(file, "utf8") : "";
-  };
-  return { ...program, home, notifications };
 }
 
 const hasLabel = (factory: Factory, ticket: number) =>

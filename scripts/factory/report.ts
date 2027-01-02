@@ -6,7 +6,7 @@ import {
 } from "./agent-text.ts";
 import type { Report } from "./decision.ts";
 import type { Result } from "./result.ts";
-import { PATCH_NAME } from "./run-files.ts";
+import { PATCH_NAME, type RunKind } from "./run-files.ts";
 import type { RunSource } from "./run-source.ts";
 import { describeWork, listSection, writtenBy } from "./work-text.ts";
 
@@ -14,8 +14,8 @@ import { describeWork, listSection, writtenBy } from "./work-text.ts";
  * The comment about a run that would have published a credential. It gives no reason, and names
  * nothing the agent did.
  */
-export function describeBlockedRun(source: RunSource): string {
-  return `The factory run was blocked.\n\n${writtenBy(source)}\n`;
+export function describeBlockedRun(source: RunSource, kind: RunKind): string {
+  return `The factory run was blocked.\n\n${writtenBy(source, kind)}\n`;
 }
 
 /** The comment for a ticket that prepare refused. */
@@ -23,6 +23,7 @@ export function describeRefusal(options: {
   /** One full sentence each. */
   reasons: string[];
   source: RunSource;
+  kind: RunKind;
 }): string {
   return `The factory refused this ticket, and the agent did not start:
 
@@ -30,12 +31,16 @@ ${options.reasons.map((reason) => `- ${reason}`).join("\n")}
 
 To try again, solve this, read the whole ticket and apply the label again.
 
-${writtenBy(options.source)}
+${writtenBy(options.source, options.kind)}
 `;
 }
 
-const describeRetry = (source: RunSource) =>
-  `The factory does not try again by itself. To start a new run from the current \`main\`, ${source === "mac" ? "run the command again or apply the label" : "apply the label again"}.`;
+/** Only a ticket can be built by command, not scanned for. */
+export const describeRetry = (
+  source: RunSource,
+  kind: RunKind = "implement",
+): string =>
+  `The factory does not try again by itself. To start a new ${kind === "scan" ? "scan of" : "run from"} the current \`main\`, ${source === "mac" && kind === "implement" ? "run the command again or apply the label" : "apply the label again"}.`;
 
 /** What is on the ticket's branch. */
 function describeBranch(branch: string, pushed: boolean): string {
@@ -64,11 +69,11 @@ export function describeFailedPublishing(options: {
 }
 
 /** The comment about a run that ended before it could publish anything, not even a reason. */
-export function describeBrokenRun(source: RunSource): string {
+export function describeBrokenRun(source: RunSource, kind: RunKind): string {
   const sections = [
     "The factory run for this label broke off, for example because the computer was switched off. If it published a result, that is above.",
-    writtenBy(source),
-    describeRetry(source),
+    writtenBy(source, kind),
+    describeRetry(source, kind),
   ];
   return `${sections.join("\n\n")}\n`;
 }

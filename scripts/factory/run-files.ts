@@ -6,14 +6,22 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { requireEnv } from "./actions.ts";
+import type { ScanResult } from "./architecture-scan/result.ts";
 import type { DoneResult, GaveUpResult, Result } from "./result.ts";
+
+/** What a run does: build its ticket, or look for Architecture Findings. */
+export type RunKind = "implement" | "scan";
 
 /** From prepare, for the other stages. */
 export type Run = {
-  /** The label that started it. Publish removes it. Missing if the run was started by a command. */
-  label?: string;
+  kind: RunKind;
+  /**
+   * The labels that publish removes: the one that started the run, and any other that would start the
+   * next one in the same place. None if the run was started by a command.
+   */
+  labels: string[];
   ticket: number;
-  /** The branch for the agent's work. */
+  /** The branch for the agent's work. That of a scan is never pushed. */
   branch: string;
   /** The commit of `main` the agent starts from. */
   startCommit: string;
@@ -36,7 +44,7 @@ export type FailedCheck = {
 export type Stopped = { outcome: "limit reached" | "error"; reason: string };
 
 /** From the agent stage, for publish: how the building of a ticket went. */
-export type AgentRun =
+export type BuildRun =
   | {
       outcome: "done";
       result: DoneResult;
@@ -52,6 +60,11 @@ export type AgentRun =
       result?: Result;
     }
   | { outcome: "error"; reason: string };
+
+/** The same for an Architecture Scan. */
+export type ScanRun = { outcome: "scanned"; result: ScanResult } | Stopped;
+
+export type AgentRun = BuildRun | ScanRun;
 
 /** The attached file with the commits of a refused run. */
 export const PATCH_NAME = "refused-changes.patch";
@@ -108,15 +121,22 @@ export function readRun(): Run {
   return run;
 }
 
-export function readAgentRun(): AgentRun {
+/** Of any type, because the kind of the run decides it. */
+function readReport(): ReturnType<typeof JSON.parse> {
+  const failed: Stopped = {
+    outcome: "error",
+    reason: "The agent stage failed.",
+  };
   const file = runFiles().agentRun;
-  if (!existsSync(file))
-    return { outcome: "error", reason: "The agent stage failed." };
+  if (!existsSync(file)) return failed;
   try {
-    const agentRun: AgentRun = JSON.parse(readFileSync(file, "utf8"));
-    return agentRun;
+    return JSON.parse(readFileSync(file, "utf8"));
   } catch {
     // The stage was stopped while it wrote the file.
-    return { outcome: "error", reason: "The agent stage failed." };
+    return failed;
   }
 }
+
+export const readAgentRun = (): AgentRun => readReport();
+export const readBuildRun = (): BuildRun => readReport();
+export const readScanRun = (): ScanRun => readReport();

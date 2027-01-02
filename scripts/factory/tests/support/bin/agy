@@ -3,7 +3,7 @@
 // wrote in a trial with a real key; what was not seen there is marked. It refuses options that the
 // adapter is not meant to use, sends its model calls to the relay, and does the work the prompt asks
 // for. `fake-agy.json` in the repo can name another ending than success, a `text` for
-// the result file, and `commands` to run.
+// the result file, the `scan` that an Architecture Scan reports, and `commands` to run.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
@@ -233,11 +233,14 @@ if (ending === "cut off" || ending === "hangs") {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 }
 
-work.writeResult(
-  ending === "gave up"
+function chooseResult() {
+  if (work.isScan) return behaviour.scan ?? { findings: [], leftOut: [] };
+  return ending === "gave up"
     ? gaveUpResult(behaviour.text ?? "The ticket is too big.")
-    : doneResult(behaviour.text ?? "Gemini"),
-);
+    : doneResult(behaviour.text ?? "Gemini");
+}
+if (ending === "invalid result") work.writeUnchecked("{}");
+else work.writeResult(chooseResult());
 switch (ending) {
   // The next three were not seen in the trial. The changelog describes the fields.
   case "ends early":
