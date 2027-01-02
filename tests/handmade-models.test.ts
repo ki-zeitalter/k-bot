@@ -119,3 +119,83 @@ describe("handmade wall models", () => {
     });
   }
 });
+
+describe("handmade door frame and door leaf models", () => {
+  test("door-frame passes checks, matches wall profile, and leaves a clear opening larger than the android", async () => {
+    const glbPath = "assets/door-frame/door-frame.glb";
+    expect(existsSync(glbPath)).toBe(true);
+
+    const meta = readMetadata("door-frame");
+    expect(meta.kind).toBe("model");
+    expect(meta.origin).toBe("handmade");
+    expect(meta.author).toBe("ki-zeitalter");
+
+    const report = await checkModel(glbPath);
+    expect(report.problems).toEqual([]);
+    expect(report.limits.triangles).toEqual([]);
+    expect(report.limits["texture size"]).toEqual([]);
+    expect(report.warnings).toEqual([]);
+
+    const { doc, box, size, center } = await measureAsset("door-frame");
+    expect(size.x).toBeCloseTo(2.0, 2);
+    expect(size.y).toBeCloseTo(3.0, 2);
+    expect(size.z).toBeCloseTo(0.3, 2);
+    expect(center.x).toBeCloseTo(0, 2);
+    expect(box.min.y).toBeCloseTo(0, 2);
+    expect(center.z).toBeCloseTo(0, 2);
+
+    // Flush outer edges so walls meet the door frame without gaps.
+    for (const endX of [-1.0, 1.0]) {
+      const face = measureEndFace(doc, endX);
+      expect(face.count).toBeGreaterThan(0);
+      expect(face.minY).toBeCloseTo(0, 2);
+      expect(face.maxY).toBeCloseTo(3.0, 2);
+      expect(face.minZ).toBeCloseTo(-0.15, 2);
+      expect(face.maxZ).toBeCloseTo(0.15, 2);
+    }
+
+    // No geometry blocks the clear 1.60 m × 2.30 m passage (above the low 1.5 cm floor guide rails).
+    const blockingVertices = listWorldVertices(doc).filter(
+      (v) => Math.abs(v.x) < 0.79 && v.y > 0.02 && v.y < 2.29,
+    );
+    expect(blockingVertices).toEqual([]);
+
+    // The actual android model fits cleanly through the 1.60 m × 2.30 m clear opening.
+    const android = await measureAsset("android");
+    expect(1.6).toBeGreaterThan(android.size.x + 0.3);
+    expect(2.3).toBeGreaterThan(android.size.y + 0.3);
+  });
+
+  test("door-leaf fits its frame and disappears into an adjacent wall for both single-leaf and three-leaf doors", async () => {
+    const glbPath = "assets/door-leaf/door-leaf.glb";
+    expect(existsSync(glbPath)).toBe(true);
+
+    const meta = readMetadata("door-leaf");
+    expect(meta.kind).toBe("model");
+    expect(meta.origin).toBe("handmade");
+    expect(meta.author).toBe("ki-zeitalter");
+
+    const report = await checkModel(glbPath);
+    expect(report.problems).toEqual([]);
+    expect(report.limits.triangles).toEqual([]);
+    expect(report.limits["texture size"]).toEqual([]);
+    expect(report.warnings).toEqual([]);
+
+    const { box, size, center } = await measureAsset("door-leaf");
+    expect(size.x).toBeCloseTo(1.6, 2);
+    expect(size.y).toBeCloseTo(2.3, 2);
+    expect(size.z).toBeCloseTo(0.06, 2);
+    expect(center.x).toBeCloseTo(0, 2);
+    expect(box.min.y).toBeCloseTo(0, 2);
+    expect(center.z).toBeCloseTo(0, 2);
+
+    // Fits inside adjacent wall-2m (height 3.0 m, width 2.0 m, core thickness 0.26 m)
+    // both as a single leaf and as three stacked leaves with 1 cm separation (0.20 m total).
+    const wall2 = await measureAsset("wall-2m");
+    expect(size.x).toBeLessThan(wall2.size.x);
+    expect(size.y).toBeLessThan(wall2.size.y);
+    const threeLeafSpanZ = size.z * 3 + 0.01 * 2;
+    expect(threeLeafSpanZ).toBeLessThan(0.26);
+    expect(threeLeafSpanZ).toBeLessThan(wall2.size.z);
+  });
+});

@@ -582,6 +582,247 @@ function buildWall(bays: number): ModelBuilder {
   return builder;
 }
 
+const DOOR_FRAME_WIDTH = 2.0;
+const DOOR_OPENING_WIDTH = 1.6;
+const DOOR_OPENING_HEIGHT = 2.3;
+const DOOR_LEAF_THICKNESS = 0.06;
+
+/**
+ * Industrial door frame: outer size 2.00 × 3.00 × 0.30 m matching the modular walls,
+ * with a clear 1.60 × 2.30 m opening (comfortably larger than the 1.13 × 1.85 m android).
+ */
+function buildDoorFrame(): ModelBuilder {
+  const builder = new ModelBuilder();
+  const halfOuter = DOOR_FRAME_WIDTH / 2;
+  const halfOpen = DOOR_OPENING_WIDTH / 2;
+
+  // Left and right full-height jambs flush at x = ±1.00 m and z = ±0.15 m.
+  builder.addBoxBounds(
+    "charcoal",
+    -halfOuter,
+    -halfOpen,
+    0,
+    WALL_HEIGHT,
+    -WALL_HALF_Z,
+    WALL_HALF_Z,
+  );
+  builder.addBoxBounds(
+    "charcoal",
+    halfOpen,
+    halfOuter,
+    0,
+    WALL_HEIGHT,
+    -WALL_HALF_Z,
+    WALL_HALF_Z,
+  );
+
+  // Subtle steel-grey faceplates on the jamb fronts and backs between plinth and lintel.
+  for (const [x0, x1] of [
+    [-0.95, -0.84],
+    [0.84, 0.95],
+  ] as const) {
+    builder.addBoxBounds(
+      "steelLight",
+      x0,
+      x1,
+      WALL_PLINTH_TOP,
+      DOOR_OPENING_HEIGHT,
+      WALL_HALF_Z - 0.008,
+      WALL_HALF_Z,
+    );
+    builder.addBoxBounds(
+      "steelLight",
+      x0,
+      x1,
+      WALL_PLINTH_TOP,
+      DOOR_OPENING_HEIGHT,
+      -WALL_HALF_Z,
+      -WALL_HALF_Z + 0.008,
+    );
+  }
+
+  // Top coping beam (matches adjacent walls' top beam) and lower lintel soffit bar.
+  builder.addBoxBounds(
+    "charcoal",
+    -halfOpen,
+    halfOpen,
+    WALL_COPING_BOTTOM,
+    WALL_HEIGHT,
+    -WALL_HALF_Z,
+    WALL_HALF_Z,
+  );
+  builder.addBoxBounds(
+    "charcoal",
+    -halfOpen,
+    halfOpen,
+    DOOR_OPENING_HEIGHT,
+    DOOR_OPENING_HEIGHT + 0.08,
+    -WALL_HALF_Z,
+    WALL_HALF_Z,
+  );
+
+  // Header core and paneled fascia.
+  builder.addBoxBounds(
+    "steel",
+    -halfOpen,
+    halfOpen,
+    DOOR_OPENING_HEIGHT + 0.08,
+    WALL_COPING_BOTTOM,
+    -WALL_CORE_HALF_Z,
+    WALL_CORE_HALF_Z,
+  );
+  builder.addBoxBounds(
+    "steelLight",
+    -0.72,
+    0.72,
+    2.49,
+    2.69,
+    WALL_CORE_HALF_Z,
+    0.142,
+  );
+  builder.addBoxBounds(
+    "steelLight",
+    -0.72,
+    0.72,
+    2.49,
+    2.69,
+    -0.142,
+    -WALL_CORE_HALF_Z,
+  );
+
+  // Rust-orange header stripe along the +Z front lintel.
+  builder.addBoxBounds(
+    "rust",
+    -halfOpen,
+    halfOpen,
+    DOOR_OPENING_HEIGHT + 0.08,
+    2.47,
+    WALL_CORE_HALF_Z,
+    0.145,
+  );
+
+  // Low floor guide rails flanking the central leaf channel (z ∈ [-0.11, +0.11] stays open).
+  builder.addBoxBounds(
+    "recess",
+    -halfOpen,
+    halfOpen,
+    0,
+    0.015,
+    0.11,
+    0.135,
+  );
+  builder.addBoxBounds(
+    "recess",
+    -halfOpen,
+    halfOpen,
+    0,
+    0.015,
+    -0.135,
+    -0.11,
+  );
+
+  return builder;
+}
+
+/**
+ * Industrial sliding door leaf: 1.60 × 2.30 × 0.06 m.
+ * Fits flush inside `door-frame`, and its 0.06 m depth lets either one leaf (sliding door)
+ * or three parallel leaves (three-leaf door, 0.20 m combined) disappear completely inside a 0.30 m wall.
+ */
+function buildDoorLeaf(): ModelBuilder {
+  const builder = new ModelBuilder();
+  const halfW = DOOR_OPENING_WIDTH / 2;
+  const halfZ = DOOR_LEAF_THICKNESS / 2;
+  const coreZ = 0.021;
+  const border = 0.08;
+
+  // Heavy perimeter frame.
+  builder.addBoxBounds(
+    "charcoal",
+    -halfW,
+    -halfW + border,
+    0,
+    DOOR_OPENING_HEIGHT,
+    -halfZ,
+    halfZ,
+  );
+  builder.addBoxBounds(
+    "charcoal",
+    halfW - border,
+    halfW,
+    0,
+    DOOR_OPENING_HEIGHT,
+    -halfZ,
+    halfZ,
+  );
+  builder.addBoxBounds(
+    "charcoal",
+    -halfW + border,
+    halfW - border,
+    0,
+    0.1,
+    -halfZ,
+    halfZ,
+  );
+  builder.addBoxBounds(
+    "charcoal",
+    -halfW + border,
+    halfW - border,
+    DOOR_OPENING_HEIGHT - 0.1,
+    DOOR_OPENING_HEIGHT,
+    -halfZ,
+    halfZ,
+  );
+
+  // Armored core panel.
+  builder.addBoxBounds(
+    "steel",
+    -halfW + border,
+    halfW - border,
+    0.1,
+    DOOR_OPENING_HEIGHT - 0.1,
+    -coreZ,
+    coreZ,
+  );
+
+  // Horizontal mid stiffener and vertical center rib.
+  builder.addBoxBounds(
+    "charcoal",
+    -halfW + border,
+    halfW - border,
+    1.06,
+    1.18,
+    -0.028,
+    0.028,
+  );
+  builder.addBoxBounds("charcoal", -0.04, 0.04, 0.1, 2.2, -0.027, 0.027);
+
+  // Front (+Z) worn rust-orange warning band and recessed lock/handle plate.
+  builder.addBoxBounds(
+    "rust",
+    -halfW + border,
+    halfW - border,
+    0.96,
+    1.06,
+    coreZ,
+    0.029,
+  );
+  builder.addBoxBounds("steelLight", -0.66, -0.52, 0.9, 1.32, coreZ, halfZ);
+
+  // Upper and lower inset armor plates on both sides.
+  for (const [x0, x1] of [
+    [-0.64, -0.1],
+    [0.1, 0.64],
+  ] as const) {
+    builder.addBoxBounds("steelLight", x0, x1, 1.28, 2.1, coreZ, 0.026);
+    builder.addBoxBounds("steelLight", x0, x1, 1.28, 2.1, -0.026, -coreZ);
+    builder.addBoxBounds("recess", x0, x1, 0.2, 0.86, coreZ, 0.025);
+    builder.addBoxBounds("recess", x0, x1, 0.2, 0.86, -0.025, -coreZ);
+  }
+
+  return builder;
+}
+
 const MODELS: ReadonlyArray<{
   readonly name: string;
   readonly build: () => ModelBuilder;
@@ -589,6 +830,8 @@ const MODELS: ReadonlyArray<{
   { name: "wall-1m", build: () => buildWall(1) },
   { name: "wall-2m", build: () => buildWall(2) },
   { name: "wall-4m", build: () => buildWall(4) },
+  { name: "door-frame", build: buildDoorFrame },
+  { name: "door-leaf", build: buildDoorLeaf },
 ];
 
 async function main(): Promise<void> {

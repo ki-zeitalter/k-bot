@@ -21,6 +21,22 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Licence: CC BY-NC-SA 4.0
 - Folder: `assets/click`
 
+## Door frame
+
+- Kind: model
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/door-frame`
+
+## Door leaf
+
+- Kind: model
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/door-leaf`
+
 ## Sliding door
 
 - Kind: sound
