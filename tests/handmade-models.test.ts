@@ -1,7 +1,14 @@
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { EmissiveStrength } from "@gltf-transform/extensions";
 import { Box3, Matrix4, Vector3 } from "three";
 import { describe, expect, test } from "vitest";
+import {
+  parseAssetData,
+  type AssetData,
+} from "../scripts/assets/asset-data.ts";
 import { checkModel } from "../scripts/assets/model-check.ts";
 import { readFinishedModel } from "../scripts/assets/model-files.ts";
 import {
@@ -10,18 +17,16 @@ import {
   sceneOf,
 } from "../scripts/assets/model-geometry.ts";
 
-interface AssetMetadata {
-  readonly title: string;
-  readonly kind: string;
-  readonly origin: string;
-  readonly author: string;
-  readonly licence: string;
-}
-
-function readMetadata(name: string): AssetMetadata {
-  return JSON.parse(
+function readMetadata(name: string): AssetData {
+  const parsed = parseAssetData(
     readFileSync(`assets/${name}/asset.json`, "utf8"),
-  ) as AssetMetadata;
+  );
+  if (!("data" in parsed)) {
+    throw new Error(
+      `Invalid asset.json for ${name}: ${parsed.problems.join(", ")}`,
+    );
+  }
+  return parsed.data;
 }
 
 async function measureAsset(name: string) {
@@ -303,4 +308,42 @@ describe("handmade button, siren, and lamp models", () => {
       }
     });
   }
+});
+
+describe("handmade-models script reproducibility", () => {
+  const ALL_MODELS = [
+    "wall-1m",
+    "wall-2m",
+    "wall-4m",
+    "door-frame",
+    "door-leaf",
+    "button",
+    "siren-model",
+    "lamp",
+  ] as const;
+
+  test("running scripts/handmade-models.ts again reproduces byte-identical GLBs", () => {
+    const workDir = mkdtempSync(join(tmpdir(), "k-bot-handmade-models-"));
+    const outDir = join(workDir, "assets");
+    const rawDir = join(workDir, "assets-raw");
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          "scripts/handmade-models.ts",
+          `--out-dir=${outDir}`,
+          `--raw-dir=${rawDir}`,
+        ],
+        { stdio: "pipe" },
+      );
+
+      for (const name of ALL_MODELS) {
+        const committed = readFileSync(`assets/${name}/${name}.glb`);
+        const regenerated = readFileSync(join(outDir, name, `${name}.glb`));
+        expect(regenerated.equals(committed), `${name}.glb differs`).toBe(true);
+      }
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

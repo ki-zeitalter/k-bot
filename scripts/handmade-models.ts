@@ -80,7 +80,7 @@ const MATERIALS: Record<MaterialKey, MaterialSpec> = {
     metallic: 0.1,
     textured: false,
     emissive: [0.16, 0.88, 0.98],
-    emissiveStrength: 2.5,
+    emissiveStrength: 1.8,
   },
   glowAmber: {
     name: "GlowAmber",
@@ -89,7 +89,7 @@ const MATERIALS: Record<MaterialKey, MaterialSpec> = {
     metallic: 0.1,
     textured: false,
     emissive: [0.98, 0.58, 0.12],
-    emissiveStrength: 2.5,
+    emissiveStrength: 1.8,
   },
   glowWarm: {
     name: "GlowWarm",
@@ -98,7 +98,7 @@ const MATERIALS: Record<MaterialKey, MaterialSpec> = {
     metallic: 0.05,
     textured: false,
     emissive: [0.98, 0.84, 0.58],
-    emissiveStrength: 2.5,
+    emissiveStrength: 1.8,
   },
 };
 
@@ -180,10 +180,8 @@ async function createMetalGrainPng(): Promise<Uint8Array> {
     const steps = Math.ceil(length);
     const deltaBase = (rand() < 0.65 ? 1 : -1) * (10 + rand() * 14);
     for (let s = 0; s < steps; s++) {
-      const px =
-        ((Math.round(x) % TEXTURE_SIZE) + TEXTURE_SIZE) % TEXTURE_SIZE;
-      const py =
-        ((Math.round(y) % TEXTURE_SIZE) + TEXTURE_SIZE) % TEXTURE_SIZE;
+      const px = ((Math.round(x) % TEXTURE_SIZE) + TEXTURE_SIZE) % TEXTURE_SIZE;
+      const py = ((Math.round(y) % TEXTURE_SIZE) + TEXTURE_SIZE) % TEXTURE_SIZE;
       const delta = deltaBase * Math.sin((s / steps) * Math.PI);
       const offset = (py * TEXTURE_SIZE + px) * 3;
       const v = clampByte((data[offset] ?? 220) + delta);
@@ -683,15 +681,7 @@ function buildWall(bays: number): ModelBuilder {
       -WALL_CORE_HALF_Z,
     );
     // Lower kick panel on both faces.
-    builder.addBoxBounds(
-      "recess",
-      x0,
-      x1,
-      0.32,
-      0.94,
-      WALL_CORE_HALF_Z,
-      0.136,
-    );
+    builder.addBoxBounds("recess", x0, x1, 0.32, 0.94, WALL_CORE_HALF_Z, 0.136);
     builder.addBoxBounds(
       "recess",
       x0,
@@ -720,48 +710,73 @@ function buildDoorFrame(): ModelBuilder {
   const halfOuter = DOOR_FRAME_WIDTH / 2;
   const halfOpen = DOOR_OPENING_WIDTH / 2;
 
-  // Left and right full-height jambs flush at x = ±1.00 m and z = ±0.15 m.
-  builder.addBoxBounds(
-    "charcoal",
-    -halfOuter,
-    -halfOpen,
-    0,
-    WALL_HEIGHT,
-    -WALL_HALF_Z,
-    WALL_HALF_Z,
-  );
-  builder.addBoxBounds(
-    "charcoal",
-    halfOpen,
-    halfOuter,
-    0,
-    WALL_HEIGHT,
-    -WALL_HALF_Z,
-    WALL_HALF_Z,
-  );
+  // Left and right jambs: flush full-depth outer stiles at x = ±1.00 m, plinth & top cap,
+  // and a slightly recessed jamb core (z ∈ [-0.142, +0.142]) so the trim faceplates never z-fight.
+  for (const side of [-1, 1] as const) {
+    const outerX0 = side < 0 ? -halfOuter : halfOuter - 0.05;
+    const outerX1 = side < 0 ? -halfOuter + 0.05 : halfOuter;
+    const innerX0 = side < 0 ? -halfOuter + 0.05 : halfOpen;
+    const innerX1 = side < 0 ? -halfOpen : halfOuter - 0.05;
+    const plateX0 = side < 0 ? -0.94 : 0.83;
+    const plateX1 = side < 0 ? -0.83 : 0.94;
 
-  // Subtle steel-grey faceplates on the jamb fronts and backs between plinth and lintel.
-  for (const [x0, x1] of [
-    [-0.95, -0.84],
-    [0.84, 0.95],
-  ] as const) {
+    // Flush outer edge stile (full height, full depth 0.30 m).
     builder.addBoxBounds(
-      "steelLight",
-      x0,
-      x1,
+      "charcoal",
+      outerX0,
+      outerX1,
+      0,
+      WALL_HEIGHT,
+      -WALL_HALF_Z,
+      WALL_HALF_Z,
+    );
+    // Jamb plinth and header corner blocks (full depth 0.30 m).
+    builder.addBoxBounds(
+      "charcoal",
+      innerX0,
+      innerX1,
+      0,
       WALL_PLINTH_TOP,
-      DOOR_OPENING_HEIGHT,
-      WALL_HALF_Z - 0.008,
+      -WALL_HALF_Z,
       WALL_HALF_Z,
     );
     builder.addBoxBounds(
-      "steelLight",
-      x0,
-      x1,
+      "charcoal",
+      innerX0,
+      innerX1,
+      DOOR_OPENING_HEIGHT,
+      WALL_HEIGHT,
+      -WALL_HALF_Z,
+      WALL_HALF_Z,
+    );
+    // Recessed middle jamb core (z ∈ [-0.142, +0.142]).
+    builder.addBoxBounds(
+      "charcoal",
+      innerX0,
+      innerX1,
       WALL_PLINTH_TOP,
       DOOR_OPENING_HEIGHT,
-      -WALL_HALF_Z,
-      -WALL_HALF_Z + 0.008,
+      -0.142,
+      0.142,
+    );
+    // Raised steel-grey faceplates sitting cleanly outside the core without coplanar overlap.
+    builder.addBoxBounds(
+      "steelLight",
+      plateX0,
+      plateX1,
+      WALL_PLINTH_TOP + 0.04,
+      DOOR_OPENING_HEIGHT - 0.04,
+      0.142,
+      0.149,
+    );
+    builder.addBoxBounds(
+      "steelLight",
+      plateX0,
+      plateX1,
+      WALL_PLINTH_TOP + 0.04,
+      DOOR_OPENING_HEIGHT - 0.04,
+      -0.149,
+      -0.142,
     );
   }
 
@@ -826,24 +841,8 @@ function buildDoorFrame(): ModelBuilder {
   );
 
   // Low floor guide rails flanking the central leaf channel (z ∈ [-0.11, +0.11] stays open).
-  builder.addBoxBounds(
-    "recess",
-    -halfOpen,
-    halfOpen,
-    0,
-    0.015,
-    0.11,
-    0.135,
-  );
-  builder.addBoxBounds(
-    "recess",
-    -halfOpen,
-    halfOpen,
-    0,
-    0.015,
-    -0.135,
-    -0.11,
-  );
+  builder.addBoxBounds("recess", -halfOpen, halfOpen, 0, 0.015, 0.11, 0.135);
+  builder.addBoxBounds("recess", -halfOpen, halfOpen, 0, 0.015, -0.135, -0.11);
 
   return builder;
 }
@@ -998,10 +997,11 @@ function buildSirenModel(): ModelBuilder {
   builder.addCylinder("steel", 0, 0, 0.06, 0.095, 0.128, 0.122, 16);
   builder.addCylinder("rust", 0, 0, 0.095, 0.135, 0.118, 0.112, 16);
 
-  // Front (+Z) acoustic horn housing and recessed louver grille (reaches z = +0.15).
-  builder.addBoxBounds("charcoal", -0.06, 0.06, 0.015, 0.115, 0.09, 0.15);
-  builder.addBoxBounds("recess", -0.045, 0.045, 0.03, 0.1, 0.142, 0.15);
-  builder.addBoxBounds("steelLight", -0.045, 0.045, 0.058, 0.072, 0.144, 0.15);
+  // Front (+Z) acoustic horn housing, recessed grille, and raised louver slats (reaches z = +0.15).
+  builder.addBoxBounds("charcoal", -0.06, 0.06, 0.015, 0.115, 0.09, 0.143);
+  builder.addBoxBounds("recess", -0.046, 0.046, 0.028, 0.102, 0.143, 0.147);
+  builder.addBoxBounds("steelLight", -0.044, 0.044, 0.046, 0.056, 0.147, 0.15);
+  builder.addBoxBounds("steelLight", -0.044, 0.044, 0.074, 0.084, 0.147, 0.15);
 
   // Rear (-Z) armored conduit junction box balancing z to -0.15.
   builder.addBoxBounds("charcoal", -0.04, 0.04, 0.015, 0.085, -0.15, -0.095);
