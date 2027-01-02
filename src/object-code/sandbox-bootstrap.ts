@@ -662,12 +662,16 @@ export const SANDBOX_BOOTSTRAP = `
   }
 
   function clearPendingWaitsFor(objectId) {
-    const toDelete = [];
     mapForEach.call(pendingWaits, (record, waitId) => {
-      if (record.objectId === objectId) toDelete.push(waitId);
+      if (record.objectId === objectId) mapDelete.call(pendingWaits, waitId);
     });
-    for (let i = 0; i < toDelete.length; i++) {
-      mapDelete.call(pendingWaits, toDelete[i]);
+  }
+
+  function clearPendingRoutinesFor(objectId) {
+    for (let i = pendingRoutines.length - 1; i >= 0; i--) {
+      if (pendingRoutines[i].objectId === objectId) {
+        pendingRoutines.splice(i, 1);
+      }
     }
   }
 
@@ -809,6 +813,7 @@ export const SANDBOX_BOOTSTRAP = `
         activeEntry.listeners.length = 0;
         mapClear.call(activeEntry.actionHandlers);
         clearPendingWaitsFor(objectId);
+        clearPendingRoutinesFor(objectId);
         host.removeObject(objectId);
       },
     }.remove);
@@ -1294,6 +1299,10 @@ export const SANDBOX_BOOTSTRAP = `
 
     disableObject(objectId) {
       setAdd.call(disabledObjectSet, objectId);
+      if (activeEntry && activeEntry.objectId === objectId) {
+        activeEntry = null;
+        enterRoutine(null);
+      }
       const entry = mapGet.call(objects, objectId);
       if (entry) {
         entry.disabled = true;
@@ -1302,6 +1311,7 @@ export const SANDBOX_BOOTSTRAP = `
         mapDelete.call(objects, objectId);
       }
       clearPendingWaitsFor(objectId);
+      clearPendingRoutinesFor(objectId);
     },
   });
 })
