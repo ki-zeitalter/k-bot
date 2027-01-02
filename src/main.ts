@@ -173,20 +173,15 @@ function frame(now: number) {
   const steps = clock.stepsDue((now - (previous ?? now)) / 1000);
   previous = now;
   const events = stepWithinBudget(steps);
-  if (runner.state.outcome.status !== "running") {
-    rendering.draw(runner.state);
-    sound.update(runner.state, events);
-    syncOutcomeView();
-    rafId = requestAnimationFrame(frame);
-    return;
-  }
+  const finished = runner.state.outcome.status !== "running";
   rendering.draw(
     runner.state,
-    previousState
+    !finished && previousState
       ? { previous: previousState, alpha: clock.fraction }
       : undefined,
   );
   sound.update(runner.state, events);
+  if (finished) syncOutcomeView();
   rafId = requestAnimationFrame(frame);
 }
 
