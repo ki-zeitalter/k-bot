@@ -53,6 +53,9 @@ const androidPosition = (page: Page) =>
 const startedSounds = (page: Page) =>
   page.evaluate(() => window.testHook!.startedSounds);
 
+const activeSounds = (page: Page) =>
+  page.evaluate(() => window.testHook!.activeSounds);
+
 const isMuted = (page: Page) => page.evaluate(() => window.testHook!.muted);
 
 const playingClip = (page: Page) => page.evaluate(() => window.testHook!.clip);
@@ -2554,4 +2557,552 @@ test("shows Failed with the reason in real time, stands still, and clears the re
   expect(
     await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
   ).toBe("same-page");
+});
+
+/** Averages RGB channels within a square around a CSS-pixel screen position. */
+function averageRgbNear(
+  frame: { width: number; height: number; data: readonly number[] },
+  point: { x: number; y: number },
+  dpr: number,
+  radius = 18,
+): { r: number; g: number; b: number } {
+  const cx = Math.round(point.x * dpr);
+  const cy = Math.round(point.y * dpr);
+  const minX = Math.max(0, cx - radius);
+  const maxX = Math.min(frame.width - 1, cx + radius);
+  const minY = Math.max(0, cy - radius);
+  const maxY = Math.min(frame.height - 1, cy + radius);
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let count = 0;
+  for (let py = minY; py <= maxY; py++) {
+    for (let px = minX; px <= maxX; px++) {
+      const idx = (py * frame.width + px) * 4;
+      r += frame.data[idx] ?? 0;
+      g += frame.data[idx + 1] ?? 0;
+      b += frame.data[idx + 2] ?? 0;
+      count++;
+    }
+  }
+  return { r: r / count, g: g / count, b: b / count };
+}
+
+test("Object Code switches a Part's light on, to another color, to flashing on game time, and off, and the browser sees every change", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 480 });
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+
+  const lightMission = makeCustomMission({
+    id: "33333333-3333-4333-8333-333333333333",
+    title: "Light stages",
+    goal: "Observe Part light transitions.",
+    definitions: {
+      beacon: {
+        name: "Beacon",
+        parts: {
+          lamp: {
+            position: { x: 0, y: 0, z: 0 },
+            rotation: 0,
+            model: "supply-crate",
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, async () => {",
+          '  self.parts.lamp.light = { color: "#ff1100", strength: 3, range: 8, flashing: false };',
+          "  await wait(0.1);",
+          '  self.parts.lamp.light = { color: "#00ff22", strength: 3, range: 8, flashing: false };',
+          "  await wait(0.1);",
+          '  self.parts.lamp.light = { color: "#ff1100", strength: 3, range: 8, flashing: true };',
+          "  await wait(2);",
+          "  self.parts.lamp.light = null;",
+          "});",
+        ],
+      },
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 3 },
+        rotation: 180,
+        visible: false,
+      },
+      {
+        id: "beacon-1",
+        definition: "beacon",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: 0,
+      },
+    ],
+  });
+
+  await openMission(page, "/?paused", { mission: lightMission, seed: 1 });
+  // Sample the floor right beside the beacon so we observe real surrounding illumination.
+  const floorSpot = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 1.3, y: 0, z: 0 }),
+  );
+
+  // Step 0: light is off.
+  const offStart = await readCanvasPixels(page);
+  const offRgb = averageRgbNear(offStart, floorSpot, dpr);
+
+  // Step 1: steady red light ON -> red channel rises clearly above green and off baseline.
+  await page.evaluate(() => window.testHook!.advance(1));
+  const redFrame = await readCanvasPixels(page);
+  const redRgb = averageRgbNear(redFrame, floorSpot, dpr);
+  expect(redRgb.r - offRgb.r).toBeGreaterThan(25);
+  expect(redRgb.r - redRgb.g).toBeGreaterThan(25);
+
+  // Step 8: steady green light ON -> green channel rises clearly above red.
+  await page.evaluate(() => window.testHook!.advance(7));
+  const greenFrame = await readCanvasPixels(page);
+  const greenRgb = averageRgbNear(greenFrame, floorSpot, dpr);
+  expect(greenRgb.g - offRgb.g).toBeGreaterThan(25);
+  expect(greenRgb.g - greenRgb.r).toBeGreaterThan(25);
+
+  // Step 15: flashing red ON phase (step 15 mod 60 = 15 < 30).
+  await page.evaluate(() => window.testHook!.advance(7));
+  expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(15);
+  const flashOnFrame = await readCanvasPixels(page);
+  const flashOnRgb = averageRgbNear(flashOnFrame, floorSpot, dpr);
+  expect(flashOnRgb.r - offRgb.r).toBeGreaterThan(25);
+
+  // Flashing freezes while paused.
+  await page.waitForTimeout(250);
+  const flashOnPaused = await readCanvasPixels(page);
+  expect(countDifferentPixels(flashOnFrame.data, flashOnPaused.data)).toBe(0);
+
+  // Step 45: flashing red OFF phase (step 45 mod 60 = 45 >= 30) -> returns to dark.
+  await page.evaluate(() => window.testHook!.advance(30));
+  expect(await page.evaluate(() => window.testHook!.state!.step)).toBe(45);
+  const flashOffFrame = await readCanvasPixels(page);
+  const flashOffRgb = averageRgbNear(flashOffFrame, floorSpot, dpr);
+  expect(flashOnRgb.r - flashOffRgb.r).toBeGreaterThan(25);
+
+  // Step 140: light switched back to null (off) -> matches initial off picture.
+  await page.evaluate(() => window.testHook!.advance(95));
+  expect(
+    await page.evaluate(
+      () =>
+        window.testHook!.state!.objects.find((o) => o.id === "beacon-1")!.parts[
+          "lamp"
+        ]!.light,
+    ),
+  ).toBeNull();
+  const offEndFrame = await readCanvasPixels(page);
+  expect(countDifferentPixels(offStart.data, offEndFrame.data)).toBe(0);
+
+  // Flashing follows game time: after Restart, the same Simulation Steps give the exact same picture.
+  await restart(page);
+  await page.evaluate(() => window.testHook!.advance(15));
+  const replayOn = await readCanvasPixels(page);
+  expect(countDifferentPixels(flashOnFrame.data, replayOn.data)).toBe(0);
+
+  await page.evaluate(() => window.testHook!.advance(30));
+  const replayOff = await readCanvasPixels(page);
+  expect(countDifferentPixels(flashOffFrame.data, replayOff.data)).toBe(0);
+});
+
+test("Alarm beacon Mission reports click and lasting siren with positions, and stops lasting sounds on state change, Restart, and Back to the list", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 480 });
+  await page.goto("/?paused");
+  const list = page.getByRole("list", { name: "Missions" });
+  const alarmButton = list.getByRole("button", { name: /Alarm beacon/i });
+  await expect(alarmButton).toBeVisible();
+  await alarmButton.click();
+  await page.waitForFunction(() => window.testHook?.ready === true);
+
+  // Unlock sound with a click on the canvas.
+  await page.locator("canvas").click();
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+  expect(await activeSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+
+  // Step 31: switch-1 clicks at (-2.2, 0, -1.5).
+  await page.evaluate(() => window.testHook!.advance(31));
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+    {
+      name: "click",
+      loop: false,
+      position: { x: -2.2, y: 0, z: -1.5 },
+      object: "switch-1",
+    },
+  ]);
+
+  // Step 32: beacon-1 starts lasting siren at (2.2, 0, -1.5).
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect(await startedSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+    {
+      name: "click",
+      loop: false,
+      position: { x: -2.2, y: 0, z: -1.5 },
+      object: "switch-1",
+    },
+    {
+      name: "siren",
+      loop: true,
+      position: { x: 2.2, y: 0, z: -1.5 },
+      object: "beacon-1",
+    },
+  ]);
+  expect(await activeSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+    {
+      name: "siren",
+      loop: true,
+      position: { x: 2.2, y: 0, z: -1.5 },
+      object: "beacon-1",
+    },
+  ]);
+
+  // Muting with M still works while a lasting object sound is active.
+  await page.keyboard.press("KeyM");
+  expect(await isMuted(page)).toBe(true);
+  await page.keyboard.press("KeyM");
+  expect(await isMuted(page)).toBe(false);
+
+  // Advance past the 3 s alarm duration -> siren ends when state clears self.sound to null.
+  await page.evaluate(() => window.testHook!.advance(185));
+  expect(await activeSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+
+  // Restart while siren is active -> lasting siren ends immediately and does not leak into the new run.
+  await restart(page);
+  await page.evaluate(() => window.testHook!.advance(33));
+  expect(
+    (await activeSounds(page)).some(
+      (entry) => entry.name === "siren" && entry.object === "beacon-1",
+    ),
+  ).toBe(true);
+
+  await restart(page);
+  expect(
+    (await activeSounds(page)).some((entry) => entry.name === "siren"),
+  ).toBe(false);
+
+  // Advance until siren starts again, then click Back to the list -> all lasting sounds stop.
+  await page.evaluate(() => window.testHook!.advance(33));
+  expect(
+    (await activeSounds(page)).some((entry) => entry.name === "siren"),
+  ).toBe(true);
+
+  await page.getByRole("button", { name: "Back to the list" }).click();
+  await expect(list).toBeVisible();
+  expect(await activeSounds(page)).toEqual([]);
+  expect(await startedSounds(page)).toEqual([]);
+});
+
+test.describe("when Object Code requests a missing sound", () => {
+  test.use({ allowConsoleErrors: true });
+
+  test("a missing one-shot or lasting sound stays silent, is logged, and leaves the Mission running", async ({
+    page,
+    consoleErrors,
+  }) => {
+    const missingSoundMission = makeCustomMission({
+      id: "44444444-4444-4444-8444-444444444444",
+      title: "Missing sounds",
+      goal: "Continue silently when sounds are missing.",
+      definitions: {
+        speaker: {
+          name: "Speaker",
+          parts: {},
+          builtIn: {},
+          properties: {},
+          actions: {},
+          code: [
+            "on(MISSION_STARTED, () => {",
+            '  self.playSound("no-such-click");',
+            '  self.sound = "no-such-siren";',
+            '  log("still-running");',
+            "});",
+          ],
+        },
+      },
+      objects: [
+        {
+          id: "android-1",
+          definition: "android",
+          position: { x: 0, y: 0, z: 0 },
+        },
+        {
+          id: "speaker-1",
+          definition: "speaker",
+          position: { x: 2, y: 0, z: 0 },
+        },
+      ],
+    });
+
+    await openMission(page, "/?paused", { mission: missingSoundMission });
+    await page.locator("canvas").click();
+    await page.evaluate(() => window.testHook!.advance(1));
+
+    // Neither missing sound started or became active.
+    expect(await startedSounds(page)).toEqual([]);
+    expect(await activeSounds(page)).toEqual([]);
+
+    // Both missing sounds were logged to the browser console and the Mission log.
+    expect(consoleErrors.some((msg) => msg.includes("no-such-click"))).toBe(
+      true,
+    );
+    expect(consoleErrors.some((msg) => msg.includes("no-such-siren"))).toBe(
+      true,
+    );
+    const logTexts = await page.evaluate(() =>
+      window.testHook!.log.map((entry) => entry.text),
+    );
+    expect(logTexts.some((text) => text.includes("no-such-click"))).toBe(true);
+    expect(logTexts.some((text) => text.includes("no-such-siren"))).toBe(true);
+    expect(logTexts).toContain("still-running");
+  });
+});
+
+test("self.playAnimation(clip) visibly plays a model clip on game time without waiting", async ({
+  page,
+}) => {
+  const animatedGlb = await createIdleOnlyModelGlb();
+  await page.route("**/supply-crate*.glb", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "model/gltf-binary",
+      body: animatedGlb,
+    }),
+  );
+
+  await page.setViewportSize({ width: 640, height: 480 });
+  const animMission = makeCustomMission({
+    id: "55555555-5555-4555-8555-555555555555",
+    title: "Clip decoration",
+    goal: "Watch the decorative clip play.",
+    definitions: {
+      prop: {
+        name: "Prop",
+        parts: {
+          body: {
+            position: { x: 0, y: 0, z: 0 },
+            rotation: 0,
+            model: "supply-crate",
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          '  self.playAnimation("idle");',
+          '  log("did-not-wait");',
+          "});",
+        ],
+      },
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 3 },
+        rotation: 180,
+        visible: false,
+      },
+      {
+        id: "prop-1",
+        definition: "prop",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: 0,
+      },
+    ],
+  });
+
+  await openMission(page, "/?paused", { mission: animMission, seed: 1 });
+  const beforeAnim = await readCanvasPixels(page);
+
+  // Step 1 triggers playAnimation("idle") and immediately logs without waiting.
+  await page.evaluate(() => window.testHook!.advance(1));
+  expect(
+    await page.evaluate(() =>
+      window.testHook!.log.some(
+        (e) => e.kind === "code" && e.text === "did-not-wait",
+      ),
+    ),
+  ).toBe(true);
+
+  // Halfway through the 1 s clip (30 steps later), the model visibly rotated.
+  await page.evaluate(() => window.testHook!.advance(30));
+  const midAnim = await readCanvasPixels(page);
+  expect(countDifferentPixels(beforeAnim.data, midAnim.data)).toBeGreaterThan(
+    20,
+  );
+
+  // While paused, the clip freezes cleanly.
+  await page.waitForTimeout(200);
+  expect(
+    countDifferentPixels(midAnim.data, (await readCanvasPixels(page)).data),
+  ).toBe(0);
+
+  // After the clip completes (35 more steps), it stops and restores the rest pose.
+  await page.evaluate(() => window.testHook!.advance(35));
+  const afterAnim = await readCanvasPixels(page);
+  expect(countDifferentPixels(beforeAnim.data, afterAnim.data)).toBe(0);
+});
+
+/** Builds a dark-base glowing fin extending along +Z (like a lamp lens whose base does not reflect cyan). */
+async function createBulbGlb(): Promise<Buffer> {
+  const document = new Document();
+  const buffer = document.createBuffer();
+  const positions = document
+    .createAccessor()
+    .setType("VEC3")
+    .setArray(
+      new Float32Array([
+        -0.4, 0.8, 0.2, 0.4, 0.8, 0.2, 0.4, 0.8, 1.6, -0.4, 0.8, 0.2, 0.4, 0.8,
+        1.6, -0.4, 0.8, 1.6,
+      ]),
+    )
+    .setBuffer(buffer);
+  const material = document
+    .createMaterial()
+    .setBaseColorFactor([0.05, 0.05, 0.05, 1])
+    .setMetallicFactor(0)
+    .setRoughnessFactor(0.9)
+    .setEmissiveFactor([0, 0.85, 0.85])
+    .setDoubleSided(true);
+  const primitive = document
+    .createPrimitive()
+    .setAttribute("POSITION", positions)
+    .setMaterial(material);
+  const mesh = document.createMesh("BulbMesh").addPrimitive(primitive);
+  const node = document.createNode("Bulb").setMesh(mesh);
+  document.createScene().addChild(node);
+  return Buffer.from(await new NodeIO().writeBinary(document));
+}
+
+function makeLitPartDefinition(
+  model: string | null,
+  y: number,
+  strength: number,
+  color: string,
+  range: number,
+) {
+  return {
+    name: "Lamp",
+    parts: {
+      bulb: {
+        position: { x: 0, y, z: 0 },
+        rotation: 0,
+        model,
+        shapes: [],
+        blocks: false,
+        blocksView: false,
+        walkable: false,
+        routesLeadThrough: false,
+        floorType: null,
+        light: { color, strength, range, flashing: false },
+      },
+    },
+    builtIn: {},
+    properties: {},
+    actions: {},
+    code: [],
+  };
+}
+
+test("when many Parts are lit at once, lights beyond the real PointLight pool still glow in their color", async ({
+  page,
+}) => {
+  const bulbGlb = await createBulbGlb();
+  await page.route("**/supply-crate*.glb", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "model/gltf-binary",
+      body: bulbGlb,
+    }),
+  );
+
+  await page.setViewportSize({ width: 640, height: 480 });
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+
+  // Place 10 lit Parts (exceeding the 8-PointLight pool): 8 strong blue ones fill the PointLight
+  // pool, while 2 weaker red ones sit outside the pool yet still glow red on their models.
+  const objects: Record<string, unknown>[] = [
+    {
+      id: "android-1",
+      definition: "android",
+      position: { x: 0, y: 0, z: 3 },
+      rotation: 180,
+      visible: false,
+    },
+  ];
+  for (let i = 0; i < 8; i++) {
+    objects.push({
+      id: `bright-${i}`,
+      definition: "brightLamp",
+      position: { x: -3.5 + i, y: 0, z: -2.5 },
+    });
+  }
+  objects.push(
+    { id: "dim-1", definition: "dimLamp", position: { x: -2, y: 0, z: 2 } },
+    { id: "dim-2", definition: "dimLamp", position: { x: 2, y: 0, z: 2 } },
+  );
+
+  const crowdedMission = makeCustomMission({
+    id: "66666666-6666-4666-8666-666666666666",
+    title: "Many lights",
+    goal: "Check glow beyond the real light pool.",
+    definitions: {
+      brightLamp: makeLitPartDefinition(null, 1.5, 4, "#0055ff", 4),
+      dimLamp: makeLitPartDefinition("supply-crate", 0, 1, "#ff1100", 4),
+    },
+    objects,
+  });
+
+  await openMission(page, "/?paused", { mission: crowdedMission, seed: 1 });
+  const frame = await readCanvasPixels(page);
+
+  // Even outside the 8-light PointLight pool, dim-2's glowing bulb shines red (not its default cyan).
+  const dimBulbSpot = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 2, y: 0.8, z: 2.9 }),
+  );
+  const dimBulbRgb = averageRgbNear(frame, dimBulbSpot, dpr, 10);
+  expect(dimBulbRgb.r).toBeGreaterThan(dimBulbRgb.b + 100);
+  expect(dimBulbRgb.r).toBeGreaterThan(dimBulbRgb.g + 70);
+
+  // Because dim-2 is outside the 8-light pool, the floor right next to it is not lit red.
+  const dimFloorSpot = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 3.3, y: 0, z: 2 }),
+  );
+  const dimFloorRgb = averageRgbNear(frame, dimFloorSpot, dpr, 12);
+  expect(dimFloorRgb.r).toBeLessThan(dimFloorRgb.b + 10);
+
+  // Meanwhile, bright-3 (inside the 8-light PointLight pool) visibly lights the floor around it blue.
+  const brightFloorSpot = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: -0.5, y: 0, z: -1.3 }),
+  );
+  const brightFloorRgb = averageRgbNear(frame, brightFloorSpot, dpr, 12);
+  expect(brightFloorRgb.b).toBeGreaterThan(brightFloorRgb.r + 40);
 });

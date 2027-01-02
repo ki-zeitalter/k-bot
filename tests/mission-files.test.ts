@@ -1231,6 +1231,7 @@ describe("writeMission", () => {
 
   test("reading and writing the repository Mission files produces identical text", () => {
     for (const file of [
+      "missions/alarm-beacon.json",
       "missions/automatic-door.json",
       "missions/station-yard.json",
     ]) {

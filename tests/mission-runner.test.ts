@@ -4841,3 +4841,66 @@ test("ended Routines and removed objects cannot change Part light or sound or em
   expect(step2.events).toEqual([]);
   expect(runner.state.objects.find((o) => o.id === "u-1")).toBeUndefined();
 });
+
+test("the built-in Alarm beacon Mission clicks, flashes, sounds the siren, and turns off in Node", async () => {
+  const raw = readFileSync(
+    new URL("../missions/alarm-beacon.json", import.meta.url),
+    "utf8",
+  );
+  const parsed = readMission(raw);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+
+  const runner = await startRunner(parsed.mission, 1);
+  const switchLight = () =>
+    runner.state.objects.find((o) => o.id === "switch-1")!.parts["body"]!.light;
+  const beacon = () => runner.state.objects.find((o) => o.id === "beacon-1")!;
+
+  expect(switchLight()).toBeNull();
+  expect(beacon().parts["lamp"]!.light).toBeNull();
+  expect(beacon().sound).toBeNull();
+
+  // Step 1 starts wait(0.5) (30 steps); step 31 resumes and clicks + lights switch + sends "alarm".
+  const allEvents = [];
+  for (let i = 0; i < 31; i++) {
+    allEvents.push(...runner.step(IDLE).events);
+  }
+  expect(allEvents).toEqual([
+    {
+      type: "sound",
+      object: "switch-1",
+      asset: "click",
+      position: { x: -2.2, y: 0, z: -1.5 },
+    },
+  ]);
+  expect(switchLight()).toEqual({
+    color: "#33ff88",
+    strength: 1.5,
+    range: 4,
+    flashing: false,
+  });
+  expect(beacon().sound).toBeNull();
+
+  // Step 32 delivers "alarm" to beacon-1 -> flashing red light and lasting "siren" sound.
+  runner.step(IDLE);
+  expect(beacon().parts["lamp"]!.light).toEqual({
+    color: "#ff2200",
+    strength: 2.5,
+    range: 7,
+    flashing: true,
+  });
+  expect(beacon().sound).toBe("siren");
+
+  // 0.3 s later (18 steps + 1 resume), the switch light turns off while the beacon stays active.
+  advance(runner, 20, IDLE);
+  expect(switchLight()).toBeNull();
+  expect(beacon().sound).toBe("siren");
+
+  // 3 s after step 32 (180 steps + 1 resume), the beacon light and siren both switch off.
+  advance(runner, 165, IDLE);
+  expect(beacon().parts["lamp"]!.light).toBeNull();
+  expect(beacon().sound).toBeNull();
+  expect(
+    runner.log.filter((e) => e.kind === "code").map((e) => e.text),
+  ).toEqual(["Switch clicked", "Alarm started", "Alarm stopped"]);
+});
