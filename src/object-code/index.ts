@@ -23,7 +23,8 @@ import {
   type PartLight,
   type Waiter,
 } from "../simulation/index.ts";
-import { SANDBOX_BOOTSTRAP } from "./sandbox-bootstrap.ts";
+import { GUEST_RUNTIME } from "./guest-runtime.ts";
+import { VM_HARDENING } from "./vm-hardening.ts";
 
 /** Starting memory limit for the whole Mission interpreter (ADR 0013 / Spec: Game core). */
 const MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
@@ -448,32 +449,41 @@ export async function createObjectCodeRunner(
 
   let bridge: JSValueHandle;
   {
-    const bootstrapFn = vm.evalCode(SANDBOX_BOOTSTRAP, "<bootstrap>");
+    const hardenFn = vm.evalCode(VM_HARDENING, "<vm-hardening>");
     const hostObj = createHostBridgeObject(
       vm,
       requireHost,
       getFilename,
       chargeWork,
     );
-    const eventConstants = vm.hostToHandle({
-      MISSION_STARTED,
-      ACTION_PERFORMED,
-      ACTION_REFUSED,
-    });
-    const reservedEvents = vm.hostToHandle([...PREDEFINED_OBJECT_EVENTS]);
+    let sandbox: JSValueHandle | undefined;
+    let runtimeFn: JSValueHandle | undefined;
+    let eventConstants: JSValueHandle | undefined;
+    let reservedEvents: JSValueHandle | undefined;
     try {
+      sandbox = vm.callFunction(hardenFn, vm.undefined, hostObj);
+      runtimeFn = vm.evalCode(GUEST_RUNTIME, "<guest-runtime>");
+      eventConstants = vm.hostToHandle({
+        MISSION_STARTED,
+        ACTION_PERFORMED,
+        ACTION_REFUSED,
+      });
+      reservedEvents = vm.hostToHandle([...PREDEFINED_OBJECT_EVENTS]);
       bridge = vm.callFunction(
-        bootstrapFn,
+        runtimeFn,
         vm.undefined,
         hostObj,
+        sandbox,
         eventConstants,
         reservedEvents,
       );
     } finally {
-      reservedEvents.dispose();
-      eventConstants.dispose();
+      reservedEvents?.dispose();
+      eventConstants?.dispose();
+      runtimeFn?.dispose();
+      sandbox?.dispose();
       hostObj.dispose();
-      bootstrapFn.dispose();
+      hardenFn.dispose();
     }
   }
 
