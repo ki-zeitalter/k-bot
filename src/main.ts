@@ -136,7 +136,7 @@ function advance(steps: number) {
   for (let i = 0; i < steps; i++) {
     events.push(...stepOnce());
   }
-  rendering.draw(runner.state);
+  rendering.draw(runner.state, undefined, events);
   sound.update(runner.state, events);
   syncOutcomeView();
 }
@@ -176,6 +176,7 @@ function frame(now: number) {
     !finished && previousState
       ? { previous: previousState, alpha: clock.fraction }
       : undefined,
+    events,
   );
   sound.update(runner.state, events);
   if (finished) syncOutcomeView();
