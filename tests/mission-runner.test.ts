@@ -3581,11 +3581,31 @@ test("mistakes at the start, in a handler, in an action and in a Routine are log
       },
     },
     extraObjects: [
-      { id: "start-1", definition: "startFault", position: { x: 0, y: 0, z: 0 } },
-      { id: "start-2", definition: "startFault", position: { x: 1, y: 0, z: 0 } },
-      { id: "hdl-1", definition: "handlerFault", position: { x: 2, y: 0, z: 0 } },
-      { id: "act-1", definition: "actionFault", position: { x: 3, y: 0, z: 0 } },
-      { id: "rtn-1", definition: "routineFault", position: { x: 4, y: 0, z: 0 } },
+      {
+        id: "start-1",
+        definition: "startFault",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      {
+        id: "start-2",
+        definition: "startFault",
+        position: { x: 1, y: 0, z: 0 },
+      },
+      {
+        id: "hdl-1",
+        definition: "handlerFault",
+        position: { x: 2, y: 0, z: 0 },
+      },
+      {
+        id: "act-1",
+        definition: "actionFault",
+        position: { x: 3, y: 0, z: 0 },
+      },
+      {
+        id: "rtn-1",
+        definition: "routineFault",
+        position: { x: 4, y: 0, z: 0 },
+      },
       { id: "bys-1", definition: "bystander", position: { x: 5, y: 0, z: 0 } },
     ],
   });
@@ -3754,14 +3774,26 @@ test("actions are refused when an object is switched off at start, in a Routine,
       ]),
     },
     extraObjects: [
-      { id: "init-bad", definition: "initLooper", position: { x: 0, y: 0, z: 0 } },
-      { id: "init-ok", definition: "initLooper", position: { x: 1, y: 0, z: 0 } },
+      {
+        id: "init-bad",
+        definition: "initLooper",
+        position: { x: 0, y: 0, z: 0 },
+      },
+      {
+        id: "init-ok",
+        definition: "initLooper",
+        position: { x: 1, y: 0, z: 0 },
+      },
       {
         id: "rtn-bad",
         definition: "routineLooper",
         position: { x: 2, y: 0, z: 0 },
       },
-      { id: "oom-act", definition: "oomAction", position: { x: 3, y: 0, z: 0 } },
+      {
+        id: "oom-act",
+        definition: "oomAction",
+        position: { x: 3, y: 0, z: 0 },
+      },
       { id: "obs-1", definition: "observer", position: { x: 4, y: 0, z: 0 } },
     ],
   });
@@ -3804,7 +3836,9 @@ test("actions are refused when an object is switched off at start, in a Routine,
   expect(codeLogs).toContainEqual(["obs-1", "ref init-bad use"]);
   expect(codeLogs).toContainEqual(["obs-1", "ref rtn-bad use"]);
   expect(
-    codeLogs.filter(([obj, text]) => obj === "obs-1" && text === "ref oom-act use"),
+    codeLogs.filter(
+      ([obj, text]) => obj === "obs-1" && text === "ref oom-act use",
+    ),
   ).toHaveLength(2);
 });
 
@@ -3900,7 +3934,10 @@ test("uncaught attempts to change disallowed own or other object fields, built-i
   const codeLogs = runner.log
     .filter((e) => e.kind === "code")
     .map((e): readonly [string | undefined, string] => [e.object, e.text]);
-  expect(codeLogs).toContainEqual(["med-1", "net-and-escape true true true false"]);
+  expect(codeLogs).toContainEqual([
+    "med-1",
+    "net-and-escape true true true false",
+  ]);
   expect(codeLogs).toContainEqual(["tgt-1", "target-intact original true 0 2"]);
 });
 
@@ -3933,7 +3970,11 @@ test("with the same start value and inputs, interrupt and memory limits strike a
     },
     extraObjects: [
       { id: "loop-1", definition: "loopLimit", position: { x: 0, y: 0, z: 0 } },
-      { id: "mem-1", definition: "memoryLimit", position: { x: 1, y: 0, z: 0 } },
+      {
+        id: "mem-1",
+        definition: "memoryLimit",
+        position: { x: 1, y: 0, z: 0 },
+      },
     ],
   });
 
