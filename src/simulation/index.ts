@@ -1,8 +1,11 @@
 import {
-  ANDROID_DEFINITION_ID,
+  createAndroidMovement,
+  type AndroidState,
+  type LandingEvent,
+} from "./android.ts";
+import {
   definitionFor,
   type Bounds,
-  type Direction,
   type LogEntry,
   type Mission,
   type ObjectInstance,
@@ -29,6 +32,11 @@ import {
 import { createRandom } from "./random.ts";
 import { STEPS_PER_SECOND } from "./step-clock.ts";
 
+export {
+  type AndroidState,
+  type LandingEvent,
+  type Movement,
+} from "./android.ts";
 export {
   ANDROID_DEFINITION,
   ANDROID_DEFINITION_ID,
@@ -87,15 +95,8 @@ export {
   type StepClock,
 } from "./step-clock.ts";
 
-/** Meters per second; 1 unit is 1 m. */
-const SPEED = 2;
-const RUN_SPEED = 5;
-const JUMP_HEIGHT = 1.5;
-const JUMP_STEPS = Math.round(0.6 * STEPS_PER_SECOND);
 /** Maximum Object Events and Object Action calls one Object Instance may enqueue in a single Simulation Step (ADR 0012). */
 const MAX_QUEUE_ITEMS_PER_OBJECT_PER_STEP = 100;
-
-export type Movement = "standing" | "walking" | "running";
 
 export interface PartState {
   readonly name: string;
@@ -120,17 +121,6 @@ export interface ObjectState {
   readonly parts: Readonly<Record<string, PartState>>;
   readonly properties: Readonly<Record<string, PropertyValue>>;
   readonly available: Readonly<Record<string, boolean>>;
-}
-
-export interface AndroidState {
-  readonly id: string;
-  readonly position: Position;
-  /** Direction on the ground that the android faces. */
-  readonly facing: Direction;
-  /** Whether the android is standing, walking or running on the current Simulation Step. */
-  readonly movement: Movement;
-  /** Horizontal distance moved in meters since start. */
-  readonly distance: number;
 }
 
 export type MissionOutcome =
@@ -160,11 +150,6 @@ export interface SimulationState {
   readonly removedObjects: readonly ObjectState[];
   readonly nextWaitId: number;
   readonly nextRoutineId: number;
-}
-
-export interface LandingEvent {
-  readonly type: "landing";
-  readonly position: Position;
 }
 
 export interface SoundEvent {
@@ -221,35 +206,6 @@ interface ListenerRegistration {
   readonly selfOnly: boolean;
 }
 
-function cleanZero(value: number): number {
-  return Math.abs(value) < 1e-12 ? 0 : value + 0;
-}
-
-/** Rotation 0° faces +Z, 90° faces +X. */
-function facingFromDegrees(degrees: number): Direction {
-  const radians = (degrees * Math.PI) / 180;
-  return {
-    x: cleanZero(Math.sin(radians)),
-    z: cleanZero(Math.cos(radians)),
-  };
-}
-
-function degreesFromFacing(facing: Direction): number {
-  return cleanZero((Math.atan2(facing.x, facing.z) * 180) / Math.PI);
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-function clampToBounds(position: Position, bounds: Bounds): Position {
-  return {
-    x: clamp(position.x, bounds.minX, bounds.maxX),
-    y: position.y,
-    z: clamp(position.z, bounds.minZ, bounds.maxZ),
-  };
-}
-
 function stepsForSeconds(seconds: number): number {
   return Math.max(1, Math.round(seconds * STEPS_PER_SECOND));
 }
@@ -302,37 +258,27 @@ function buildObjectState(
   };
 }
 
-function initialBaseState(mission: Mission): {
+function initialBaseState(
+  mission: Mission,
+  androidId: string,
+  androidPosition: Position,
+): {
   objects: ObjectState[];
-  android: AndroidState;
   androidIndex: number;
   objectIndexById: Map<string, number>;
   definitionById: Map<string, string>;
 } {
-  const androidIndex = mission.objects.findIndex(
-    (obj) => obj.definition === ANDROID_DEFINITION_ID,
-  );
-  if (androidIndex < 0) {
-    throw new Error(
-      `Mission "${mission.id}" has no "${ANDROID_DEFINITION_ID}" instance`,
-    );
-  }
-  const androidInstance = mission.objects[androidIndex]!;
-  const androidPosition = clampToBounds(
-    { x: androidInstance.position.x, y: 0, z: androidInstance.position.z },
-    mission.bounds,
-  );
-  const facing = facingFromDegrees(androidInstance.rotation);
-
+  let androidIndex = -1;
   const objectIndexById = new Map<string, number>();
   const definitionById = new Map<string, string>();
   const objects = mission.objects.map((instance, index) => {
     objectIndexById.set(instance.id, index);
     definitionById.set(instance.id, instance.definition);
+    if (instance.id === androidId) androidIndex = index;
     return buildObjectState(
       mission,
       instance,
-      index === androidIndex ? androidPosition : undefined,
+      instance.id === androidId ? androidPosition : undefined,
     );
   });
 
@@ -341,13 +287,6 @@ function initialBaseState(mission: Mission): {
     objectIndexById,
     definitionById,
     objects,
-    android: {
-      id: androidInstance.id,
-      position: androidPosition,
-      facing,
-      movement: "standing",
-      distance: 0,
-    },
   };
 }
 
@@ -408,16 +347,19 @@ export function createSimulation(
   codeRunner?: ObjectCodeRunner,
 ): Simulation {
   const random = createRandom(seed);
-  const base = initialBaseState(mission);
+  const android = createAndroidMovement(mission);
+  const base = initialBaseState(
+    mission,
+    android.state.id,
+    android.state.position,
+  );
   const { objectIndexById, definitionById } = base;
   let androidIndex = base.androidIndex;
   const objectOrder = mission.objects.map((instance) => instance.id);
 
   let currentObjects: ObjectState[] = base.objects;
-  let currentAndroid: AndroidState = base.android;
   let outcome: MissionOutcome = { status: "running" };
   let stepNumber = 0;
-  let jumpStep = 0;
 
   let queue: QueueItem[] = [];
   let processingQueue: QueueItem[] = [];
@@ -490,7 +432,7 @@ export function createSimulation(
     for (let i = 0; i < currentObjects.length; i++) {
       const obj = currentObjects[i]!;
       objectIndexById.set(obj.id, i);
-      if (obj.id === currentAndroid.id) androidIndex = i;
+      if (obj.id === android.state.id) androidIndex = i;
     }
   }
 
@@ -840,7 +782,7 @@ export function createSimulation(
     },
 
     removeObject(objectId) {
-      if (isInactiveObject(objectId) || objectId === currentAndroid.id) return;
+      if (isInactiveObject(objectId) || objectId === android.state.id) return;
       const index = objectIndexById.get(objectId);
       if (index === undefined) return;
       removedObjects.set(objectId, currentObjects[index]!);
@@ -902,7 +844,7 @@ export function createSimulation(
       step: stepNumber,
       bounds: { ...mission.bounds },
       outcome,
-      android: currentAndroid,
+      android: android.state,
       objects: currentObjects,
       randomState: random.state,
       queue: cloneQueue(queue),
@@ -1141,64 +1083,6 @@ export function createSimulation(
     waits = nextWaits;
   }
 
-  function stepAndroidPhase(input: SimulationInput): SimulationEvent[] {
-    const speed = input.run ? RUN_SPEED : SPEED;
-    // An input longer than 1, such as a diagonal one, must not make the android faster.
-    const stepDistance =
-      speed / STEPS_PER_SECOND / Math.max(1, Math.hypot(input.x, input.z));
-    if (input.jump && jumpStep === 0) jumpStep = 1;
-    let y = 0;
-    let landed = false;
-    if (jumpStep > 0) {
-      // Constant-gravity parabola from 0 back to 0 in JUMP_STEPS, peaking at JUMP_HEIGHT.
-      const progress = jumpStep / JUMP_STEPS;
-      y = 4 * JUMP_HEIGHT * progress * (1 - progress);
-      if (jumpStep < JUMP_STEPS) {
-        jumpStep += 1;
-      } else {
-        jumpStep = 0;
-        landed = true;
-      }
-    }
-
-    const prevAndroid = currentAndroid;
-    const x = clamp(
-      prevAndroid.position.x + input.x * stepDistance,
-      mission.bounds.minX,
-      mission.bounds.maxX,
-    );
-    const z = clamp(
-      prevAndroid.position.z + input.z * stepDistance,
-      mission.bounds.minZ,
-      mission.bounds.maxZ,
-    );
-    const { facing, movement, moved } = stepMovement(
-      x - prevAndroid.position.x,
-      z - prevAndroid.position.z,
-      input.run,
-      prevAndroid.facing,
-    );
-    const position: Position = { x, y, z };
-    currentAndroid = {
-      id: prevAndroid.id,
-      position,
-      facing,
-      movement,
-      distance: prevAndroid.distance + moved,
-    };
-
-    const objects = currentObjects.slice();
-    const prevAndroidObject = objects[androidIndex]!;
-    objects[androidIndex] = {
-      ...prevAndroidObject,
-      position,
-      rotation: degreesFromFacing(facing),
-    };
-    currentObjects = objects;
-
-    return landed ? [{ type: "landing", position }] : [];
-  }
-
   // Run each instance's definition code once before "mission started".
   codeRunner?.initialize(mission, host);
   queue.push({
@@ -1249,8 +1133,16 @@ export function createSimulation(
       processMovementsAndWaitsPhase();
 
       // 4. The android.
-      const androidEvents = stepAndroidPhase(input);
-      if (androidEvents.length > 0) stepEvents.push(...androidEvents);
+      const androidStep = android.step(input);
+      const objects = currentObjects.slice();
+      const prevAndroidObject = objects[androidIndex]!;
+      objects[androidIndex] = {
+        ...prevAndroidObject,
+        position: androidStep.state.position,
+        rotation: androidStep.rotation,
+      };
+      currentObjects = objects;
+      if (androidStep.events.length > 0) stepEvents.push(...androidStep.events);
 
       const events = stepEvents;
       const stepLog = activeLog;
@@ -1262,22 +1154,5 @@ export function createSimulation(
     dispose() {
       codeRunner?.dispose();
     },
-  };
-}
-
-function stepMovement(
-  dx: number,
-  dz: number,
-  run: boolean,
-  previousFacing: Direction,
-): { facing: Direction; movement: Movement; moved: number } {
-  const moved = Math.hypot(dx, dz);
-  if (moved === 0) {
-    return { facing: previousFacing, movement: "standing", moved: 0 };
-  }
-  return {
-    facing: { x: dx / moved + 0, z: dz / moved + 0 },
-    movement: run ? "running" : "walking",
-    moved,
   };
 }
