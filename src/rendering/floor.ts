@@ -8,6 +8,7 @@ import {
 } from "three";
 import {
   FLOOR_TYPES,
+  isTileInBounds,
   resolveFloorType,
   type Bounds,
   type FloorType,
@@ -130,14 +131,7 @@ export function createMissionFloor(
   const rotGrid = new Uint8Array(totalTiles);
 
   for (const tile of floor.tiles) {
-    if (
-      tile.x < bounds.minX ||
-      tile.x >= bounds.maxX ||
-      tile.z < bounds.minZ ||
-      tile.z >= bounds.maxZ
-    ) {
-      continue;
-    }
+    if (!isTileInBounds(tile, bounds)) continue;
     const resolved = resolveFloorType(tile.type, floor.type);
     const resolvedIndex = FLOOR_TYPE_INDEX.get(resolved.id) ?? baseIndex;
     const cellIndex = (tile.z - bounds.minZ) * width + (tile.x - bounds.minX);

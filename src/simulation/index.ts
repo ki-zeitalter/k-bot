@@ -39,7 +39,7 @@ export {
   FLOOR_TYPES,
   KNOWN_FLOOR_TYPES,
   definitionFor,
-  floorTypeById,
+  isTileInBounds,
   resolveFloorType,
   type ActionDeclaration,
   type AmbientLightSpec,

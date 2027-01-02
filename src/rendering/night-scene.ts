@@ -32,6 +32,14 @@ const LAND_SIZE = 140;
 const DEFAULT_GROUND_COLOR = 0x1a1410;
 const DEFAULT_ENVIRONMENT_INTENSITY = 0.16;
 
+function linearLuminance(color: Color): number {
+  return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+}
+
+const DEFAULT_SURROUNDINGS_LUMINANCE = linearLuminance(
+  new Color(DEFAULT_MISSION_LIGHT.surroundings.color),
+);
+
 const LAMP_HEIGHT = 4.2;
 const LAMP_PLACES = [
   { x: -3.2, z: 4 },
@@ -78,9 +86,9 @@ export function createMissionLighting(scene: Scene): MissionLighting {
     DEFAULT_GROUND_COLOR,
     DEFAULT_MISSION_LIGHT.surroundings.strength,
   );
-  const moon = createMoon();
+  const mainLight = createMainLight();
   scene.environmentIntensity = DEFAULT_ENVIRONMENT_INTENSITY;
-  scene.add(hemisphere, moon, moon.target);
+  scene.add(hemisphere, mainLight, mainLight.target);
 
   let currentBounds: Bounds = { minX: -10, minZ: -10, maxX: 10, maxZ: 10 };
   let currentLight: MissionLight = DEFAULT_MISSION_LIGHT;
@@ -91,18 +99,18 @@ export function createMissionLighting(scene: Scene): MissionLighting {
     const depth = currentBounds.maxZ - currentBounds.minZ;
     const centerX = (currentBounds.minX + currentBounds.maxX) / 2;
     const centerZ = (currentBounds.minZ + currentBounds.maxZ) / 2;
-    const shadowExtent = Math.max(18, width / 2 + 4, depth / 2 + 4);
+    const shadowExtent = Math.max(18, Math.hypot(width / 2, depth / 2) + 4);
     const dir = normalizeDirection(currentLight.main.direction);
     const lightDistance = Math.max(24, shadowExtent * 1.5);
 
-    moon.position.set(
+    mainLight.position.set(
       centerX - dir.x * lightDistance,
       -dir.y * lightDistance,
       centerZ - dir.z * lightDistance,
     );
-    moon.target.position.set(centerX, 0, centerZ);
-    moon.target.updateMatrixWorld();
-    Object.assign(moon.shadow.camera, {
+    mainLight.target.position.set(centerX, 0, centerZ);
+    mainLight.target.updateMatrixWorld();
+    Object.assign(mainLight.shadow.camera, {
       left: -shadowExtent,
       right: shadowExtent,
       top: shadowExtent,
@@ -110,7 +118,7 @@ export function createMissionLighting(scene: Scene): MissionLighting {
       near: 1,
       far: lightDistance + shadowExtent * 2 + 30,
     });
-    moon.shadow.camera.updateProjectionMatrix();
+    mainLight.shadow.camera.updateProjectionMatrix();
   }
 
   return {
@@ -133,24 +141,29 @@ export function createMissionLighting(scene: Scene): MissionLighting {
       }
       hemisphere.intensity = light.surroundings.strength;
 
-      const defaultSurroundingsStrength =
+      const colorFactor =
+        DEFAULT_SURROUNDINGS_LUMINANCE > 0
+          ? linearLuminance(hemisphere.color) / DEFAULT_SURROUNDINGS_LUMINANCE
+          : 1;
+      const strengthFactor =
+        light.surroundings.strength /
         DEFAULT_MISSION_LIGHT.surroundings.strength;
       scene.environmentIntensity =
         DEFAULT_ENVIRONMENT_INTENSITY *
-        Math.min(2, light.surroundings.strength / defaultSurroundingsStrength);
+        Math.min(2, strengthFactor * colorFactor);
 
-      moon.color.set(light.main.color);
-      moon.intensity = light.main.strength;
+      mainLight.color.set(light.main.color);
+      mainLight.intensity = light.main.strength;
       updateDirectionalTransform();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       hemisphere.dispose();
-      moon.dispose();
+      mainLight.dispose();
       hemisphere.removeFromParent();
-      moon.removeFromParent();
-      moon.target.removeFromParent();
+      mainLight.removeFromParent();
+      mainLight.target.removeFromParent();
     },
   };
 }
@@ -242,19 +255,19 @@ export function createNightScene(
   };
 }
 
-function createMoon(): DirectionalLight {
-  const moon = new DirectionalLight(
+function createMainLight(): DirectionalLight {
+  const mainLight = new DirectionalLight(
     DEFAULT_MISSION_LIGHT.main.color,
     DEFAULT_MISSION_LIGHT.main.strength,
   );
   const { direction } = DEFAULT_MISSION_LIGHT.main;
-  moon.position.set(-direction.x, -direction.y, -direction.z);
-  moon.castShadow = true;
-  moon.shadow.mapSize.set(2048, 2048);
-  moon.shadow.bias = -0.0005;
-  moon.shadow.normalBias = 0.03;
+  mainLight.position.set(-direction.x, -direction.y, -direction.z);
+  mainLight.castShadow = true;
+  mainLight.shadow.mapSize.set(2048, 2048);
+  mainLight.shadow.bias = -0.0005;
+  mainLight.shadow.normalBias = 0.03;
   // The area with shadows, which covers the whole ground.
-  Object.assign(moon.shadow.camera, {
+  Object.assign(mainLight.shadow.camera, {
     left: -18,
     right: 18,
     top: 18,
@@ -262,7 +275,7 @@ function createMoon(): DirectionalLight {
     near: 1,
     far: 70,
   });
-  return moon;
+  return mainLight;
 }
 
 function createFloor(

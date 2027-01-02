@@ -95,39 +95,90 @@ export async function loadModel(
   );
 }
 
+async function loadCatalogAssets<T>(
+  names: Iterable<string>,
+  catalog: ReadonlyMap<string, AssetEntry>,
+  expectedKind: AssetEntry["kind"],
+  label: string,
+  load: (
+    url: string,
+    name: string,
+    onError: (message: string) => void,
+  ) => Promise<T | undefined>,
+  disposeLoaded: (loaded: ReadonlyMap<string, T>) => void,
+): Promise<{
+  readonly loaded: ReadonlyMap<string, T>;
+  readonly log: readonly LogEntry[];
+  readonly dispose: () => void;
+}> {
+  const uniqueNames = [...new Set(names)];
+  const loaded = new Map<string, T>();
+  const log: LogEntry[] = [];
+  await Promise.all(
+    uniqueNames.map(async (name) => {
+      const asset = catalog.get(name);
+      if (asset?.kind !== expectedKind) {
+        const message = `Failed to load ${label} "${name}": not found in asset catalog`;
+        console.error(message);
+        log.push({ step: 0, kind: "error", text: message });
+        return;
+      }
+      const value = await load(asset.url, name, (message) => {
+        log.push({ step: 0, kind: "error", text: message });
+      });
+      if (value !== undefined) loaded.set(name, value);
+    }),
+  );
+
+  let disposed = false;
+  return {
+    loaded,
+    log,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      disposeLoaded(loaded);
+    },
+  };
+}
+
 /** Loads only the model Assets used by a Mission from the Asset catalog. */
 export async function loadMissionModels(
   names: Iterable<string>,
   catalog: ReadonlyMap<string, AssetEntry>,
 ): Promise<LoadedMissionModels> {
-  const uniqueNames = [...new Set(names)];
-  const models = new Map<string, LoadedModel>();
-  const log: LogEntry[] = [];
-  await Promise.all(
-    uniqueNames.map(async (name) => {
-      const asset = catalog.get(name);
-      if (asset?.kind !== "model") {
-        const message = `Failed to load model "${name}": not found in asset catalog`;
-        console.error(message);
-        log.push({ step: 0, kind: "error", text: message });
-        return;
-      }
-      const model = await tryLoadModel(asset.url, name, (message) => {
-        log.push({ step: 0, kind: "error", text: message });
-      });
-      if (model) models.set(name, model);
-    }),
-  );
-  let disposed = false;
-  return {
-    models,
-    log,
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      disposeObjectGraph([...models.values()].map((loaded) => loaded.object));
+  const { loaded, log, dispose } = await loadCatalogAssets(
+    names,
+    catalog,
+    "model",
+    "model",
+    tryLoadModel,
+    (models) => {
+      disposeObjectGraph([...models.values()].map((entry) => entry.object));
     },
-  };
+  );
+  return { models: loaded, log, dispose };
+}
+
+async function tryLoadTexture(
+  loader: TextureLoader,
+  url: string,
+  name: string,
+  onError: (message: string) => void,
+): Promise<Texture | undefined> {
+  try {
+    const texture = await loader.loadAsync(url);
+    texture.colorSpace = SRGBColorSpace;
+    texture.wrapS = ClampToEdgeWrapping;
+    texture.wrapT = ClampToEdgeWrapping;
+    texture.anisotropy = 4;
+    return texture;
+  } catch (error) {
+    const message = `Failed to load texture "${name}" from ${url}`;
+    console.error(`${message}:`, error);
+    onError(message);
+    return undefined;
+  }
 }
 
 /** Loads only the image/texture Assets used by a Mission from the Asset catalog. */
@@ -135,45 +186,16 @@ export async function loadMissionTextures(
   names: Iterable<string>,
   catalog: ReadonlyMap<string, AssetEntry>,
 ): Promise<LoadedMissionTextures> {
-  const uniqueNames = [...new Set(names)];
-  const textures = new Map<string, Texture>();
-  const log: LogEntry[] = [];
   const loader = new TextureLoader();
-
-  await Promise.all(
-    uniqueNames.map(async (name) => {
-      const asset = catalog.get(name);
-      if (asset?.kind !== "image") {
-        const message = `Failed to load texture "${name}": not found in asset catalog`;
-        console.error(message);
-        log.push({ step: 0, kind: "error", text: message });
-        return;
-      }
-      try {
-        const texture = await loader.loadAsync(asset.url);
-        texture.colorSpace = SRGBColorSpace;
-        texture.wrapS = ClampToEdgeWrapping;
-        texture.wrapT = ClampToEdgeWrapping;
-        texture.anisotropy = 4;
-        textures.set(name, texture);
-      } catch (error) {
-        const message = `Failed to load texture "${name}" from ${asset.url}`;
-        console.error(`${message}:`, error);
-        log.push({ step: 0, kind: "error", text: message });
-      }
-    }),
-  );
-
-  let disposed = false;
-  return {
-    textures,
-    log,
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      for (const texture of textures.values()) {
-        texture.dispose();
-      }
+  const { loaded, log, dispose } = await loadCatalogAssets(
+    names,
+    catalog,
+    "image",
+    "texture",
+    (url, name, onError) => tryLoadTexture(loader, url, name, onError),
+    (textures) => {
+      for (const texture of textures.values()) texture.dispose();
     },
-  };
+  );
+  return { textures: loaded, log, dispose };
 }

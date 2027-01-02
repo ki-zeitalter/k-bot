@@ -2,6 +2,7 @@ import type { AssetKind } from "../asset-catalog/types.ts";
 import {
   DEFAULT_MISSION_LIGHT,
   definitionFor,
+  isTileInBounds,
   KNOWN_FLOOR_TYPES,
   resolveFloorType,
   type AmbientLightSpec,
@@ -457,40 +458,42 @@ function extractStringLiterals(source: string): string[] {
 
 type AssetCatalogLookup = ReadonlyMap<string, { readonly kind: AssetKind }>;
 
+interface MutableUsedAssets {
+  readonly models: Set<string>;
+  readonly sounds: Set<string>;
+  readonly textures: Set<string>;
+}
+
 function addKnownAsset(
   name: string,
   catalog: AssetCatalogLookup,
-  models: Set<string>,
-  sounds: Set<string>,
-  textures: Set<string>,
+  used: MutableUsedAssets,
 ): void {
   const entry = catalog.get(name);
-  if (entry?.kind === "model") models.add(name);
-  else if (entry?.kind === "sound") sounds.add(name);
-  else if (entry?.kind === "image") textures.add(name);
+  if (entry?.kind === "model") used.models.add(name);
+  else if (entry?.kind === "sound") used.sounds.add(name);
+  else if (entry?.kind === "image") used.textures.add(name);
 }
 
 function collectDefinitionAssets(
   def: NonNullable<ReturnType<typeof definitionFor>>,
   knownAssets: AssetCatalogLookup | undefined,
-  models: Set<string>,
-  sounds: Set<string>,
-  textures: Set<string>,
+  used: MutableUsedAssets,
 ): void {
   for (const part of Object.values(def.parts)) {
-    if (part.model) models.add(part.model);
+    if (part.model) used.models.add(part.model);
   }
   if (!knownAssets) return;
   for (const action of Object.values(def.actions)) {
     for (const decl of Object.values(action.values)) {
       if (decl.type === "asset" && decl.default) {
-        addKnownAsset(decl.default, knownAssets, models, sounds, textures);
+        addKnownAsset(decl.default, knownAssets, used);
       }
     }
   }
   if (def.code.length > 0) {
     for (const literal of extractStringLiterals(def.code.join("\n"))) {
-      addKnownAsset(literal, knownAssets, models, sounds, textures);
+      addKnownAsset(literal, knownAssets, used);
     }
   }
 }
@@ -498,9 +501,7 @@ function collectDefinitionAssets(
 function collectInstancePropertyAssets(
   mission: Mission,
   knownAssets: AssetCatalogLookup,
-  models: Set<string>,
-  sounds: Set<string>,
-  textures: Set<string>,
+  used: MutableUsedAssets,
 ): void {
   for (const instance of mission.objects) {
     const def = definitionFor(mission, instance.definition);
@@ -509,7 +510,7 @@ function collectInstancePropertyAssets(
       if (decl.type !== "asset") continue;
       const value = instance.properties[propName];
       if (typeof value === "string" && value.length > 0) {
-        addKnownAsset(value, knownAssets, models, sounds, textures);
+        addKnownAsset(value, knownAssets, used);
       }
     }
   }
@@ -517,17 +518,24 @@ function collectInstancePropertyAssets(
 
 function collectFloorTextures(mission: Mission, textures: Set<string>): void {
   const { bounds, floor } = mission;
-  textures.add(resolveFloorType(floor.type).texture);
+  const totalTiles =
+    Math.max(0, bounds.maxX - bounds.minX) *
+    Math.max(0, bounds.maxZ - bounds.minZ);
+  if (totalTiles === 0) return;
+
+  const overrides = new Map<string, string>();
   for (const tile of floor.tiles) {
-    if (
-      tile.x < bounds.minX ||
-      tile.x >= bounds.maxX ||
-      tile.z < bounds.minZ ||
-      tile.z >= bounds.maxZ
-    ) {
-      continue;
-    }
-    textures.add(resolveFloorType(tile.type, floor.type).texture);
+    if (!isTileInBounds(tile, bounds)) continue;
+    overrides.set(
+      `${tile.x},${tile.z}`,
+      resolveFloorType(tile.type, floor.type).texture,
+    );
+  }
+  if (overrides.size < totalTiles) {
+    textures.add(resolveFloorType(floor.type).texture);
+  }
+  for (const texture of overrides.values()) {
+    textures.add(texture);
   }
 }
 
@@ -536,30 +544,25 @@ export function collectUsedAssets(
   mission: Mission,
   knownAssets?: AssetCatalogLookup,
 ): UsedAssets {
-  const models = new Set<string>();
-  const sounds = new Set<string>(["landing"]);
-  const textures = new Set<string>();
+  const used: MutableUsedAssets = {
+    models: new Set<string>(),
+    sounds: new Set<string>(["landing"]),
+    textures: new Set<string>(),
+  };
 
-  if (mission.backgroundSound) sounds.add(mission.backgroundSound);
-  collectFloorTextures(mission, textures);
+  if (mission.backgroundSound) used.sounds.add(mission.backgroundSound);
+  collectFloorTextures(mission, used.textures);
 
   const usedDefinitions = new Set(
     mission.objects.map((instance) => instance.definition),
   );
   for (const defId of usedDefinitions) {
     const def = definitionFor(mission, defId);
-    if (def)
-      collectDefinitionAssets(def, knownAssets, models, sounds, textures);
+    if (def) collectDefinitionAssets(def, knownAssets, used);
   }
   if (knownAssets) {
-    collectInstancePropertyAssets(
-      mission,
-      knownAssets,
-      models,
-      sounds,
-      textures,
-    );
+    collectInstancePropertyAssets(mission, knownAssets, used);
   }
 
-  return { models, sounds, textures };
+  return used;
 }

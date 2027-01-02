@@ -3413,6 +3413,15 @@ test("viewport resizing updates both drawing and toScreen accurately, including 
   }
 });
 
+const NEUTRAL_FLOOR_LIGHT = {
+  surroundings: { color: "#ffffff", strength: 1.4 },
+  main: {
+    direction: { x: 0, y: -1, z: 0 },
+    color: "#ffffff",
+    strength: 1.0,
+  },
+};
+
 function rgbWarmth(rgb: { r: number; g: number; b: number }): number {
   return rgb.r - rgb.b;
 }
@@ -3427,19 +3436,11 @@ test("shows all three Floor Types and 90-degree turned tiles at the right places
   await page.setViewportSize({ width: 900, height: 640 });
   const dpr = await page.evaluate(() => window.devicePixelRatio);
 
-  const neutralLight = {
-    surroundings: { color: "#ffffff", strength: 1.4 },
-    main: {
-      direction: { x: 0, y: -1, z: 0 },
-      color: "#ffffff",
-      strength: 1.0,
-    },
-  };
   const floorMission = makeCustomMission({
     id: "88888888-8888-4888-8888-888888888881",
     title: "Floor showcase",
     bounds: { minX: -3, minZ: -3, maxX: 3, maxZ: 3 },
-    light: neutralLight,
+    light: NEUTRAL_FLOOR_LIGHT,
     floor: {
       type: "metal-plate",
       tiles: [
@@ -3539,21 +3540,12 @@ test("falls back to the Mission basic Floor Type or metal plate when a Floor Typ
 }) => {
   await page.setViewportSize({ width: 640, height: 480 });
   const dpr = await page.evaluate(() => window.devicePixelRatio);
-  const neutralLight = {
-    surroundings: { color: "#ffffff", strength: 1.4 },
-    main: {
-      direction: { x: 0, y: -1, z: 0 },
-      color: "#ffffff",
-      strength: 1.0,
-    },
-  };
-
-  // Missing tile type -> falls back to basic type (carpet) and is logged.
+  // Missing Floor Type on a tile -> falls back to the basic Floor Type (carpet) and is logged.
   const missingTileMission = makeCustomMission({
     id: "88888888-8888-4888-8888-888888888882",
     title: "Missing tile floor type",
     bounds: { minX: -2, minZ: -2, maxX: 2, maxZ: 2 },
-    light: neutralLight,
+    light: NEUTRAL_FLOOR_LIGHT,
     floor: {
       type: "carpet",
       tiles: [{ x: 0, z: 0, type: "obsidian", rotation: 0 }],
@@ -3592,7 +3584,7 @@ test("falls back to the Mission basic Floor Type or metal plate when a Floor Typ
     id: "88888888-8888-4888-8888-888888888883",
     title: "Missing basic floor type",
     bounds: { minX: -2, minZ: -2, maxX: 2, maxZ: 2 },
-    light: neutralLight,
+    light: NEUTRAL_FLOOR_LIGHT,
     floor: {
       type: "obsidian",
       tiles: [{ x: 0, z: 0, type: "marble", rotation: 0 }],
@@ -3789,14 +3781,7 @@ test("renders a 100 x 100 m floor cleanly in the browser", async ({ page }) => {
     id: "88888888-8888-4888-8888-888888888887",
     title: "Large deck",
     bounds: { minX: 0, minZ: 0, maxX: 100, maxZ: 100 },
-    light: {
-      surroundings: { color: "#ffffff", strength: 1.4 },
-      main: {
-        direction: { x: 0, y: -1, z: 0 },
-        color: "#ffffff",
-        strength: 1.0,
-      },
-    },
+    light: NEUTRAL_FLOOR_LIGHT,
     floor: {
       type: "metal-plate",
       tiles: [

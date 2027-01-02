@@ -1088,6 +1088,26 @@ describe("collectUsedAssets", () => {
     expect(
       [...collectUsedAssets(unknownBase.mission).textures].toSorted(),
     ).toEqual(["floor-metal-plate"]);
+
+    // Completely covered bounds or overwritten tile coordinates omit unused textures (ADR 0019).
+    const fullyOverridden = readMission(
+      minimalMissionJson({
+        bounds: { minX: 0, minZ: 0, maxX: 2, maxZ: 1 },
+        floor: {
+          type: "metal-plate",
+          tiles: [
+            { x: 0, z: 0, type: "carpet", rotation: 0 },
+            { x: 0, z: 0, type: "grating", rotation: 90 },
+            { x: 1, z: 0, type: "grating", rotation: 0 },
+          ],
+        },
+      }),
+    );
+    expect(fullyOverridden.ok).toBe(true);
+    if (!fullyOverridden.ok) return;
+    expect(
+      [...collectUsedAssets(fullyOverridden.mission).textures].toSorted(),
+    ).toEqual(["floor-grating"]);
   });
 });
 

@@ -131,7 +131,7 @@ test("places all three Floor Types at the right 1 m tiles with 90-degree rotatio
   expect(metalTexDisposed).toBe(0);
 });
 
-test("falls back to the basic Floor Type of the Mission when a tile type is missing, and to metal-plate when the basic type is missing", () => {
+test("falls back to the basic Floor Type of the Mission when a tile's Floor Type is missing, and to metal-plate when the basic Floor Type is missing", () => {
   const bounds: Bounds = { minX: 0, minZ: 0, maxX: 2, maxZ: 1 };
   const metalTex = new Texture();
   const carpetTex = new Texture();
@@ -140,7 +140,7 @@ test("falls back to the basic Floor Type of the Mission when a tile type is miss
     ["floor-carpet", carpetTex],
   ]);
 
-  // Known basic type (carpet), unknown tile type -> falls back to carpet.
+  // Known basic Floor Type (carpet), unknown tile Floor Type -> falls back to carpet.
   const fallbackToBasic = createMissionFloor(
     bounds,
     {
@@ -240,9 +240,9 @@ test("createMissionLighting applies surroundings and main light direction, color
   expect(travel.y).toBeCloseTo(expectedDir.y, 5);
   expect(travel.z).toBeCloseTo(expectedDir.z, 5);
 
-  // Zero direction vector falls back cleanly without NaN.
+  // Zero direction vector falls back cleanly without NaN, and black surroundings disable IBL.
   lighting.setLight({
-    surroundings: { color: "#000000", strength: 0 },
+    surroundings: { color: "#000000", strength: 1 },
     main: {
       direction: { x: 0, y: 0, z: 0 },
       color: "#ffffff",
@@ -253,6 +253,15 @@ test("createMissionLighting applies surroundings and main light direction, color
   expect(Number.isFinite(directional.position.y)).toBe(true);
   expect(Number.isFinite(directional.position.z)).toBe(true);
   expect(scene.environmentIntensity).toBe(0);
+
+  // Shadow frustum covers all corners of a 100 x 100 m floor under angled light.
+  lighting.setGround({ minX: 0, minZ: 0, maxX: 100, maxZ: 100 });
+  expect(directional.shadow.camera.right).toBeGreaterThanOrEqual(
+    Math.hypot(50, 50),
+  );
+  expect(directional.shadow.camera.top).toBeGreaterThanOrEqual(
+    Math.hypot(50, 50),
+  );
 
   // Resetting to DEFAULT_MISSION_LIGHT restores today's night look.
   lighting.setLight(DEFAULT_MISSION_LIGHT);

@@ -114,9 +114,17 @@ export const KNOWN_FLOOR_TYPES: ReadonlySet<string> = new Set(
   FLOOR_TYPES.map((type) => type.id),
 );
 
-/** Looks up a built-in Floor Type by id. */
-export function floorTypeById(id: string): FloorType | undefined {
-  return FLOOR_TYPES_BY_ID.get(id);
+/** Returns whether an integer floor tile `(x, z)` lies within `[minX, maxX) x [minZ, maxZ)`. */
+export function isTileInBounds(
+  tile: Pick<FloorTile, "x" | "z">,
+  bounds: Bounds,
+): boolean {
+  return (
+    tile.x >= bounds.minX &&
+    tile.x < bounds.maxX &&
+    tile.z >= bounds.minZ &&
+    tile.z < bounds.maxZ
+  );
 }
 
 /**
