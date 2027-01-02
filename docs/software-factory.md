@@ -83,7 +83,7 @@ An [Architecture Scan](../GLOSSARY.md) looks for places where the architecture o
 1. **Create a ticket.** Its text can say what to focus on, such as "focus on large files". If you leave the text empty, the scan chooses its own focus. An instruction can only narrow the scan: it never looks at the factory or other scripts.
 2. **Apply the label `factory:scan-mac`.** Your Mac runs the scan with the Google subscription, never with the paid API, and there is no schedule. Builds and scans run one after the other, the oldest ticket first.
 3. **Read the comment on the ticket.** It lists the new findings, and what was left out and why. The ticket is then closed.
-4. **Triage the findings.** Each is a ticket of its own with the labels `architecture-finding` and `needs-triage`, and says how strong the scan rates it: `Strong` or `Worth exploring`. To have one built, read it, edit it if you like, and apply `factory:implement-mac` or `factory:implement`, as for any other ticket.
+4. **Triage the findings.** Each is a ticket of its own with the labels `architecture-finding` and `needs-triage`, and says how strong the scan rates it: `Strong` or `Worth exploring`. To have one built, read it, edit it if you like, and apply `factory:implement-mac` or `factory:implement`, as for any other ticket. To reject one, [close it as "not planned"](#rejecting-a-finding).
 
 The ticket of a scan follows the same rules as one that the Mac builds: you wrote and last edited it, you applied the label, and its text has not changed since. [The reasons to refuse a ticket](#tickets-that-are-not-ready) apply, too, except those about assets: a scan makes none, and ignores a line `Assets:`. An Architecture Finding cannot itself start a scan.
 
@@ -98,6 +98,27 @@ The ticket of a scan follows the same rules as one that the Mac builds: you wrot
 The label is removed in all cases, and a scan never tries again by itself. To repeat it, apply the label again.
 
 Findings that the agent itself rates as `Speculative` are never filed, whatever the agent says. If it reports more than three others, the factory files the first three in the agent's order, and the comment names the rest.
+
+At most ten Architecture Findings can be open at the same time, whether they wait for you or are being built. With ten, a scan is refused before its agent starts. With fewer, it files no more than there is room for, counted again just before filing, and the comment names the rest. So build or reject some before you start the next scan.
+
+#### Rejecting a finding
+
+The tickets are the only memory of the scans. Each scan gets all earlier findings, and compares its own with them:
+
+| State of a finding | On GitHub                                 | What later scans do                                                            |
+| ------------------ | ----------------------------------------- | ------------------------------------------------------------------------------ |
+| Open               | open                                      | They do not file it again                                                      |
+| Done               | closed as completed, also by a merged PR  | They file it again only if the friction is back, with a link to the old ticket |
+| Rejected           | closed as "not planned" or as a duplicate | They never file it again, even if the code around it has changed               |
+
+- **To reject a finding**, close it as "not planned". The label `wontfix` alone does not count.
+- **A reason is optional, but useful**: write it as a comment when you close the ticket. The last comment by a trusted author before it was closed is the reason. Scans then also leave out variations of the same idea. Without a reason, they only recognise the finding itself.
+- **If three or more rejections share a reason**, the comment of a scan can suggest an ADR, which would settle the question for good. The scan never writes one.
+- **To get a rejected finding back**, reopen its ticket. It is then open again and counts towards the ten. Scans do not file a second one.
+
+Whether two findings are the same is the agent's judgement. If one comes back in other words, reject it with a reason.
+
+A scan also gets your open tickets, so that it proposes nothing that is already planned. These are the ones that a trusted author wrote and last edited, without their comments and without tickets that started a scan.
 
 ### The size rule
 
@@ -175,6 +196,8 @@ The agent gets only text that a trusted author wrote and last edited, with the e
 - **The parent's title and body.** If it was edited after the label or by somebody else, the run refuses the ticket.
 
 There is one exception: **an [Architecture Finding](../GLOSSARY.md)**, a ticket that the factory's own App wrote and that has the label `architecture-finding`. You can apply either label to it, or build it with the command. Its title and body count as trusted if only the App and trusted authors ever edited them. If anyone else did, the run refuses it, even if you edited it again later; copy what you want to keep into a ticket of your own. All other rules stay, so a trusted author has to apply the label. Other tickets by the App, all its comments, and a finding as the parent of another ticket are not trusted.
+
+An Architecture Scan gets the texts of other tickets, too, by the same rules: [open tickets and earlier findings](#rejecting-a-finding), and the reasons for rejections, if a trusted author wrote and last edited them. Of a finding that anyone else edited, the agent learns only the number, the state and your reason, so it may file the same again. The finding still counts towards the ten.
 
 The agent sees only what you see when you read the ticket on GitHub:
 

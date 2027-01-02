@@ -12,6 +12,10 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import {
+  findScanRefusals,
+  readKnownTickets,
+} from "./architecture-scan/known-tickets.ts";
 import { findAssetRefusals, namedAssets } from "./assets-line.ts";
 import { readAssetSecrets, type AssetSecrets } from "./fal-key.ts";
 import { createGit } from "./git.ts";
@@ -359,17 +363,16 @@ async function prepareByLabel(
   });
   const text = await readTrustedText(github, trusted, approval);
   const obstacles = await findObstacles(github, number, label);
-  return writeRun({
-    kind,
-    ticket: number,
-    text,
-    refusals:
-      // A scan makes no assets, whatever its ticket says.
-      kind === "scan"
-        ? [...text.refusals, ...obstacles]
-        : findRefusals(text, obstacles),
-    labels,
-  });
+  const refusals =
+    // A scan makes no assets, whatever its ticket says.
+    kind === "scan"
+      ? [...text.refusals, ...obstacles, ...(await findScanRefusals(github))]
+      : findRefusals(text, obstacles);
+  const known =
+    kind === "scan" && refusals.length === 0
+      ? await readKnownTickets(github, trusted)
+      : undefined;
+  return writeRun({ kind, ticket: number, text, refusals, labels, known });
 }
 
 /** Remembers for which label the agent has started, so that no label can start it twice. */

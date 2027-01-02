@@ -107,7 +107,7 @@ function findLabelTime(
   return label?.actor?.login === sender ? label.createdAt : undefined;
 }
 
-function bodyVersions(ticket: Ticket, edits: Edit[]): Version[] {
+function bodyVersions(ticket: Text, edits: Edit[]): Version[] {
   // Once a body was edited, the edits include its first version. They are listed newest first.
   if (edits.length > 0)
     return edits
@@ -121,7 +121,10 @@ function bodyVersions(ticket: Ticket, edits: Edit[]): Version[] {
   return [{ since: ticket.createdAt, by: ticket.author, text: ticket.body }];
 }
 
-function titleVersions(ticket: Ticket, events: TicketEvent[]): Version[] {
+function titleVersions(
+  ticket: Text & { title: string },
+  events: TicketEvent[],
+): Version[] {
   const renames = events.filter((event) => event.type === "RenamedTitleEvent");
   return [
     {
@@ -170,6 +173,31 @@ const isHistoryBy = (
     ({ since, by }) => isBefore(approvedAt, since) || writers.includes(by),
   );
 
+/** Who may have written an Architecture Finding. */
+const findingWriters = (trusted: TrustedAuthors): TrustedAuthors => ({
+  includes: (actor) => isFactoryApp(actor) || trusted.includes(actor),
+});
+
+/**
+ * Whether only the factory and trusted authors ever edited a finding. An edit that is not in the history
+ * counts as one by somebody else.
+ */
+export function isTrustedFinding(
+  finding: Text & { title: string },
+  { edits, events }: { edits: Edit[]; events: TicketEvent[] },
+  trusted: TrustedAuthors,
+): boolean {
+  const writers = findingWriters(trusted);
+  const isTrustedPart = (text: string, versions: Version[]) =>
+    versions.every(({ by }) => writers.includes(by)) &&
+    versions.some((version) => version.text === text);
+  return (
+    isFactoryApp(finding.author) &&
+    isTrustedPart(finding.title, titleVersions(finding, events)) &&
+    isTrustedPart(finding.body, bodyVersions(finding, edits))
+  );
+}
+
 /** Why the title and body of the ticket itself are not trusted; one full sentence each. */
 function findTextRefusals(
   { issue, unapprovedChange }: Approval,
@@ -179,9 +207,7 @@ function findTextRefusals(
   isFinding: boolean,
 ): string[] {
   const { ticket, edits, events } = history;
-  const writers: TrustedAuthors = isFinding
-    ? { includes: (actor) => isFactoryApp(actor) || trusted.includes(actor) }
-    : trusted;
+  const writers = isFinding ? findingWriters(trusted) : trusted;
 
   const refusals: string[] = [];
   if (!writers.includes(ticket.author))
@@ -202,6 +228,27 @@ function findTextRefusals(
   return refusals;
 }
 
+/** Whether a trusted author wrote and last edited a text, as it is now. */
+export const isTrustedText = (text: Text, trusted: TrustedAuthors): boolean =>
+  trusted.includes(text.author) &&
+  (text.lastEditedAt === null
+    ? text.editor === null
+    : trusted.includes(text.editor));
+
+/** The same for a ticket, title included. */
+export const isTrustedTicket = (
+  ticket: Text & { events: TicketEvent[] },
+  trusted: TrustedAuthors,
+): boolean => {
+  const rename = ticket.events.findLast(
+    (event) => event.type === "RenamedTitleEvent",
+  );
+  return (
+    isTrustedText(ticket, trusted) &&
+    (!rename || trusted.includes(rename.actor))
+  );
+};
+
 /** For texts that are read now: they must not have changed since the approval. */
 function isTrustedSinceApproval(
   text: Text,
@@ -209,12 +256,9 @@ function isTrustedSinceApproval(
   trusted: TrustedAuthors,
 ): boolean {
   return (
-    trusted.includes(text.author) &&
+    isTrustedText(text, trusted) &&
     isBefore(text.createdAt, approvedAt) &&
-    (text.lastEditedAt === null
-      ? text.editor === null
-      : trusted.includes(text.editor) &&
-        isBefore(text.lastEditedAt, approvedAt))
+    (text.lastEditedAt === null || isBefore(text.lastEditedAt, approvedAt))
   );
 }
 

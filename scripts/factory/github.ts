@@ -29,6 +29,18 @@ const TICKET = `${TEXT} title parent {
   }
 }`;
 
+/** A ticket in a list. */
+export type ListedTicket = Text & {
+  number: number;
+  title: string;
+  state: "OPEN" | "CLOSED";
+  /** Tickets closed long ago may have none. */
+  stateReason: "COMPLETED" | "NOT_PLANNED" | "DUPLICATE" | "REOPENED" | null;
+  closedAt: string | null;
+  /** When it was renamed or got a label, oldest first. */
+  events: TicketEvent[];
+};
+
 /** One saved version of a body. Despite its name, `diff` is the whole text. */
 export type Edit = { editedAt: string; editor: Actor; diff: string | null };
 
@@ -44,6 +56,16 @@ export type Blocker = {
   number: number;
   state: "OPEN" | "CLOSED";
   repository: { nameWithOwner: string };
+};
+
+const EVENTS = {
+  field: "timelineItems",
+  arguments: "itemTypes: [RENAMED_TITLE_EVENT, LABELED_EVENT]",
+  fields: `nodes {
+    type: __typename
+    ... on RenamedTitleEvent { createdAt actor { type: __typename login } previousTitle currentTitle }
+    ... on LabeledEvent { createdAt actor { type: __typename login } label { name } }
+  }`,
 };
 
 /** A GraphQL list with its arguments and its fields, `nodes` included. */
@@ -173,6 +195,10 @@ export function connectToGitHub() {
       return page;
     });
 
+  /** When a ticket was renamed or got a label, oldest first. */
+  const readEvents = (ticket: number) =>
+    queryTicketList<TicketEvent>(ticket, "Events", EVENTS);
+
   return {
     // What belongs to a ticket needs `issues: read`.
 
@@ -186,17 +212,7 @@ export function connectToGitHub() {
         fields: "nodes { editedAt editor { type: __typename login } diff }",
       }),
 
-    /** When a ticket was renamed or got a label, oldest first. */
-    events: (ticket: number) =>
-      queryTicketList<TicketEvent>(ticket, "Events", {
-        field: "timelineItems",
-        arguments: "itemTypes: [RENAMED_TITLE_EVENT, LABELED_EVENT]",
-        fields: `nodes {
-          type: __typename
-          ... on RenamedTitleEvent { createdAt actor { type: __typename login } previousTitle currentTitle }
-          ... on LabeledEvent { createdAt actor { type: __typename login } label { name } }
-        }`,
-      }),
+    events: readEvents,
 
     comments: (ticket: number) =>
       queryTicketList<Text>(ticket, "Comments", {
@@ -251,6 +267,50 @@ export function connectToGitHub() {
         fields: "totalCount nodes { name }",
       });
       return labels.map(({ name }) => name);
+    },
+
+    /** All tickets, or those with a label or a state, oldest first. PRs are not among them. */
+    async tickets(
+      filter: { label?: string; state?: ListedTicket["state"] } = {},
+    ): Promise<ListedTicket[]> {
+      type Node = Omit<ListedTicket, "events"> & {
+        timelineItems: Page<TicketEvent>;
+      };
+      const name = "Tickets";
+      const nodes = await readAllPages(name, async (after) => {
+        const { page } = await queryRepository<{ page: Page<Node> }>(
+          name,
+          asPage({
+            field: "issues",
+            arguments:
+              "labels: $labels, states: $states, orderBy: { field: CREATED_AT, direction: ASC }",
+            // Without the argument, GitHub does not say that a ticket is a duplicate.
+            fields: `totalCount nodes {
+              number title state stateReason(enableDuplicate: true) closedAt ${TEXT}
+              timelineItems(first: 100, ${EVENTS.arguments}) { ${EVENTS.fields} pageInfo { hasNextPage endCursor } }
+            }`,
+          }),
+          "$labels: [String!], $states: [IssueState!], $after: String",
+          {
+            ...(filter.label && { labels: [filter.label] }),
+            ...(filter.state && { states: [filter.state] }),
+            after,
+          },
+        );
+        return page;
+      });
+      const tickets: ListedTicket[] = [];
+      for (const { timelineItems, ...ticket } of nodes) {
+        const events = timelineItems.nodes.filter((event) => event !== null);
+        const isComplete =
+          !timelineItems.pageInfo.hasNextPage &&
+          events.length === timelineItems.nodes.length;
+        tickets.push({
+          ...ticket,
+          events: isComplete ? events : await readEvents(ticket.number),
+        });
+      }
+      return tickets;
     },
 
     /** The open tickets that have a label, oldest first. The first 100 are enough for a queue. */

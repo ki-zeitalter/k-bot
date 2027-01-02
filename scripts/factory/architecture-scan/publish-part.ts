@@ -1,10 +1,18 @@
 // What publish does only for an Architecture Scan: it decides which findings become tickets, and reports
 // on the scan's ticket. The limits are enforced here and not by the agent, which could be manipulated.
 import { FINDING_LABEL } from "../actions.ts";
+import { connectToGitHub } from "../github.ts";
 import type { NewTicket, Outgoing } from "../outgoing.ts";
-import { readScanRun, type Run } from "../run-files.ts";
+import { readScanRun, type Run, type ScanRun } from "../run-files.ts";
 import type { PublishPart } from "../run-kind.ts";
 import { runSource } from "../run-source.ts";
+import {
+  countOpen,
+  findRepeat,
+  MAX_OPEN_FINDINGS,
+  readFindingStates,
+  type FindingStates,
+} from "./known-tickets.ts";
 import {
   describeFailedScan,
   describeFinding,
@@ -25,15 +33,27 @@ function findObstacle({ strength }: Finding): string | undefined {
     : undefined;
 }
 
+/** Why no more findings become tickets, if one of the limits is reached. */
+function findLimit(filed: number, open: number): string | undefined {
+  if (filed >= MAX_FINDINGS)
+    return `A scan files at most ${MAX_FINDINGS} findings.`;
+  if (open + filed >= MAX_OPEN_FINDINGS)
+    return `There may be at most ${MAX_OPEN_FINDINGS} findings open at the same time.`;
+  return undefined;
+}
+
 /** Takes the findings in the agent's order. Those with an obstacle use up no place. */
-function select({ findings, leftOut }: ScanResult, scan: number): Selection {
+function select(
+  { findings, leftOut }: ScanResult,
+  { scan, states }: { scan: number; states: FindingStates },
+): Selection {
+  const open = countOpen(states);
   const selection: Selection = { newTickets: [], leftOut: [] };
   for (const finding of findings) {
     const reason =
       findObstacle(finding) ??
-      (selection.newTickets.length >= MAX_FINDINGS
-        ? `A scan files at most ${MAX_FINDINGS} findings.`
-        : undefined);
+      findRepeat(finding, states) ??
+      findLimit(selection.newTickets.length, open);
     if (reason) selection.leftOut.push({ title: finding.title, reason });
     else
       selection.newTickets.push({
@@ -45,8 +65,12 @@ function select({ findings, leftOut }: ScanResult, scan: number): Selection {
   return selection;
 }
 
-function compose(run: Run, transcriptNote: string): Outgoing {
-  const scanRun = readScanRun();
+function compose(
+  run: Run,
+  scanRun: ScanRun,
+  states: FindingStates,
+  transcriptNote: string,
+): Outgoing {
   const source = runSource();
   if (scanRun.outcome !== "scanned")
     return {
@@ -57,22 +81,34 @@ function compose(run: Run, transcriptNote: string): Outgoing {
       }),
       attachments: [],
     };
-  const { newTickets, leftOut } = select(scanRun.result, run.ticket);
+  const { newTickets, leftOut } = select(scanRun.result, {
+    scan: run.ticket,
+    states,
+  });
+  const { adrSuggestions } = scanRun.result;
   return {
     newTickets,
     comment: (filed) =>
-      describeScan({ filed, leftOut, source, transcriptNote }),
+      describeScan({ filed, leftOut, adrSuggestions, source, transcriptNote }),
     closesTicket: true,
     attachments: [],
   };
 }
 
 export const architectureScan: PublishPart = {
-  takeWork: (run) =>
-    Promise.resolve({
+  async takeWork(run) {
+    const scanRun = readScanRun();
+    // Again, because others may have been filed or reopened while the agent worked.
+    const states: FindingStates =
+      scanRun.outcome === "scanned"
+        ? await readFindingStates(connectToGitHub())
+        : new Map();
+    return {
       found: [],
-      compose: (transcriptNote) => compose(run, transcriptNote),
-    }),
+      compose: (transcriptNote) =>
+        compose(run, scanRun, states, transcriptNote),
+    };
+  },
   describeFailure: (_run, { filed }) =>
     describeFailedScan({ filed, source: runSource() }),
 };

@@ -12,14 +12,34 @@ Change no files and commit nothing: both are ignored.
 
 ## Steps
 
-1. Read the ticket, `GLOSSARY.md` and the ADRs in `docs/adr/` that touch what you look at.
+1. Read the ticket, both lists of known tickets, `GLOSSARY.md` and the ADRs in `docs/adr/` that touch what you look at.
 2. Read `.agents/skills/improve-codebase-architecture/SKILL.md` and follow its step 1, "Explore", with its deletion test and its sub-agent. Skills are plain files: when one refers to another, read `.agents/skills/<name>/SKILL.md`. If a sub-agent cannot be started, explore yourself.
-3. Judge each candidate as that skill does, with its fields and its three strengths. Check in the code that what you claim is true. **Write no HTML report and no diagrams, open nothing, ask no questions, and leave out the grilling loop**: the result file takes their place.
-4. Write the result file, then check it:
+3. Compare each candidate with what is already known, as the next section says, and drop it if it is a repeat.
+4. Judge each candidate that is left as that skill does, with its fields and its three strengths. Check in the code that what you claim is true. **Write no HTML report and no diagrams, open nothing, ask no questions, and leave out the grilling loop**: the result file takes their place.
+5. Write the result file, then check it:
 
    ```bash
    node {{scripts}}/factory/check-result.ts {{result}} scan
    ```
+
+## What is already known
+
+Two lists have one line per ticket. Read both, and open a full text, which is `<number>.md` in the same folder, only if something looks similar to your candidate:
+
+- `{{findings}}/index.md`: all findings of earlier scans, with their state, their files and, if somebody gave one, the reason for a rejection
+- `{{openTickets}}/index.md`: the work that is already planned
+
+Two findings are the same if they want to remove the same friction, even if their titles, files or solutions differ. Never report again what is
+
+- **open**: it waits for a decision or is being built.
+- **rejected**: the code owner decided against it. That stays true if the code around it has changed, and the reason also counts for variations of the same idea.
+- **planned**: an open ticket already covers it, or will soon replace the code that it is about.
+
+What is **done** may be reported again only if you see in the current code that the friction is back. Name the old finding in `oldFinding`.
+
+If three or more rejections share a reason, suggest in `adrSuggestions` an ADR that settles the question, unless `docs/adr/` already has one. Do not write it.
+
+Of a finding whose text is withheld, you only know that it exists.
 
 ## Which findings to report
 
@@ -43,4 +63,6 @@ Write JSON to `{{result}}` that matches the schema in `{{resultSchema}}`. All fi
 - `acceptanceCriteria`: what has to be true when it is done, one checkable statement each, at least one
 - `tests`: how to test it, and at which seams
 - `strength`: `Strong`, `Worth exploring` or `Speculative`
-- `leftOut`: candidates that you considered and do not propose, each with the reason; can be empty
+- `oldFinding`: only if a finding that was done has come back, its number, such as `#31`; otherwise an empty string
+- `leftOut`: candidates that you considered and do not propose, each with the reason; can be empty. Do not list what is already known.
+- `adrSuggestions`: each with the `title` of the ADR in one line, the `reason` that the rejections share, and in `rejected` the numbers of at least three rejected findings, such as `#31`; usually empty

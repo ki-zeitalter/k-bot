@@ -234,7 +234,8 @@ if (ending === "cut off" || ending === "hangs") {
 }
 
 function chooseResult() {
-  if (work.isScan) return behaviour.scan ?? { findings: [], leftOut: [] };
+  if (work.isScan)
+    return behaviour.scan ?? { findings: [], leftOut: [], adrSuggestions: [] };
   return ending === "gave up"
     ? gaveUpResult(behaviour.text ?? "The ticket is too big.")
     : doneResult(behaviour.text ?? "Gemini");

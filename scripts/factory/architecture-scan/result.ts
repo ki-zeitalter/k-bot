@@ -13,6 +13,9 @@ const atLeastOne = { ...texts, minItems: 1 } as const;
 /** One line, and within GitHub's limit of 256 characters. */
 const title = { type: "string", pattern: "^\\S[^\\r\\n]{0,199}$" } as const;
 
+/** The number of a finding, as in a text on GitHub. */
+const FINDING_NUMBER = "#[1-9]\\d{0,8}";
+
 const finding = object({
   title,
   files: atLeastOne,
@@ -25,6 +28,19 @@ const finding = object({
   /** How to test it. */
   tests: text,
   strength: { enum: ["Strong", "Worth exploring", "Speculative"] },
+  /** The finding that was done and has come back; otherwise empty. */
+  oldFinding: { type: "string", pattern: `^(${FINDING_NUMBER})?$` },
+});
+
+/** An ADR that the code owner could write, because several rejections share a reason. */
+const adrSuggestion = object({
+  title,
+  reason: text,
+  rejected: {
+    type: "array",
+    items: { type: "string", pattern: `^${FINDING_NUMBER}$` },
+    minItems: 3,
+  },
 });
 
 const schema = object({
@@ -32,9 +48,11 @@ const schema = object({
   findings: { type: "array", items: finding },
   /** What the agent considered and does not propose. */
   leftOut: { type: "array", items: object({ title, reason: text }) },
+  adrSuggestions: { type: "array", items: adrSuggestion },
 });
 
 export type Finding = ValueOf<typeof finding>;
+export type AdrSuggestion = ValueOf<typeof adrSuggestion>;
 export type ScanResult = ValueOf<typeof schema>;
 
 /** The format as JSON Schema, for the agent. */

@@ -2,6 +2,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { requireEnv } from "./actions.ts";
+import {
+  writeKnownTickets,
+  type KnownTickets,
+} from "./architecture-scan/known-tickets.ts";
 import { namedAssets } from "./assets-line.ts";
 import { createGit } from "./git.ts";
 import { AUTHOR } from "./identity.ts";
@@ -11,12 +15,17 @@ import type { TrustedText } from "./trusted-text.ts";
 export const branchOf = (ticket: number) => `factory/${ticket}`;
 
 /** Creates the folder that the container will see. */
-function writeAgentFiles(run: Run, text: TrustedText): void {
+function writeAgentFiles(
+  run: Run,
+  text: TrustedText,
+  known: KnownTickets | undefined,
+): void {
   const files = runFiles();
   mkdirSync(files.input, { recursive: true });
   mkdirSync(files.output);
   writeFileSync(files.ticket, text.ticket);
   if (text.parent) writeFileSync(files.parent, text.parent);
+  if (known) writeKnownTickets(known);
 
   // A clone has its own configuration, so credentials stored in the checkout's do not get into it.
   createGit(files.agentDir)(
@@ -42,8 +51,11 @@ export function writeRun({
   text,
   refusals,
   labels,
+  known,
 }: Pick<Run, "kind" | "ticket" | "refusals" | "labels"> & {
   text: TrustedText;
+  /** What an Architecture Scan has to know; missing for other runs, and if there are refusals. */
+  known?: KnownTickets | undefined;
 }): Run {
   const run: Run = {
     kind,
@@ -55,7 +67,7 @@ export function writeRun({
     // A scan changes nothing, so it must not spend money on assets either.
     assets: kind === "scan" ? [] : namedAssets(text.ticket),
   };
-  if (refusals.length === 0) writeAgentFiles(run, text);
+  if (refusals.length === 0) writeAgentFiles(run, text, known);
   const file = runFiles().run;
   mkdirSync(dirname(file), { recursive: true });
   writeJson(file, run);

@@ -11,7 +11,7 @@ import { describeRetry } from "../report.ts";
 import type { Stopped } from "../run-files.ts";
 import type { RunSource } from "../run-source.ts";
 import { listSection, writtenBy } from "../work-text.ts";
-import type { Finding } from "./result.ts";
+import type { AdrSuggestion, Finding } from "./result.ts";
 
 /** Something the scan does not propose, with the reason of the factory or the agent. */
 export type LeftOut = { title: string; reason: string };
@@ -27,6 +27,11 @@ export function describeFinding(
   const sections = [
     `Found by the Architecture Scan #${scan}. ${writtenBy(source, "scan")}`,
     `**Strength:** ${finding.strength}`,
+    ...(finding.oldFinding
+      ? [
+          `This friction was removed before and came back: ${finding.oldFinding}`,
+        ]
+      : []),
     `## Files\n\n${finding.files.map((file) => `- ${agentCode(file)}`).join("\n")}`,
     section("Problem", finding.problem),
     section("Solution", finding.solution),
@@ -42,6 +47,14 @@ export function describeFinding(
   };
 }
 
+/** Finds the files in the body of a finding, as the function above lists them. */
+export function readFiles(body: string): string[] {
+  const list = /^## Files\n+((?:- .*(?:\n|$))+)/m.exec(body)?.[1] ?? "";
+  return [...list.matchAll(/^- (`+)(.+)\1 *$/gm)].map(([, , file = ""]) =>
+    file.trim(),
+  );
+}
+
 /** GitHub shows the title and the state of a ticket that is a list item of its own. */
 const listTickets = (numbers: number[]) =>
   numbers.map((number) => `- #${number}`).join("\n");
@@ -53,14 +66,22 @@ const describeCount = (count: number) =>
 export function describeScan(options: {
   filed: number[];
   leftOut: LeftOut[];
+  adrSuggestions: AdrSuggestion[];
   source: RunSource;
   /** Says what became of the transcript. */
   transcriptNote: string;
 }): string {
-  const { filed, leftOut, source, transcriptNote } = options;
+  const { filed, leftOut, adrSuggestions, source, transcriptNote } = options;
   const sections = [
     `The Architecture Scan is done and filed ${describeCount(filed.length)}${filed.length > 0 ? `:\n\n${listTickets(filed)}` : "."}`,
     `${writtenBy(source, "scan")} ${transcriptNote}`,
+    ...listSection(
+      "### Suggested ADRs",
+      adrSuggestions.map(
+        ({ title, reason, rejected }) =>
+          `${agentItem(`${title}: ${reason.trim()}`)} Rejected: ${rejected.join(", ")}`,
+      ),
+    ),
     ...listSection(
       "### Left out",
       leftOut.map(({ title, reason }) =>

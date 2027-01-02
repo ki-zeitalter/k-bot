@@ -105,6 +105,10 @@ export function runFiles() {
     ticket: join(agentDir, "input", "ticket.md"),
     /** The direct parent of the ticket; missing if there is none. */
     parent: join(agentDir, "input", "parent.md"),
+    /** For an Architecture Scan: the earlier findings, as an `index.md` and one file per ticket. */
+    findings: join(agentDir, "input", "findings"),
+    /** The same for the open tickets that a trusted author wrote. */
+    openTickets: join(agentDir, "input", "open-tickets"),
     prompt: join(agentDir, "input", "prompt.md"),
     resultSchema: join(agentDir, "input", "result-schema.json"),
     /** Written inside the container. */
