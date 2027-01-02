@@ -36,6 +36,24 @@ function addFinding(
   github.labels.set(number, [FINDING_LABEL, "needs-triage"]);
 }
 
+/** An edit of a ticket or comment. */
+const edit = (time: string, by: string | null, body: string) => ({
+  at: at(time),
+  by,
+  body,
+});
+
+/** A finding that the agent says is an old one again. */
+const back = (title: string, oldFinding: string) =>
+  finding(title, { oldFinding });
+
+/** A label that the code owner applied. */
+const label = (name: string, time = "10:30") => ({
+  at: at(time),
+  by: TRUSTED_AUTHOR,
+  label: name,
+});
+
 /** What the agent was given in a folder: the lines of the index, and the full texts by file name. */
 function readInput(agentDir: string, name: string) {
   const folder = join(agentDir, "input", name);
@@ -88,11 +106,6 @@ test("the agent gets all earlier findings with their state and the reason for a 
 });
 
 test("of findings, no text by strangers reaches the agent", async () => {
-  const edit = (time: string, by: string | null, body: string) => ({
-    at: at(time),
-    by,
-    body,
-  });
   const { agentDir } = await scan({
     prepare(factory) {
       addFinding(factory, 10, {
@@ -160,11 +173,6 @@ test("the agent gets the open tickets by trusted authors, without findings and s
           body: `Plan ${number}.`,
           ...more,
         });
-      const label = (name: string, time = "10:30") => ({
-        at: at(time),
-        by: TRUSTED_AUTHOR,
-        label: name,
-      });
       addFinding(factory, 10);
       add(20, { comments: [{ body: "Evil.", author: "stranger" }] });
       add(21, { closedAs: "completed" });
@@ -246,7 +254,7 @@ function addOpenFindings(factory: Factory, count: number) {
 
 test("with ten open findings, a scan is refused before its agent starts", async () => {
   const { comments, closedAs, agentDir, factory } = await scan({
-    prepare: (factory) => addOpenFindings(factory, 10),
+    prepare: (started) => addOpenFindings(started, 10),
   });
 
   expect(comments).toHaveLength(1);
@@ -260,7 +268,7 @@ test("with ten open findings, a scan is refused before its agent starts", async 
 test("with nine open findings, a scan files one and names the others", async () => {
   const { factory, comment, closedAs } = await scan({
     scan: { findings: ["One", "Two", "Three"].map((title) => finding(title)) },
-    prepare: (factory) => addOpenFindings(factory, 9),
+    prepare: (started) => addOpenFindings(started, 9),
   });
 
   expect(factory.github.tickets.get(31)?.title).toBe("One");
@@ -274,10 +282,10 @@ test("with nine open findings, a scan files one and names the others", async () 
 test("the open findings are counted again just before filing", async () => {
   const { factory, comment, closedAs } = await scan({
     scan: { findings: [finding("One")] },
-    prepare(factory) {
-      factory.github.beforeToken = ({ issues }) => {
+    prepare(started) {
+      started.github.beforeToken = ({ issues }) => {
         // Only publish may write.
-        if (issues === "write") addOpenFindings(factory, 10);
+        if (issues === "write") addOpenFindings(started, 10);
       };
     },
   });
@@ -289,8 +297,6 @@ test("the open findings are counted again just before filing", async () => {
 });
 
 test("a finding that came back links to the old ticket, which has to be done", async () => {
-  const back = (title: string, oldFinding: string) =>
-    finding(title, { oldFinding });
   const { factory, comment } = await scan({
     scan: {
       findings: [
@@ -301,10 +307,10 @@ test("a finding that came back links to the old ticket, which has to be done", a
         finding("Is new"),
       ],
     },
-    prepare(factory) {
-      addFinding(factory, 10, { closedAs: "completed" });
-      addFinding(factory, 11, { closedAs: "not_planned" });
-      addFinding(factory, 12);
+    prepare(started) {
+      addFinding(started, 10, { closedAs: "completed" });
+      addFinding(started, 11, { closedAs: "not_planned" });
+      addFinding(started, 12);
     },
   });
 

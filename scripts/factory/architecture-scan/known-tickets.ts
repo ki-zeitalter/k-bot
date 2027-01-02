@@ -162,16 +162,17 @@ async function describeFinding(
   };
 }
 
+/** Whether a ticket ever started a scan. */
+const isScan = ({ events }: ListedTicket) =>
+  events.some(
+    (event) => event.type === "LabeledEvent" && event.label.name === SCAN_LABEL,
+  );
+
 /** What is already planned. A scan's ticket plans nothing, also if the scan failed and lost its label. */
 async function listOpenTickets(
   github: GitHub,
   trusted: TrustedAuthors,
 ): Promise<Entry[]> {
-  const isScan = ({ events }: ListedTicket) =>
-    events.some(
-      (event) =>
-        event.type === "LabeledEvent" && event.label.name === SCAN_LABEL,
-    );
   // The factory is no trusted author, so its findings are not among them.
   return (await github.tickets({ state: "OPEN" }))
     .filter((ticket) => isTrustedTicket(ticket, trusted) && !isScan(ticket))
