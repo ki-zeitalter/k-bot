@@ -1,0 +1,174 @@
+{
+  "formatVersion": 1,
+  "id": "7f2e4a9c-8b1d-4e3f-9a5c-2d6b8e1f4a03",
+  "title": "Alarm beacon",
+  "description": "A switch clicks to trigger a beacon that flashes and sounds for a while.",
+  "goal": "Watch the switch trigger the alarm beacon.",
+  "author": "ki-zeitalter",
+  "bounds": {
+    "minX": -10,
+    "minZ": -10,
+    "maxX": 10,
+    "maxZ": 10
+  },
+  "backgroundSound": "station-hum",
+  "light": {
+    "surroundings": {
+      "color": "#5f7f9f",
+      "strength": 0.5
+    },
+    "main": {
+      "direction": {
+        "x": 12,
+        "y": -20,
+        "z": -6
+      },
+      "color": "#8fb4e0",
+      "strength": 0.9
+    }
+  },
+  "floor": {
+    "type": "metal-plate",
+    "tiles": []
+  },
+  "definitions": {
+    "alarm-beacon": {
+      "name": "Alarm beacon",
+      "parts": {
+        "lamp": {
+          "position": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "rotation": 0,
+          "model": "supply-crate",
+          "shapes": [
+            {
+              "kind": "box",
+              "position": {
+                "x": 0,
+                "y": 0.6,
+                "z": 0
+              },
+              "rotation": 0,
+              "size": {
+                "x": 1.2,
+                "y": 1.2,
+                "z": 1.2
+              }
+            }
+          ],
+          "blocks": true,
+          "blocksView": true,
+          "walkable": false,
+          "routesLeadThrough": false,
+          "floorType": null,
+          "light": null
+        }
+      },
+      "builtIn": {},
+      "properties": {},
+      "actions": {},
+      "code": [
+        "on(\"alarm\", () => {",
+        "  behave(async () => {",
+        "    self.parts.lamp.light = { color: \"#ff2200\", strength: 2.5, range: 7, flashing: true };",
+        "    self.sound = \"siren\";",
+        "    log(\"Alarm started\");",
+        "    await wait(3);",
+        "    self.parts.lamp.light = null;",
+        "    self.sound = null;",
+        "    log(\"Alarm stopped\");",
+        "  });",
+        "});"
+      ]
+    },
+    "click-switch": {
+      "name": "Click switch",
+      "parts": {
+        "body": {
+          "position": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "rotation": 0,
+          "model": "supply-crate",
+          "shapes": [
+            {
+              "kind": "box",
+              "position": {
+                "x": 0,
+                "y": 0.6,
+                "z": 0
+              },
+              "rotation": 0,
+              "size": {
+                "x": 1.2,
+                "y": 1.2,
+                "z": 1.2
+              }
+            }
+          ],
+          "blocks": true,
+          "blocksView": true,
+          "walkable": false,
+          "routesLeadThrough": false,
+          "floorType": null,
+          "light": null
+        }
+      },
+      "builtIn": {},
+      "properties": {},
+      "actions": {},
+      "code": [
+        "on(MISSION_STARTED, () => {",
+        "  behave(async () => {",
+        "    await wait(0.5);",
+        "    self.playSound(\"click\");",
+        "    self.parts.body.light = { color: \"#33ff88\", strength: 1.5, range: 4, flashing: false };",
+        "    send(\"alarm\");",
+        "    log(\"Switch clicked\");",
+        "    await wait(0.3);",
+        "    self.parts.body.light = null;",
+        "  });",
+        "});"
+      ]
+    }
+  },
+  "objects": [
+    {
+      "id": "android-1",
+      "definition": "android",
+      "position": {
+        "x": 0,
+        "y": 0,
+        "z": 2
+      },
+      "rotation": 180
+    },
+    {
+      "id": "switch-1",
+      "definition": "click-switch",
+      "name": "Alarm switch",
+      "position": {
+        "x": -2.2,
+        "y": 0,
+        "z": -1.5
+      },
+      "rotation": 0
+    },
+    {
+      "id": "beacon-1",
+      "definition": "alarm-beacon",
+      "name": "Warning beacon",
+      "position": {
+        "x": 2.2,
+        "y": 0,
+        "z": -1.5
+      },
+      "rotation": 0
+    }
+  ]
+}

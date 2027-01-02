@@ -31,6 +31,7 @@ interface ActiveMission {
   readonly loadLog: readonly LogEntry[];
   readonly models: ReadonlyMap<string, LoadedModel>;
   readonly sounds: ReadonlyMap<string, AudioBuffer>;
+  readonly failedSounds: ReadonlySet<string>;
   readonly wasm: WebAssembly.Module;
 }
 
@@ -57,6 +58,8 @@ let startedLoad = 0;
 let rafId: number | undefined;
 let creditsOpen = false;
 let persistedMuted = false;
+let persistedUnlocked = false;
+let runtimeLog: LogEntry[] = [];
 let previous: number | undefined;
 let previousState: SimulationState | undefined;
 let paused = false;
@@ -100,16 +103,21 @@ function stopLoop() {
   previous = undefined;
 }
 
+function disposeSound() {
+  if (!sound) return;
+  persistedMuted = sound.muted;
+  if (sound.unlocked) persistedUnlocked = true;
+  sound.dispose();
+  sound = undefined;
+}
+
 function stopActiveRun() {
   stopLoop();
   runner.stop();
+  runtimeLog = [];
   previousState = undefined;
   rendering?.unmount();
-  if (sound) {
-    persistedMuted = sound.muted;
-    sound.dispose();
-    sound = undefined;
-  }
+  disposeSound();
 }
 
 function stepOnce(): readonly SimulationEvent[] {
@@ -136,7 +144,7 @@ function advance(steps: number) {
   for (let i = 0; i < steps; i++) {
     events.push(...stepOnce());
   }
-  rendering.draw(runner.state);
+  rendering.draw(runner.state, undefined, events);
   sound.update(runner.state, events);
   syncOutcomeView();
 }
@@ -176,6 +184,7 @@ function frame(now: number) {
     !finished && previousState
       ? { previous: previousState, alpha: clock.fraction }
       : undefined,
+    events,
   );
   sound.update(runner.state, events);
   if (finished) syncOutcomeView();
@@ -192,6 +201,7 @@ async function beginRun(loaded: ActiveMission, seed: number | undefined) {
 
   stopLoop();
   clock.reset();
+  runtimeLog = [];
   // Passing a pre-created codeRunner lets runner.start initialize synchronously before returning.
   void runner.start(loaded.mission, {
     seed,
@@ -204,12 +214,18 @@ async function beginRun(loaded: ActiveMission, seed: number | undefined) {
   rendering ??= createRendering(canvas);
   rendering.mount(runner.state, loaded.models);
 
-  sound?.dispose();
+  disposeSound();
   sound = createSound(
     {
       sounds: loaded.sounds,
       backgroundSound: loaded.mission.backgroundSound,
       muted: persistedMuted,
+      unlocked: persistedUnlocked,
+      catalog: assetCatalog,
+      failedSounds: loaded.failedSounds,
+      onLog(entry) {
+        runtimeLog.push(entry);
+      },
     },
     window,
   );
@@ -242,7 +258,7 @@ async function startMission(
   pageUi.showLoading();
   syncInput();
 
-  const used = collectUsedAssets(mission);
+  const used = collectUsedAssets(mission, assetCatalog);
   const [loadedModels, loadedSounds, wasm] = await Promise.all([
     loadMissionModels(used.models, assetCatalog),
     loadMissionSounds(used.sounds, assetCatalog),
@@ -256,6 +272,7 @@ async function startMission(
     loadLog: [...warnings, ...loadedModels.log, ...loadedSounds.log],
     models: loadedModels.models,
     sounds: loadedSounds.sounds,
+    failedSounds: loadedSounds.failed,
     wasm,
   };
   await beginRun(activeMission, seed);
@@ -284,7 +301,7 @@ async function openMissionFile(file: File) {
 
 function restartMission() {
   if (!activeMission) return;
-  if (sound) persistedMuted = sound.muted;
+  disposeSound();
   // A second click while the interpreter is being created replaces the first.
   activeLoad += 1;
   void beginRun(activeMission, undefined);
@@ -365,7 +382,7 @@ if (import.meta.env.MODE !== "production") {
       return runner.running ? runner.state : null;
     },
     get log() {
-      return runner.log;
+      return [...runner.log, ...runtimeLog];
     },
     get seed() {
       return runner.seed;
@@ -375,6 +392,9 @@ if (import.meta.env.MODE !== "production") {
     },
     get startedSounds() {
       return sound?.started ?? [];
+    },
+    get activeSounds() {
+      return sound?.active ?? [];
     },
     get clip() {
       return rendering?.clip ?? null;

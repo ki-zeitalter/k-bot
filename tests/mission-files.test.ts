@@ -962,6 +962,88 @@ describe("collectUsedAssets", () => {
     expect([...used.models].toSorted()).toEqual(["android", "supply-crate"]);
     expect([...used.sounds].toSorted()).toEqual(["landing", "station-hum"]);
   });
+
+  test("collects sound and model Assets named in asset Properties and string literals in Object Code of used definitions", () => {
+    const result = readMission(
+      minimalMissionJson({
+        definitions: {
+          beacon: {
+            name: "Beacon",
+            parts: {},
+            builtIn: {},
+            properties: {
+              chime: { type: "asset", default: "overridden-default-sound" },
+              kept: { type: "asset", default: "door-sound" },
+            },
+            actions: {
+              ping: {
+                label: "Ping",
+                player: false,
+                available: true,
+                values: {
+                  tone: { type: "asset", default: "action-default-sound" },
+                },
+              },
+            },
+            code: [
+              '// comment mentioning "unused-sound" should be ignored',
+              "on(MISSION_STARTED, () => {",
+              '  self.playSound("click");',
+              "  self.sound = 'siren';",
+              "  log(`not-an-asset`);",
+              "});",
+            ],
+          },
+          unusedDef: {
+            name: "Unused",
+            parts: {},
+            builtIn: {},
+            properties: {
+              chime: { type: "asset", default: "unused-sound" },
+            },
+            actions: {},
+            code: ['self.playSound("unused-sound");'],
+          },
+        },
+        objects: [
+          {
+            id: "android-1",
+            definition: "android",
+            position: { x: 0, y: 0, z: 0 },
+          },
+          {
+            id: "beacon-1",
+            definition: "beacon",
+            position: { x: 2, y: 0, z: 0 },
+            properties: { chime: "extra-sound" },
+          },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const catalog = new Map<string, { readonly kind: "model" | "sound" }>([
+      ["android", { kind: "model" }],
+      ["click", { kind: "sound" }],
+      ["siren", { kind: "sound" }],
+      ["door-sound", { kind: "sound" }],
+      ["action-default-sound", { kind: "sound" }],
+      ["overridden-default-sound", { kind: "sound" }],
+      ["extra-sound", { kind: "sound" }],
+      ["unused-sound", { kind: "sound" }],
+    ]);
+    const used = collectUsedAssets(result.mission, catalog);
+    expect([...used.models].toSorted()).toEqual(["android"]);
+    expect([...used.sounds].toSorted()).toEqual([
+      "action-default-sound",
+      "click",
+      "door-sound",
+      "extra-sound",
+      "landing",
+      "siren",
+    ]);
+  });
 });
 
 describe("writeMission", () => {
@@ -1162,6 +1244,7 @@ describe("writeMission", () => {
 
   test("reading and writing the repository Mission files produces identical text", () => {
     for (const file of [
+      "missions/alarm-beacon.json",
       "missions/automatic-door.json",
       "missions/station-yard.json",
     ]) {

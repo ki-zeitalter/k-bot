@@ -20,6 +20,7 @@ import {
   type ObjectCodeHost,
   type ObjectCodeRunner,
   type PartialPosition,
+  type PartLight,
   type Waiter,
 } from "../simulation/index.ts";
 import { SANDBOX_BOOTSTRAP } from "./sandbox-bootstrap.ts";
@@ -93,6 +94,15 @@ function readPartialPosition(handle: JSValueHandle): PartialPosition {
 
 function readOptionalNumber(handle: JSValueHandle): number | null {
   return handle.isNull || handle.isUndefined ? null : handle.toNumber();
+}
+
+function readPartLight(handle: JSValueHandle): PartLight | null {
+  if (handle.isNull || handle.isUndefined) return null;
+  const color = handle.getProp("color").consume((h) => h.toString());
+  const strength = handle.getProp("strength").consume((h) => h.toNumber());
+  const range = handle.getProp("range").consume((h) => h.toNumber());
+  const flashing = handle.getProp("flashing").consume((h) => h.toBoolean());
+  return { color, strength, range, flashing };
 }
 
 function withHandles(
@@ -197,6 +207,31 @@ function createHostBridgeObject(
     return visible ? vm.true : vm.false;
   });
 
+  registerFn("getObjectSound", (objectId) => {
+    const sound = getHost().getObjectSound(objectId.toString());
+    if (sound === undefined) return vm.undefined;
+    return sound === null ? vm.null : vm.newString(sound);
+  });
+
+  registerFn("setObjectSound", (objectId, soundHandle) => {
+    const sound =
+      soundHandle.isNull || soundHandle.isUndefined
+        ? null
+        : soundHandle.toString();
+    getHost().setObjectSound(objectId.toString(), sound);
+    return vm.undefined;
+  });
+
+  registerFn("playSound", (objectId, asset) => {
+    getHost().playSound(objectId.toString(), asset.toString());
+    return vm.undefined;
+  });
+
+  registerFn("playAnimation", (objectId, clip) => {
+    getHost().playAnimation(objectId.toString(), clip.toString());
+    return vm.undefined;
+  });
+
   registerFn("getPartPosition", (objectId, partName) => {
     const pos = getHost().getPartPosition(
       objectId.toString(),
@@ -211,6 +246,24 @@ function createHostBridgeObject(
       partName.toString(),
     );
     return rot !== undefined ? vm.newNumber(rot) : vm.undefined;
+  });
+
+  registerFn("getPartLight", (objectId, partName) => {
+    const light = getHost().getPartLight(
+      objectId.toString(),
+      partName.toString(),
+    );
+    if (light === undefined) return vm.undefined;
+    return light === null ? vm.null : vm.hostToHandle(light);
+  });
+
+  registerFn("setPartLight", (objectId, partName, lightHandle) => {
+    getHost().setPartLight(
+      objectId.toString(),
+      partName.toString(),
+      readPartLight(lightHandle),
+    );
+    return vm.undefined;
   });
 
   registerFn("findObjectsByTag", (tag) => {

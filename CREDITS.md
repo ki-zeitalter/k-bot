@@ -13,6 +13,14 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Credit: Model created with Meshy – CC BY 4.0
 - Folder: `assets/android`
 
+## Click
+
+- Kind: sound
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/click`
+
 ## Sliding door
 
 - Kind: sound
@@ -29,6 +37,14 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Licence: CC BY-NC-SA 4.0
 - Changes: Trimmed to the impact and faded out at the end, by ki-zeitalter
 - Folder: `assets/landing`
+
+## Siren
+
+- Kind: sound
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/siren`
 
 ## Station hum
 
