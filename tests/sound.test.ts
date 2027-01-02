@@ -1,0 +1,315 @@
+import { expect, test } from "vitest";
+import type { AssetEntry } from "../src/asset-catalog/types.ts";
+import type {
+  ObjectState,
+  Position,
+  SimulationEvent,
+  SimulationState,
+} from "../src/simulation/index.ts";
+import {
+  createSoundController,
+  type PositionalSoundHandle,
+  type SoundBackend,
+  type SoundGesture,
+  type SoundLoadResult,
+  type SoundOutput,
+  type SoundPlaybackHandle,
+} from "../src/sound/controller.ts";
+
+interface RecordedOneShot {
+  readonly sound: string;
+  readonly position: Position;
+}
+
+interface RecordedBackground {
+  readonly sound: string;
+  stopped: boolean;
+}
+
+interface RecordedLasting {
+  readonly sound: string;
+  position: Position;
+  readonly positions: Position[];
+  stopped: boolean;
+}
+
+interface DeferredLoad {
+  readonly url: string;
+  readonly name: string;
+  resolve(result: SoundLoadResult<string>): void;
+}
+
+interface FakeOutput {
+  running: boolean;
+  muted: boolean;
+  listenerPosition: Position;
+  readonly listenerPositions: Position[];
+  readonly oneShots: RecordedOneShot[];
+  readonly backgrounds: RecordedBackground[];
+  readonly lastings: RecordedLasting[];
+  suspendCount: number;
+  resumeCount: number;
+  closed: boolean;
+}
+
+function createFakeSoundBackend(options?: {
+  initialRunning?: boolean;
+  initialHidden?: boolean;
+}) {
+  let hidden = options?.initialHidden ?? false;
+  let unlockListener: ((gesture: SoundGesture) => void) | undefined;
+  let visibilityListener: ((hidden: boolean) => void) | undefined;
+  let unlockListenCount = 0;
+  let visibilityListenCount = 0;
+  const outputs: FakeOutput[] = [];
+  const loadRequests: DeferredLoad[] = [];
+  const loggedErrors: string[] = [];
+
+  const backend: SoundBackend<string> = {
+    listenUnlock(onGesture) {
+      unlockListenCount += 1;
+      unlockListener = onGesture;
+      return () => {
+        if (unlockListener === onGesture) unlockListener = undefined;
+      };
+    },
+    listenVisibility(onVisibilityChange) {
+      visibilityListenCount += 1;
+      visibilityListener = onVisibilityChange;
+      return () => {
+        if (visibilityListener === onVisibilityChange) {
+          visibilityListener = undefined;
+        }
+      };
+    },
+    isHidden() {
+      return hidden;
+    },
+    createOutput(muted, listenerPosition): SoundOutput<string> {
+      const record: FakeOutput = {
+        running: options?.initialRunning ?? true,
+        muted,
+        listenerPosition: { ...listenerPosition },
+        listenerPositions: [{ ...listenerPosition }],
+        oneShots: [],
+        backgrounds: [],
+        lastings: [],
+        suspendCount: 0,
+        resumeCount: 0,
+        closed: false,
+      };
+      outputs.push(record);
+
+      return {
+        get running() {
+          return record.running;
+        },
+        setMuted(next) {
+          record.muted = next;
+        },
+        setListenerPosition(position) {
+          record.listenerPosition = { ...position };
+          record.listenerPositions.push({ ...position });
+        },
+        playOneShot(sound, position) {
+          record.oneShots.push({ sound, position: { ...position } });
+        },
+        playBackground(sound): SoundPlaybackHandle {
+          const bg: RecordedBackground = { sound, stopped: false };
+          record.backgrounds.push(bg);
+          return {
+            stop() {
+              bg.stopped = true;
+            },
+          };
+        },
+        playLasting(sound, position): PositionalSoundHandle {
+          const lasting: RecordedLasting = {
+            sound,
+            position: { ...position },
+            positions: [{ ...position }],
+            stopped: false,
+          };
+          record.lastings.push(lasting);
+          return {
+            setPosition(next) {
+              lasting.position = { ...next };
+              lasting.positions.push({ ...next });
+            },
+            stop() {
+              lasting.stopped = true;
+            },
+          };
+        },
+        suspend() {
+          record.suspendCount += 1;
+          record.running = false;
+        },
+        resume() {
+          record.resumeCount += 1;
+          record.running = true;
+        },
+        close() {
+          record.closed = true;
+          record.running = false;
+        },
+      };
+    },
+    loadSound(url, name) {
+      return new Promise<SoundLoadResult<string>>((resolve) => {
+        loadRequests.push({ url, name, resolve });
+      });
+    },
+    logError(message) {
+      loggedErrors.push(message);
+    },
+  };
+
+  return {
+    backend,
+    outputs,
+    loadRequests,
+    loggedErrors,
+    get unlockListenersActive() {
+      return unlockListener !== undefined;
+    },
+    get visibilityListenersActive() {
+      return visibilityListener !== undefined;
+    },
+    get unlockListenCount() {
+      return unlockListenCount;
+    },
+    get visibilityListenCount() {
+      return visibilityListenCount;
+    },
+    triggerGesture(gesture: SoundGesture) {
+      unlockListener?.(gesture);
+    },
+    setHidden(next: boolean) {
+      hidden = next;
+      visibilityListener?.(next);
+    },
+  };
+}
+
+function makeObject(
+  id: string,
+  options: { position?: Position; sound?: string | null } = {},
+): ObjectState {
+  return {
+    id,
+    definition: "prop",
+    name: id,
+    tags: [],
+    position: options.position ?? { x: 0, y: 0, z: 0 },
+    rotation: 0,
+    visible: true,
+    sound: options.sound ?? null,
+    parts: {},
+    properties: {},
+    available: {},
+  };
+}
+
+function makeState(
+  options: {
+    step?: number;
+    androidPosition?: Position;
+    objects?: readonly ObjectState[];
+  } = {},
+): SimulationState {
+  const androidPosition = options.androidPosition ?? { x: 0, y: 0, z: 0 };
+  return {
+    step: options.step ?? 0,
+    bounds: { minX: -10, minZ: -10, maxX: 10, maxZ: 10 },
+    outcome: { status: "running" },
+    android: {
+      id: "android-1",
+      position: androidPosition,
+      facing: { x: 0, z: 1 },
+      movement: "standing",
+      distance: 0,
+    },
+    objects: options.objects ?? [],
+    randomState: 1,
+    queue: [],
+    movements: [],
+    waits: [],
+    routines: {},
+    disabledObjects: [],
+    removedObjects: [],
+    nextWaitId: 1,
+    nextRoutineId: 1,
+  };
+}
+
+function makeCatalog(
+  entries: readonly [string, AssetEntry["kind"], string][],
+): ReadonlyMap<string, AssetEntry> {
+  return new Map(entries.map(([name, kind, url]) => [name, { name, kind, url }]));
+}
+
+test("stays quiet until unlocked by a non-shortcut gesture, then starts background sound once", () => {
+  const fake = createFakeSoundBackend();
+  const sound = createSoundController(fake.backend);
+  sound.mount({
+    sounds: new Map([
+      ["station-hum", "buf:station-hum"],
+      ["landing", "buf:landing"],
+    ]),
+    backgroundSound: "station-hum",
+  });
+
+  const events: SimulationEvent[] = [
+    { type: "landing", position: { x: 1, y: 0, z: 2 } },
+  ];
+  sound.update(makeState({ step: 1 }), events);
+
+  expect(sound.unlocked).toBe(false);
+  expect(sound.started).toEqual([]);
+  expect(sound.active).toEqual([]);
+  expect(fake.outputs).toHaveLength(0);
+  expect(fake.unlockListenersActive).toBe(true);
+
+  // Shortcut keys and bare modifier keys must not unlock sound.
+  const shortcuts: SoundGesture[] = [
+    { type: "keydown", key: "Control", ctrlKey: false, metaKey: false, altKey: false },
+    { type: "keydown", key: "Alt", ctrlKey: false, metaKey: false, altKey: false },
+    { type: "keydown", key: "Meta", ctrlKey: false, metaKey: false, altKey: false },
+    { type: "keydown", key: "m", ctrlKey: true, metaKey: false, altKey: false },
+    { type: "keydown", key: "m", ctrlKey: false, metaKey: true, altKey: false },
+    { type: "keydown", key: "m", ctrlKey: false, metaKey: false, altKey: true },
+  ];
+  for (const gesture of shortcuts) {
+    fake.triggerGesture(gesture);
+  }
+  expect(sound.unlocked).toBe(false);
+  expect(sound.started).toEqual([]);
+  expect(fake.outputs).toHaveLength(0);
+
+  // A non-shortcut gesture unlocks sound, starts background loop, and detaches unlock listeners.
+  fake.triggerGesture({ type: "pointer" });
+  expect(sound.unlocked).toBe(true);
+  expect(fake.outputs).toHaveLength(1);
+  expect(fake.unlockListenersActive).toBe(false);
+  expect(sound.started).toEqual([{ name: "station-hum", loop: true }]);
+  expect(sound.active).toEqual([{ name: "station-hum", loop: true }]);
+  expect(fake.outputs[0]!.backgrounds).toEqual([
+    { sound: "buf:station-hum", stopped: false },
+  ]);
+
+  // Further gestures do not create a second output or restart the background sound.
+  fake.triggerGesture({
+    type: "keydown",
+    key: "ArrowRight",
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+  });
+  expect(fake.outputs).toHaveLength(1);
+  expect(sound.started).toEqual([{ name: "station-hum", loop: true }]);
+
+  // Ensure helper isn't unused before later slices.
+  expect(makeCatalog([])).toBeInstanceOf(Map);
+  expect(makeObject("a").id).toBe("a");
+});
