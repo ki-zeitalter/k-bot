@@ -3301,10 +3301,189 @@ test("interface functions and accessors cannot be mutated through .prototype or 
 
   const codeLogs = runner.log
     .filter((e) => e.kind === "code")
-    .map((e) => [e.object, e.text]);
+    .map((e): readonly [string | undefined, string] => [e.object, e.text]);
   expect(codeLogs).toEqual([
     ["att-1", "proto-blocked 24 24"],
     ["tgt-1", "target-clean false false"],
   ]);
   expect(runner.log.filter((e) => e.kind === "error")).toEqual([]);
+});
+
+test("out of memory with cyclic references, pending waits and queued Routines switches off only the offending object and releases its memory for reuse", async () => {
+  const mission = makeMission({
+    definitions: {
+      cycleHog: {
+        ...doorDefinition([
+          "let root = null;",
+          "on(MISSION_STARTED, async () => {",
+          "  for (let w = 0; w < 5000; w++) wait(100);",
+          "  for (let s = 0; s < 500; s++) {",
+          "    for (let i = 0; i < 4000; i++) {",
+          "      const a = { next: root };",
+          "      const b = { peer: a };",
+          "      a.peer = b;",
+          "      root = a;",
+          "    }",
+          "    await wait(0);",
+          "  }",
+          "});",
+          'on("after-oom", () => { log("hog-should-be-off"); });',
+          'action("ping", () => { log("hog-action-should-be-off"); });',
+        ]),
+        actions: { ping: actionDecl(true) },
+      },
+      behaveHog: {
+        ...doorDefinition([
+          'on("run-behave-oom", () => {',
+          "  const held = [];",
+          "  for (let i = 0; i < 40000; i++) held.push({ a: i, b: i + 1 });",
+          "  behave(() => { log(held.length); });",
+          "  const more = [];",
+          "  while (true) more.push([1, 2, 3]);",
+          "});",
+        ]),
+      },
+      bigWorker: {
+        ...doorDefinition([
+          "const stash = [];",
+          'on("allocate-after-oom", async () => {',
+          "  // Allocates ~20 MB of cyclic objects; only succeeds if both hogs' memory was released.",
+          "  for (let s = 0; s < 35; s++) {",
+          "    for (let i = 0; i < 4000; i++) {",
+          "      const a = { s, i };",
+          "      const b = { peer: a };",
+          "      a.peer = b;",
+          "      stash.push(a);",
+          "    }",
+          "    await wait(0);",
+          "  }",
+          '  log("worker-reused-memory", stash.length);',
+          "});",
+          "on(ACTION_REFUSED, ({ sender, action }) => {",
+          '  log("refused", sender.id, action);',
+          "});",
+        ]),
+      },
+      trigger: {
+        ...doorDefinition([
+          'action("go", () => {',
+          '  send("after-oom");',
+          '  send("run-behave-oom");',
+          '  send("allocate-after-oom");',
+          "});",
+        ]),
+        actions: { go: actionDecl(true) },
+      },
+    },
+    extraObjects: [
+      { id: "hog-1", definition: "cycleHog", position: { x: 0, y: 0, z: 0 } },
+      {
+        id: "hog-2",
+        definition: "behaveHog",
+        position: { x: 0.5, y: 0, z: 0 },
+      },
+      {
+        id: "work-1",
+        definition: "bigWorker",
+        position: { x: 1, y: 0, z: 0 },
+      },
+      { id: "trig-1", definition: "trigger", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+
+  // Advance until hog-1 exhausts the 32 MB limit and is switched off.
+  let oomStep = 0;
+  for (let i = 0; i < 200; i++) {
+    runner.step(IDLE);
+    if (runner.state.disabledObjects.includes("hog-1")) {
+      oomStep = runner.state.step;
+      break;
+    }
+  }
+  expect(oomStep).toBeGreaterThan(0);
+  expect(runner.state.disabledObjects).toEqual(["hog-1"]);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([
+    expect.objectContaining({
+      step: oomStep,
+      object: "hog-1",
+      definition: "cycleHog",
+      line: expect.any(Number),
+      text: expect.stringMatching(/out of memory/),
+    }),
+  ]);
+
+  // Now ask trig-1 to trigger an event, hog-2's queued-Routine OOM, and work-1's ~20 MB allocation,
+  // plus call an action on hog-1.
+  runner.step({
+    ...IDLE,
+    actionCalls: [
+      { caller: "android-1", target: "trig-1", action: "go" },
+      { caller: "android-1", target: "hog-1", action: "ping" },
+    ],
+  });
+  advance(runner, 50, IDLE);
+
+  expect(runner.state.disabledObjects).toEqual(["hog-1", "hog-2"]);
+  expect(runner.log.filter((e) => e.kind === "error")).toHaveLength(2);
+  const codeLogs = runner.log
+    .filter((e) => e.kind === "code")
+    .map((e): readonly [string | undefined, string] => [e.object, e.text]);
+  expect(codeLogs).toContainEqual(["work-1", "refused hog-1 ping"]);
+  expect(codeLogs).toContainEqual(["work-1", "worker-reused-memory 140000"]);
+  expect(codeLogs.some(([, text]) => text.includes("hog-should-be-off"))).toBe(
+    false,
+  );
+  expect(
+    codeLogs.some(([, text]) => text.includes("hog-action-should-be-off")),
+  ).toBe(false);
+});
+
+test("out of memory on a completely full cyclic heap with many pending waits still disables the object cleanly", async () => {
+  const mission = makeMission({
+    definitions: {
+      cycleHog: {
+        name: "Cycle hog",
+        parts: {},
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "let root = null;",
+          "on(MISSION_STARTED, async () => {",
+          "  for (let w = 0; w < 5000; w++) wait(100);",
+          "  for (let s = 0; s < 500; s++) {",
+          "    for (let i = 0; i < 4000; i++) {",
+          "      const a = { next: root };",
+          "      const b = { peer: a };",
+          "      a.peer = b;",
+          "      root = a;",
+          "    }",
+          "    await wait(0);",
+          "  }",
+          "});",
+        ],
+      },
+    },
+    extraObjects: [
+      {
+        id: "cycle-hog-1",
+        definition: "cycleHog",
+        position: { x: 1, y: 0, z: 0 },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  advance(runner, 150, IDLE);
+  expect(runner.state.disabledObjects).toEqual(["cycle-hog-1"]);
+  expect(runner.log.filter((e) => e.kind === "error")).toEqual([
+    expect.objectContaining({
+      object: "cycle-hog-1",
+      definition: "cycleHog",
+      line: 6,
+      text: expect.stringMatching(/out of memory/),
+    }),
+  ]);
 });

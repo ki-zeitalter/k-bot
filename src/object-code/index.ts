@@ -406,6 +406,15 @@ export async function createObjectCodeRunner(
     }
   }
 
+  function withoutMemoryLimit<T>(fn: () => T): T {
+    vm["exports"].qjs_set_memory_limit(0);
+    try {
+      return fn();
+    } finally {
+      vm["exports"].qjs_set_memory_limit(MEMORY_LIMIT_BYTES);
+    }
+  }
+
   /**
    * Empties the queue of promise reactions without running any Object Code. After a stop, what is left
    * there belongs to the stopped object and would otherwise run in the turn of the next one. With a
@@ -413,33 +422,37 @@ export async function createObjectCodeRunner(
    */
   function discardJobs(): void {
     discardingJobs = true;
-    vm["exports"].qjs_set_max_stack_size(1);
-    try {
-      for (;;) {
-        try {
-          vm.executePendingJobs();
-          return;
-        } catch (error) {
-          if (!(error instanceof JSException)) throw error;
-          error.dispose();
+    withoutMemoryLimit(() => {
+      vm["exports"].qjs_set_max_stack_size(1);
+      try {
+        for (;;) {
+          try {
+            vm.executePendingJobs();
+            return;
+          } catch (error) {
+            if (!(error instanceof JSException)) throw error;
+            error.dispose();
+          }
         }
+      } finally {
+        vm["exports"].qjs_set_max_stack_size(DEFAULT_STACK_SIZE);
+        discardingJobs = false;
       }
-    } finally {
-      vm["exports"].qjs_set_max_stack_size(DEFAULT_STACK_SIZE);
-      discardingJobs = false;
-    }
+    });
   }
 
   function disableInVm(objectId: string): void {
     if (disposed) return;
     interruptBudgetEnabled = false;
-    const idHandle = vm.newString(objectId);
-    try {
-      callBridge("disableObject", idHandle).dispose();
-    } finally {
-      idHandle.dispose();
-    }
-    vm.runGC();
+    withoutMemoryLimit(() => {
+      const idHandle = vm.newString(objectId);
+      try {
+        callBridge("disableObject", idHandle).dispose();
+      } finally {
+        idHandle.dispose();
+      }
+      vm.runGC();
+    });
   }
 
   /** Logs what went wrong, and returns the error text if the object had to be switched off. */
@@ -459,6 +472,7 @@ export async function createObjectCodeRunner(
     error.dispose();
     if (fatal) {
       interruptBudgetEnabled = false;
+      for (const identity of rejections.keys()) dropRejection(identity);
       discardJobs();
       disableInVm(objectId);
     }
@@ -508,7 +522,9 @@ export async function createObjectCodeRunner(
     } finally {
       interruptBudgetEnabled = false;
       for (const identity of rejections.keys()) dropRejection(identity);
-      callBridge("clearActiveContext").dispose();
+      withoutMemoryLimit(() => {
+        callBridge("clearActiveContext").dispose();
+      });
     }
     return fatalError;
   }
@@ -627,12 +643,15 @@ export async function createObjectCodeRunner(
 
     dispatchObjectEvent(objectId, name, sender, values) {
       if (disposed) return;
-      const idHandle = vm.newString(objectId);
-      const nameHandle = vm.newString(name);
-      const senderHandle = sender === null ? vm.null : vm.newString(sender);
-      const valuesHandle = vm.hostToHandle(values);
-      try {
-        runWithBudget(objectId, () => {
+      runWithBudget(objectId, () => {
+        const idHandle = vm.newString(objectId);
+        let nameHandle: JSValueHandle | undefined;
+        let senderHandle: JSValueHandle | undefined;
+        let valuesHandle: JSValueHandle | undefined;
+        try {
+          nameHandle = vm.newString(name);
+          senderHandle = sender === null ? vm.null : vm.newString(sender);
+          valuesHandle = vm.hostToHandle(values);
           callBridge(
             "dispatchObjectEvent",
             idHandle,
@@ -640,27 +659,29 @@ export async function createObjectCodeRunner(
             senderHandle,
             valuesHandle,
           ).dispose();
-        });
-        drainPendingRoutines();
-      } finally {
-        idHandle.dispose();
-        nameHandle.dispose();
-        if (sender !== null) senderHandle.dispose();
-        valuesHandle.dispose();
-      }
+        } finally {
+          valuesHandle?.dispose();
+          if (sender !== null) senderHandle?.dispose();
+          nameHandle?.dispose();
+          idHandle.dispose();
+        }
+      });
+      drainPendingRoutines();
     },
 
     dispatchActionCall(call): ActionCallOutcome {
       if (disposed) {
         return { status: "refused", reason: "Object Code is switched off" };
       }
-      const targetHandle = vm.newString(call.target);
-      const actionHandle = vm.newString(call.action);
-      const callerHandle = vm.newString(call.caller);
-      const valuesHandle = vm.hostToHandle(call.values);
-      let outcome: ActionCallOutcome;
-      try {
-        const fatalError = runWithBudget(call.target, () => {
+      const fatalError = runWithBudget(call.target, () => {
+        const targetHandle = vm.newString(call.target);
+        let actionHandle: JSValueHandle | undefined;
+        let callerHandle: JSValueHandle | undefined;
+        let valuesHandle: JSValueHandle | undefined;
+        try {
+          actionHandle = vm.newString(call.action);
+          callerHandle = vm.newString(call.caller);
+          valuesHandle = vm.hostToHandle(call.values);
           callBridge(
             "startActionCall",
             targetHandle,
@@ -668,46 +689,49 @@ export async function createObjectCodeRunner(
             callerHandle,
             valuesHandle,
           ).dispose();
-        });
+        } finally {
+          valuesHandle?.dispose();
+          callerHandle?.dispose();
+          actionHandle?.dispose();
+          targetHandle.dispose();
+        }
+      });
+      const outcome = withoutMemoryLimit((): ActionCallOutcome => {
         const resultHandle = callBridge("finishActionCall");
         try {
           if (fatalError !== null) {
-            outcome = { status: "refused", reason: fatalError };
-          } else {
-            const status = resultHandle
-              .getProp("status")
-              .consume((h) => h.toString());
-            if (status === "refused") {
-              const reason = resultHandle
-                .getProp("reason")
-                .consume((h) => h.toString());
-              outcome = { status: "refused", reason };
-            } else {
-              outcome = { status: "performed" };
-            }
+            return { status: "refused", reason: fatalError };
           }
+          const status = resultHandle
+            .getProp("status")
+            .consume((h) => h.toString());
+          if (status === "refused") {
+            const reason = resultHandle
+              .getProp("reason")
+              .consume((h) => h.toString());
+            return { status: "refused", reason };
+          }
+          return { status: "performed" };
         } finally {
           resultHandle.dispose();
         }
-        drainPendingRoutines();
-      } finally {
-        targetHandle.dispose();
-        actionHandle.dispose();
-        callerHandle.dispose();
-        valuesHandle.dispose();
-      }
+      });
+      drainPendingRoutines();
       return outcome;
     },
 
     resumeWait({ waitId, objectId, routineId }: Waiter, value) {
       if (disposed) return;
-      const waitIdHandle = vm.newNumber(waitId);
-      const objectIdHandle = vm.newString(objectId);
-      const routineIdHandle =
-        routineId === null ? vm.null : vm.newNumber(routineId);
-      const valueHandle = vm.hostToHandle(value);
-      try {
-        runWithBudget(objectId, () => {
+      runWithBudget(objectId, () => {
+        const waitIdHandle = vm.newNumber(waitId);
+        let objectIdHandle: JSValueHandle | undefined;
+        let routineIdHandle: JSValueHandle | undefined;
+        let valueHandle: JSValueHandle | undefined;
+        try {
+          objectIdHandle = vm.newString(objectId);
+          routineIdHandle =
+            routineId === null ? vm.null : vm.newNumber(routineId);
+          valueHandle = vm.hostToHandle(value);
           callBridge(
             "resolveWait",
             waitIdHandle,
@@ -715,24 +739,26 @@ export async function createObjectCodeRunner(
             routineIdHandle,
             valueHandle,
           ).dispose();
-        });
-        drainPendingRoutines();
-      } finally {
-        waitIdHandle.dispose();
-        objectIdHandle.dispose();
-        if (routineId !== null) routineIdHandle.dispose();
-        valueHandle.dispose();
-      }
+        } finally {
+          valueHandle?.dispose();
+          if (routineId !== null) routineIdHandle?.dispose();
+          objectIdHandle?.dispose();
+          waitIdHandle.dispose();
+        }
+      });
+      drainPendingRoutines();
     },
 
     cancelWaits(waitIds) {
       if (disposed || waitIds.length === 0) return;
-      const handle = vm.hostToHandle(waitIds);
-      try {
-        callBridge("cancelWaits", handle).dispose();
-      } finally {
-        handle.dispose();
-      }
+      withoutMemoryLimit(() => {
+        const handle = vm.hostToHandle(waitIds);
+        try {
+          callBridge("cancelWaits", handle).dispose();
+        } finally {
+          handle.dispose();
+        }
+      });
     },
 
     disableObject(objectId) {
