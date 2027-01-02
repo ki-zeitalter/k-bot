@@ -9,16 +9,13 @@ import {
   type SimulationEvent,
   type SimulationState,
 } from "../simulation/index.ts";
-import {
-  createPlaceholderBox,
-  disposeObjectResources,
-  type LoadedModel,
-} from "./assets.ts";
+import { createPlaceholderBox, type LoadedModel } from "./assets.ts";
 import {
   createCharacterAnimation,
   type CharacterAnimation,
   type ClipName,
 } from "./character-animation.ts";
+import { disposeObjectGraph } from "./dispose.ts";
 import { createGameCamera, VIEW_HEIGHT } from "./game-camera.ts";
 import type { Interpolation } from "./interpolation.ts";
 import { buildLuminanceMask } from "./luminance-mask.ts";
@@ -103,7 +100,7 @@ export interface Rendering {
   readonly clip: ClipName | null;
   /** Where the camera shows a position, in CSS pixels from the top left of the viewport. */
   toScreen(position: Position): { x: number; y: number };
-  /** Unmounts the active Mission, detaches viewport observers, and releases GPU resources. */
+  /** Unmounts the active Mission, detaches viewport observers, and releases Three.js and WebGL allocations. */
   dispose(): void;
 }
 
@@ -197,10 +194,10 @@ function disposeObjectNode(
     lightSystem?.removePart(part.lightHandle);
     part.clipPlayer?.dispose();
     if (part.placeholder) {
-      disposeObjectResources(part.placeholder);
+      disposeObjectGraph(part.placeholder);
     }
     part.clonedVisual?.traverse((child) => {
-      if (child instanceof SkinnedMesh) child.skeleton.dispose();
+      if (child instanceof SkinnedMesh) child.skeleton?.dispose();
     });
   }
   node.group.removeFromParent();
@@ -276,6 +273,20 @@ function positiveSize(width: number, height: number): ViewportSize | undefined {
   return width > 0 && height > 0 ? { width, height } : undefined;
 }
 
+function measureContentBox(element: HTMLElement): ViewportSize | undefined {
+  const style = window.getComputedStyle(element);
+  const horizontalPadding =
+    (Number.parseFloat(style.paddingLeft) || 0) +
+    (Number.parseFloat(style.paddingRight) || 0);
+  const verticalPadding =
+    (Number.parseFloat(style.paddingTop) || 0) +
+    (Number.parseFloat(style.paddingBottom) || 0);
+  return positiveSize(
+    element.clientWidth - horizontalPadding,
+    element.clientHeight - verticalPadding,
+  );
+}
+
 function createWindowViewportAdapter(): ViewportAdapter {
   return {
     measure: () => positiveSize(window.innerWidth, window.innerHeight),
@@ -290,7 +301,7 @@ function createContainerViewportAdapter(
   container: HTMLElement,
 ): ViewportAdapter {
   return {
-    measure: () => positiveSize(container.clientWidth, container.clientHeight),
+    measure: () => measureContentBox(container),
     observe(onResize) {
       const observer =
         typeof ResizeObserver !== "undefined"
@@ -312,6 +323,8 @@ export function createRendering(
 ): Rendering {
   const night = createNightView(canvas, { lamps: false });
   const gameCamera = createGameCamera();
+  const hasCustomViewport = options.viewport !== undefined;
+  const updateCanvasStyle = options.container !== canvas;
   const viewport =
     options.viewport ??
     (options.container
@@ -325,24 +338,56 @@ export function createRendering(
   const focusVector = new Vector3();
   let viewportWidth = 1;
   let viewportHeight = 1;
+  let viewportPixelRatio = 0;
+  let viewportUpdateStyle = true;
+  let hasViewportSize = false;
   let disposed = false;
 
-  function resize(width: number, height: number) {
+  function applyViewportSize(
+    width: number,
+    height: number,
+    updateStyle: boolean,
+  ) {
     if (disposed || width <= 0 || height <= 0) return;
+    const pixelRatio = window.devicePixelRatio;
+    if (
+      hasViewportSize &&
+      width === viewportWidth &&
+      height === viewportHeight &&
+      pixelRatio === viewportPixelRatio &&
+      updateStyle === viewportUpdateStyle
+    ) {
+      return;
+    }
+    hasViewportSize = true;
     viewportWidth = width;
     viewportHeight = height;
-    night.setSize(width, height);
+    viewportPixelRatio = pixelRatio;
+    viewportUpdateStyle = updateStyle;
+    night.setSize(width, height, updateStyle);
     gameCamera.fit(width / height, VIEW_HEIGHT);
   }
 
-  function syncViewport(fallbackToWindow: boolean) {
-    const measured =
-      viewport.measure() ??
-      (fallbackToWindow
-        ? positiveSize(window.innerWidth, window.innerHeight)
-        : undefined);
+  function resize(width: number, height: number) {
+    applyViewportSize(width, height, updateCanvasStyle);
+  }
+
+  function syncViewport(allowWindowFallback: boolean) {
+    const measured = viewport.measure();
     if (measured) {
-      resize(measured.width, measured.height);
+      applyViewportSize(measured.width, measured.height, updateCanvasStyle);
+      return;
+    }
+    if (allowWindowFallback && !hasCustomViewport) {
+      const fallback = positiveSize(window.innerWidth, window.innerHeight);
+      if (fallback) {
+        // Avoid stamping full-window inline CSS onto a canvas inside an initially hidden container.
+        applyViewportSize(
+          fallback.width,
+          fallback.height,
+          options.container === undefined,
+        );
+      }
     }
   }
 

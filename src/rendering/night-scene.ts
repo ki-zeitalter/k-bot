@@ -18,7 +18,7 @@ import {
 } from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { Bounds } from "../simulation/index.ts";
-import { disposeObjectResources } from "./assets.ts";
+import { disposeObjectGraph } from "./dispose.ts";
 
 /** Large enough that the camera never sees the end of the land around the viewer ground. */
 const LAND_SIZE = 140;
@@ -121,7 +121,7 @@ export function createNightScene(
       disposed = true;
       scene.environment = null;
       environmentTarget.dispose();
-      disposeObjectResources(ownedObjects);
+      disposeObjectGraph(ownedObjects);
       for (const light of ownedLights) {
         light.dispose();
       }

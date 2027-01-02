@@ -61,8 +61,9 @@ async function startMission(
   }
 
   activeModels = loadedModels;
+  let started = false;
   try {
-    const started = await playback.start(
+    started = await playback.start(
       {
         mission,
         warnings,
@@ -73,14 +74,11 @@ async function startMission(
       },
       seed !== undefined ? { seed } : undefined,
     );
+  } finally {
     if (!started && activeModels === loadedModels) {
+      playback.stop();
       disposeActiveModels();
     }
-  } catch (error) {
-    if (activeModels === loadedModels) {
-      disposeActiveModels();
-    }
-    throw error;
   }
 }
 

@@ -25,10 +25,10 @@ export interface NightView {
   readonly scene: Scene;
   /** Fits the ground floor to a Mission's bounds. */
   setGround(bounds: Bounds): void;
-  /** In CSS pixels. */
-  setSize(width: number, height: number): void;
+  /** In CSS pixels. Set `updateStyle` to false when CSS controls the canvas element size. */
+  setSize(width: number, height: number, updateStyle?: boolean): void;
   draw(camera: Camera): void;
-  /** Releases the composer, render targets, passes, scene resources, and WebGL renderer. */
+  /** Releases the composer, render targets, passes, scene allocations, and WebGL renderer. */
   dispose(): void;
 }
 
@@ -68,10 +68,10 @@ export function createNightView(
       if (disposed) return;
       nightScene.setGround(bounds);
     },
-    setSize(width, height) {
+    setSize(width, height, updateStyle = true) {
       if (disposed) return;
       renderer.setPixelRatio(window.devicePixelRatio);
-      renderer.setSize(width, height);
+      renderer.setSize(width, height, updateStyle);
       composer.setPixelRatio(window.devicePixelRatio);
       composer.setSize(width, height);
     },
@@ -86,8 +86,8 @@ export function createNightView(
       scenePass.dispose();
       bloomPass.dispose();
       outputPass.dispose();
+      // EffectComposer.dispose() disposes target (renderTarget1), its clone (renderTarget2), and copyPass.
       composer.dispose();
-      target.dispose();
       nightScene.dispose();
       renderer.dispose();
     },

@@ -1,16 +1,18 @@
 import { Document, NodeIO } from "@gltf-transform/core";
 import {
+  BoxGeometry,
   BufferGeometry,
   Material,
   Mesh,
   MeshStandardMaterial,
+  SkinnedMesh,
   Texture,
 } from "three";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AssetEntry } from "../src/asset-catalog/types.ts";
 import {
   createPlaceholderBox,
-  disposeObjectResources,
+  disposeObjectGraph,
   loadMissionModels,
   loadModel,
 } from "../src/rendering/assets.ts";
@@ -203,16 +205,16 @@ test("LoadedMissionModels.dispose frees loaded geometries, materials, and textur
   const textures = [sharedTexture, emissiveTexture];
 
   const disposeCounts = new Map<object, number>();
-  for (const resource of [...geometries, ...materials, ...textures]) {
-    disposeCounts.set(resource, 0);
-    resource.addEventListener("dispose", () => {
-      disposeCounts.set(resource, (disposeCounts.get(resource) ?? 0) + 1);
+  for (const allocation of [...geometries, ...materials, ...textures]) {
+    disposeCounts.set(allocation, 0);
+    allocation.addEventListener("dispose", () => {
+      disposeCounts.set(allocation, (disposeCounts.get(allocation) ?? 0) + 1);
     });
   }
 
   result.dispose();
-  for (const [resource, count] of disposeCounts) {
-    expect(count, `expected ${resource.constructor.name} disposed once`).toBe(
+  for (const [allocation, count] of disposeCounts) {
+    expect(count, `expected ${allocation.constructor.name} disposed once`).toBe(
       1,
     );
   }
@@ -224,7 +226,7 @@ test("LoadedMissionModels.dispose frees loaded geometries, materials, and textur
   }
 });
 
-test("disposeObjectResources frees placeholder BoxGeometry and MeshStandardMaterial", () => {
+test("disposeObjectGraph frees placeholder BoxGeometry and MeshStandardMaterial and handles unbound SkinnedMesh", () => {
   const placeholder = createPlaceholderBox();
   const meshes: Mesh[] = [];
   placeholder.traverse((node) => {
@@ -245,7 +247,19 @@ test("disposeObjectResources frees placeholder BoxGeometry and MeshStandardMater
     });
   }
 
-  disposeObjectResources(placeholder);
+  disposeObjectGraph(placeholder);
   expect(geometryDisposed).toBe(1);
   expect(materialDisposed).toBe(1);
+
+  // An unbound SkinnedMesh has no skeleton yet; disposal still frees its geometry and material.
+  const unbound = new SkinnedMesh(
+    new BoxGeometry(1, 1, 1),
+    new MeshStandardMaterial(),
+  );
+  let unboundGeometryDisposed = 0;
+  unbound.geometry.addEventListener("dispose", () => {
+    unboundGeometryDisposed += 1;
+  });
+  disposeObjectGraph(unbound);
+  expect(unboundGeometryDisposed).toBe(1);
 });
