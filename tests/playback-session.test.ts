@@ -12,6 +12,7 @@ import {
   type PlaybackInput,
   type PlaybackLogger,
   type PlaybackRendering,
+  type PlaybackRenderingMountOptions,
   type PlaybackSession,
   type PlaybackSound,
   type PlaybackSoundMountOptions,
@@ -20,6 +21,8 @@ import type { Interpolation } from "../src/rendering/interpolation.ts";
 import type {
   LogEntry,
   Mission,
+  MissionFloor,
+  MissionLight,
   MissionOutcome,
   Position,
   SimulationEvent,
@@ -38,6 +41,8 @@ function makeMission(
   options: {
     title?: string;
     backgroundSound?: string;
+    light?: MissionLight;
+    floor?: MissionFloor;
     definitions?: Record<string, unknown>;
     extraObjects?: Record<string, unknown>[];
   } = {},
@@ -53,7 +58,7 @@ function makeMission(
       ? { backgroundSound: options.backgroundSound }
       : {}),
     bounds: { minX: -10, minZ: -10, maxX: 10, maxZ: 10 },
-    light: {
+    light: options.light ?? {
       surroundings: { color: "#5f7f9f", strength: 0.5 },
       main: {
         direction: { x: 12, y: -20, z: -6 },
@@ -61,7 +66,7 @@ function makeMission(
         strength: 0.9,
       },
     },
-    floor: { type: "metal-plate", tiles: [] },
+    floor: options.floor ?? { type: "metal-plate", tiles: [] },
     definitions: options.definitions ?? {},
     objects: [
       {
@@ -81,12 +86,15 @@ function makeMission(
 
 function makeLoadedMission(
   mission: Mission,
-  overrides: Partial<Omit<LoadedMission<string, string>, "mission">> = {},
-): LoadedMission<string, string> {
+  overrides: Partial<
+    Omit<LoadedMission<string, string, string>, "mission">
+  > = {},
+): LoadedMission<string, string, string> {
   return {
     mission,
     models: overrides.models ?? new Map([["android", "android-model"]]),
     sounds: overrides.sounds ?? new Map([["landing", "landing-sound"]]),
+    ...(overrides.textures ? { textures: overrides.textures } : {}),
     ...(overrides.warnings ? { warnings: overrides.warnings } : {}),
     ...(overrides.loadLog ? { loadLog: overrides.loadLog } : {}),
     ...(overrides.failedSounds ? { failedSounds: overrides.failedSounds } : {}),
@@ -103,14 +111,15 @@ function createFakeRendering() {
   const mounts: {
     state: SimulationState;
     models: ReadonlyMap<string, string>;
+    options: PlaybackRenderingMountOptions<string> | undefined;
   }[] = [];
   const draws: DrawCall[] = [];
   let unmountCount = 0;
   let clip: string | null = null;
 
-  const adapter: PlaybackRendering<string> = {
-    mount(state, models) {
-      mounts.push({ state, models });
+  const adapter: PlaybackRendering<string, string> = {
+    mount(state, models, options) {
+      mounts.push({ state, models, options });
       clip = "idle";
     },
     unmount() {
@@ -902,4 +911,54 @@ test("stopping synchronously inside onOutcome leaves no stray animation frame sc
 
   expect(h.session.ready).toBe(false);
   expect(h.scheduler.pending.size).toBe(0);
+});
+
+test("mounts each Mission's floor, light, textures and backgroundSound across Mission switches", async () => {
+  const h = createTestHarness();
+  const warmLight: MissionLight = {
+    surroundings: { color: "#ffbb88", strength: 1.1 },
+    main: {
+      direction: { x: -2, y: -3, z: 1 },
+      color: "#fff4dd",
+      strength: 1.5,
+    },
+  };
+  const missionA = makeMission({
+    title: "Warm hall",
+    backgroundSound: "station-hum",
+    light: warmLight,
+    floor: {
+      type: "carpet",
+      tiles: [{ x: 0, z: 0, type: "grating", rotation: 90 }],
+    },
+  });
+  const missionB = makeMission({
+    title: "Silent deck",
+    floor: { type: "metal-plate", tiles: [] },
+  });
+  const texturesA = new Map([
+    ["floor-carpet", "carpet-tex"],
+    ["floor-grating", "grating-tex"],
+  ]);
+  const texturesB = new Map([["floor-metal-plate", "metal-tex"]]);
+
+  await h.session.start(makeLoadedMission(missionA, { textures: texturesA }), {
+    seed: 1,
+  });
+  expect(h.rendering.mounts.at(-1)?.options).toEqual({
+    floor: missionA.floor,
+    light: warmLight,
+    textures: texturesA,
+  });
+  expect(h.sound.mounts.at(-1)?.backgroundSound).toBe("station-hum");
+
+  await h.session.start(makeLoadedMission(missionB, { textures: texturesB }), {
+    seed: 2,
+  });
+  expect(h.rendering.mounts.at(-1)?.options).toEqual({
+    floor: missionB.floor,
+    light: missionB.light,
+    textures: texturesB,
+  });
+  expect(h.sound.mounts.at(-1)?.backgroundSound).toBeUndefined();
 });

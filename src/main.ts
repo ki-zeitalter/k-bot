@@ -6,7 +6,9 @@ import { builtInMissions, type BuiltInMission } from "./missions/index.ts";
 import { mountPageUi, type PageView } from "./page/index.ts";
 import {
   loadMissionModels,
+  loadMissionTextures,
   type LoadedMissionModels,
+  type LoadedMissionTextures,
 } from "./rendering/index.ts";
 import type { LogEntry, Mission } from "./simulation/index.ts";
 import { loadMissionSounds } from "./sound/index.ts";
@@ -20,10 +22,13 @@ if (!loadingDisplay) throw new Error("index.html has no loading display");
 let view: PageView = "list";
 let assetLoadToken = 0;
 let activeModels: LoadedMissionModels | undefined;
+let activeTextures: LoadedMissionTextures | undefined;
 
-function disposeActiveModels() {
+function disposeActiveAssets() {
   activeModels?.dispose();
   activeModels = undefined;
+  activeTextures?.dispose();
+  activeTextures = undefined;
 }
 
 const playback = createBrowserPlaybackSession({
@@ -46,29 +51,38 @@ async function startMission(
 ) {
   const token = ++assetLoadToken;
   playback.stop();
-  disposeActiveModels();
+  disposeActiveAssets();
   view = "loading";
   pageUi.showLoading();
 
   const used = collectUsedAssets(mission, assetCatalog);
-  const [loadedModels, loadedSounds] = await Promise.all([
+  const [loadedModels, loadedTextures, loadedSounds] = await Promise.all([
     loadMissionModels(used.models, assetCatalog),
+    loadMissionTextures(used.textures, assetCatalog),
     loadMissionSounds(used.sounds, assetCatalog),
   ]);
   if (token !== assetLoadToken) {
     loadedModels.dispose();
+    loadedTextures.dispose();
     return;
   }
 
   activeModels = loadedModels;
+  activeTextures = loadedTextures;
   let started = false;
   try {
     started = await playback.start(
       {
         mission,
         warnings,
-        loadLog: [...warnings, ...loadedModels.log, ...loadedSounds.log],
+        loadLog: [
+          ...warnings,
+          ...loadedModels.log,
+          ...loadedTextures.log,
+          ...loadedSounds.log,
+        ],
         models: loadedModels.models,
+        textures: loadedTextures.textures,
         sounds: loadedSounds.sounds,
         failedSounds: loadedSounds.failed,
       },
@@ -77,7 +91,7 @@ async function startMission(
   } finally {
     if (!started && activeModels === loadedModels) {
       playback.stop();
-      disposeActiveModels();
+      disposeActiveAssets();
     }
   }
 }
@@ -110,7 +124,7 @@ function restartMission() {
 function returnToList() {
   assetLoadToken += 1;
   playback.stop();
-  disposeActiveModels();
+  disposeActiveAssets();
   view = "list";
   pageUi.showList();
 }
