@@ -1,4 +1,4 @@
-import { Group, Vector3 } from "three";
+import { Group, SkinnedMesh, Vector3, type Object3D } from "three";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import {
   lerpPosition,
@@ -9,7 +9,11 @@ import {
   type SimulationEvent,
   type SimulationState,
 } from "../simulation/index.ts";
-import { createPlaceholderBox, type LoadedModel } from "./assets.ts";
+import {
+  createPlaceholderBox,
+  disposeObjectResources,
+  type LoadedModel,
+} from "./assets.ts";
 import {
   createCharacterAnimation,
   type CharacterAnimation,
@@ -55,6 +59,8 @@ interface PartNode {
   readonly group: Group;
   readonly lightHandle: PartLightHandle;
   readonly clipPlayer?: ObjectClipPlayer;
+  readonly placeholder?: Object3D;
+  readonly clonedVisual?: Object3D;
 }
 
 interface ObjectNodes {
@@ -62,11 +68,32 @@ interface ObjectNodes {
   readonly parts: ReadonlyMap<string, PartNode>;
 }
 
+export interface ViewportSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ViewportAdapter {
+  /** Current logical viewport size in CSS pixels, or undefined while hidden or unlaid-out. */
+  measure(): ViewportSize | undefined;
+  /** Subscribes to viewport size changes and returns a cleanup callback. */
+  observe(onResize: () => void): () => void;
+}
+
+export interface RenderingOptions {
+  /** Element whose client box defines the viewport (e.g. an editor pane). */
+  readonly container?: HTMLElement;
+  /** Custom viewport sizing adapter; overrides `container` and default window sizing. */
+  readonly viewport?: ViewportAdapter;
+}
+
 export interface Rendering {
   /** Builds the 3D scene for a Mission's objects and Parts, replacing any previous Mission. */
   mount(state: SimulationState, models: ReadonlyMap<string, LoadedModel>): void;
   /** Removes the current Mission's objects from the scene. */
   unmount(): void;
+  /** Sets the logical viewport size in CSS pixels for both drawing and `toScreen`. */
+  resize(width: number, height: number): void;
   draw(
     state: SimulationState,
     interpolation?: Interpolation,
@@ -74,8 +101,10 @@ export interface Rendering {
   ): void;
   /** Name of the animation clip currently playing on the android, or null. */
   readonly clip: ClipName | null;
-  /** Where the camera shows a position, in CSS pixels from the top left of the window. */
+  /** Where the camera shows a position, in CSS pixels from the top left of the viewport. */
   toScreen(position: Position): { x: number; y: number };
+  /** Unmounts the active Mission, detaches viewport observers, and releases GPU resources. */
+  dispose(): void;
 }
 
 function lerp(from: number, to: number, alpha: number): number {
@@ -128,9 +157,12 @@ function buildPartGroup(
       ? createObjectClipPlayer(visual, loaded.clips)
       : undefined;
 
-  const node: PartNode = clipPlayer
-    ? { group: partGroup, lightHandle, clipPlayer }
-    : { group: partGroup, lightHandle };
+  const node: PartNode = {
+    group: partGroup,
+    lightHandle,
+    ...(clipPlayer ? { clipPlayer } : {}),
+    ...(loaded ? { clonedVisual: visual } : { placeholder: visual }),
+  };
   return animation ? { node, animation } : { node };
 }
 
@@ -164,6 +196,12 @@ function disposeObjectNode(
   for (const part of node.parts.values()) {
     lightSystem?.removePart(part.lightHandle);
     part.clipPlayer?.dispose();
+    if (part.placeholder) {
+      disposeObjectResources(part.placeholder);
+    }
+    part.clonedVisual?.traverse((child) => {
+      if (child instanceof SkinnedMesh) child.skeleton.dispose();
+    });
   }
   node.group.removeFromParent();
 }
@@ -234,23 +272,82 @@ function updateObjectNode(
   }
 }
 
-export function createRendering(canvas: HTMLCanvasElement): Rendering {
+function positiveSize(width: number, height: number): ViewportSize | undefined {
+  return width > 0 && height > 0 ? { width, height } : undefined;
+}
+
+function createWindowViewportAdapter(): ViewportAdapter {
+  return {
+    measure: () => positiveSize(window.innerWidth, window.innerHeight),
+    observe(onResize) {
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
+    },
+  };
+}
+
+function createContainerViewportAdapter(
+  container: HTMLElement,
+): ViewportAdapter {
+  return {
+    measure: () => positiveSize(container.clientWidth, container.clientHeight),
+    observe(onResize) {
+      const observer =
+        typeof ResizeObserver !== "undefined"
+          ? new ResizeObserver(onResize)
+          : undefined;
+      observer?.observe(container);
+      window.addEventListener("resize", onResize);
+      return () => {
+        observer?.disconnect();
+        window.removeEventListener("resize", onResize);
+      };
+    },
+  };
+}
+
+export function createRendering(
+  canvas: HTMLCanvasElement,
+  options: RenderingOptions = {},
+): Rendering {
   const night = createNightView(canvas, { lamps: false });
   const gameCamera = createGameCamera();
+  const viewport =
+    options.viewport ??
+    (options.container
+      ? createContainerViewportAdapter(options.container)
+      : createWindowViewportAdapter());
 
   let missionRoot: Group | undefined;
   let lightSystem: PartLightSystem | undefined;
   let animation: CharacterAnimation | undefined;
   const objectNodes = new Map<string, ObjectNodes>();
   const focusVector = new Vector3();
+  let viewportWidth = 1;
+  let viewportHeight = 1;
+  let disposed = false;
 
-  function fitToWindow() {
-    const { innerWidth: width, innerHeight: height } = window;
+  function resize(width: number, height: number) {
+    if (disposed || width <= 0 || height <= 0) return;
+    viewportWidth = width;
+    viewportHeight = height;
     night.setSize(width, height);
     gameCamera.fit(width / height, VIEW_HEIGHT);
   }
-  fitToWindow();
-  window.addEventListener("resize", fitToWindow);
+
+  function syncViewport(fallbackToWindow: boolean) {
+    const measured =
+      viewport.measure() ??
+      (fallbackToWindow
+        ? positiveSize(window.innerWidth, window.innerHeight)
+        : undefined);
+    if (measured) {
+      resize(measured.width, measured.height);
+    }
+  }
+
+  syncViewport(true);
+  const stopObservingViewport = viewport.observe(() => syncViewport(false));
   gameCamera.follow({ x: 0, y: 0, z: 0 });
 
   function unmount() {
@@ -270,6 +367,7 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
     state: SimulationState,
     models: ReadonlyMap<string, LoadedModel>,
   ) {
+    if (disposed) return;
     unmount();
     night.setGround(state.bounds);
 
@@ -292,10 +390,12 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
   return {
     mount,
     unmount,
+    resize,
     get clip() {
       return animation?.clip ?? null;
     },
     draw(state, interpolation, events) {
+      if (disposed) return;
       const alpha = interpolation
         ? Math.min(1, Math.max(0, interpolation.alpha))
         : 1;
@@ -354,8 +454,19 @@ export function createRendering(canvas: HTMLCanvasElement): Rendering {
       night.draw(gameCamera.camera);
     },
     toScreen(position) {
-      const { innerWidth, innerHeight } = window;
-      return toScreen(position, gameCamera.camera, innerWidth, innerHeight);
+      return toScreen(
+        position,
+        gameCamera.camera,
+        viewportWidth,
+        viewportHeight,
+      );
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      unmount();
+      stopObservingViewport();
+      night.dispose();
     },
   };
 }
