@@ -5,13 +5,26 @@ import type {
   PropertyDeclaration,
   ShapeDefinition,
 } from "../simulation/index.ts";
-import { BUTTON_DEFINITION, LIGHT_DEFINITION } from "./fixtures.ts";
+import { SLIDING_DOOR_DEFINITION } from "./doors.ts";
+import {
+  BUTTON_DEFINITION,
+  LIGHT_DEFINITION,
+  SIREN_DEFINITION,
+} from "./fixtures.ts";
 
 export type ReadyMadeDefinitionId =
-  "button" | "light" | "wall-1m" | "wall-2m" | "wall-4m";
+  | "button"
+  | "sliding-door"
+  | "siren"
+  | "light"
+  | "wall-1m"
+  | "wall-2m"
+  | "wall-4m";
 
 export const READY_MADE_DEFINITION_IDS: readonly ReadyMadeDefinitionId[] = [
   "button",
+  "sliding-door",
+  "siren",
   "light",
   "wall-1m",
   "wall-2m",
@@ -70,6 +83,8 @@ function buildWallDefinition(
 /** Ready-made Object Definitions shipped with the game, each kept with its version. */
 export const READY_MADE_DEFINITIONS: readonly ReadyMadeDefinition[] = [
   { id: "button", version: 1, definition: BUTTON_DEFINITION },
+  { id: "sliding-door", version: 1, definition: SLIDING_DOOR_DEFINITION },
+  { id: "siren", version: 1, definition: SIREN_DEFINITION },
   { id: "light", version: 1, definition: LIGHT_DEFINITION },
   buildWallDefinition("wall-1m", 1),
   buildWallDefinition("wall-2m", 2),

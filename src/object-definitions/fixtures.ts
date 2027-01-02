@@ -116,3 +116,48 @@ export const LIGHT_DEFINITION: ObjectDefinition = {
     'action("switch off", () => switchOff());',
   ],
 };
+
+export const SIREN_DEFINITION: ObjectDefinition = {
+  name: "Siren",
+  origin: { name: "siren", version: 1 },
+  parts: {
+    lamp: {
+      position: { x: 0, y: 0, z: 0 },
+      rotation: 0,
+      model: "siren-model",
+      shapes: [
+        {
+          kind: "box",
+          position: { x: 0, y: 0.17, z: 0 },
+          rotation: 0,
+          size: { x: 0.28, y: 0.34, z: 0.3 },
+        },
+      ],
+      blocks: false,
+      blocksView: false,
+      walkable: false,
+      routesLeadThrough: false,
+      floorType: null,
+      light: null,
+    },
+  },
+  builtIn: {},
+  properties: {},
+  actions: {},
+  code: [
+    'on("alarm", () => {',
+    "  self.parts.lamp.light = {",
+    '    color: "#ff3300",',
+    "    strength: 2.5,",
+    "    range: 7,",
+    "    flashing: true,",
+    "  };",
+    '  self.sound = "siren";',
+    "});",
+    "",
+    'on("alarm over", () => {',
+    "  self.parts.lamp.light = null;",
+    "  self.sound = null;",
+    "});",
+  ],
+};

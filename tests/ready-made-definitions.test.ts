@@ -442,3 +442,338 @@ describe("ready-made light Object Definition", () => {
     ).toEqual([]);
   });
 });
+
+/** Small test helper definition that sends "alarm"/"alarm over" and logs door announcements. */
+function makeControllerDefinition(): ObjectDefinition {
+  return {
+    name: "Test controller",
+    parts: {},
+    builtIn: {},
+    properties: {},
+    actions: {
+      raise: { label: "Raise", player: false, available: true, values: {} },
+      clear: { label: "Clear", player: false, available: true, values: {} },
+    },
+    code: [
+      'action("raise", () => send("alarm"));',
+      'action("clear", () => send("alarm over"));',
+      'on("opened", ({ sender }) => log("heard:opened:" + sender.id));',
+      'on("closed", ({ sender }) => log("heard:closed:" + sender.id));',
+      "on(ACTION_REFUSED, ({ sender, action }) => {",
+      '  log("heard:refused:" + sender.id + ":" + action);',
+      "});",
+    ],
+  };
+}
+
+function codeLogs(runner: MissionRunner): string[] {
+  return runner.log
+    .filter((entry) => entry.kind === "code")
+    .map((entry) => entry.text);
+}
+
+function expectFrameShapesClearOpening(framePart: PartDefinition): void {
+  const clearOpening = new Box3(
+    new Vector3(-0.79, 0.01, -0.14),
+    new Vector3(0.79, 2.29, 0.14),
+  );
+  for (const shape of framePart.shapes) {
+    const shapeBox = new Box3(
+      new Vector3(
+        shape.position.x - shape.size.x / 2,
+        shape.position.y - shape.size.y / 2,
+        shape.position.z - shape.size.z / 2,
+      ),
+      new Vector3(
+        shape.position.x + shape.size.x / 2,
+        shape.position.y + shape.size.y / 2,
+        shape.position.z + shape.size.z / 2,
+      ),
+    );
+    expect(shapeBox.intersectsBox(clearOpening)).toBe(false);
+  }
+}
+
+describe("ready-made siren Object Definition", () => {
+  test("siren flashes and sounds from alarm to alarm over, and fits its model", async () => {
+    const entry = getReadyMadeDefinition("siren");
+    expect(entry?.version).toBe(1);
+    expect(entry?.definition.origin).toEqual({ name: "siren", version: 1 });
+    expect(entry?.definition.properties).toEqual({});
+    expect(entry?.definition.actions).toEqual({});
+
+    const { mission, warnings } = buildMissionWithDefinitions(
+      {
+        ...copyReadyMadeDefinitions(["siren"]),
+        controller: makeControllerDefinition(),
+      },
+      [
+        {
+          id: "siren-1",
+          definition: "siren",
+          position: { x: 0, y: 2.6, z: -2 },
+          rotation: 0,
+        },
+        {
+          id: "ctrl-1",
+          definition: "controller",
+          position: { x: 0, y: 0, z: 0 },
+          rotation: 0,
+        },
+      ],
+    );
+    expect(warnings).toEqual([]);
+
+    const used = collectUsedAssets(mission, readDiskAssetCatalog());
+    expect(used.models.has("siren-model")).toBe(true);
+    expect(used.sounds.has("siren")).toBe(true);
+
+    const lampPart = mission.definitions["siren"]!.parts["lamp"]!;
+    expect(lampPart.blocks).toBe(false);
+    expect(lampPart.blocksView).toBe(false);
+    expect(lampPart.walkable).toBe(false);
+    expect(lampPart.routesLeadThrough).toBe(false);
+    await expectPartShapesFitModel(lampPart);
+
+    const runner = await startRunner(mission);
+    expect(getObject(runner, "siren-1").parts["lamp"]?.light).toBeNull();
+    expect(getObject(runner, "siren-1").sound).toBeNull();
+
+    // Raise alarm: step 1 runs action "raise" -> queues "alarm"; step 2 delivers "alarm" to siren.
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "ctrl-1", action: "raise" }],
+    });
+    runner.step(IDLE);
+
+    const active = getObject(runner, "siren-1");
+    expect(active.sound).toBe("siren");
+    expect(active.parts["lamp"]?.light?.flashing).toBe(true);
+    expect(active.parts["lamp"]?.light?.strength).toBeGreaterThan(0);
+    expect(active.parts["lamp"]?.light?.range).toBeGreaterThan(0);
+
+    // End alarm: siren stops flashing and stops sounding.
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "ctrl-1", action: "clear" }],
+    });
+    runner.step(IDLE);
+
+    const quiet = getObject(runner, "siren-1");
+    expect(quiet.sound).toBeNull();
+    expect(quiet.parts["lamp"]?.light).toBeNull();
+    expect(
+      runner.log.filter((e) => e.kind === "error" || e.kind === "warning"),
+    ).toEqual([]);
+  });
+});
+
+describe("ready-made sliding-door Object Definition", () => {
+  test("sliding door opens on opener press, auto-closes, announces opened/closed, locks on alarm even mid-open, and unlocks on alarm over", async () => {
+    const entry = getReadyMadeDefinition("sliding-door");
+    expect(entry?.version).toBe(1);
+    expect(entry?.definition.origin).toEqual({
+      name: "sliding-door",
+      version: 1,
+    });
+    expect(Object.keys(entry?.definition.properties ?? {}).toSorted()).toEqual([
+      "opener",
+      "staysOpen",
+    ]);
+    expect(entry?.definition.actions["open"]?.player).toBe(false);
+    expect(entry?.definition.actions["close"]?.player).toBe(false);
+
+    const { mission, warnings } = buildMissionWithDefinitions(
+      {
+        ...copyReadyMadeDefinitions(["button", "sliding-door"]),
+        controller: makeControllerDefinition(),
+      },
+      [
+        {
+          id: "btn-1",
+          definition: "button",
+          position: { x: -1.5, y: 1.2, z: 0.2 },
+          rotation: 0,
+        },
+        {
+          id: "btn-other",
+          definition: "button",
+          position: { x: 1.5, y: 1.2, z: 0.2 },
+          rotation: 0,
+        },
+        {
+          id: "door-1",
+          definition: "sliding-door",
+          position: { x: 0, y: 0, z: 0 },
+          rotation: 0,
+          properties: { opener: "btn-1", staysOpen: 0.5 },
+        },
+        {
+          id: "ctrl-1",
+          definition: "controller",
+          position: { x: 0, y: 0, z: 0 },
+          rotation: 0,
+        },
+      ],
+    );
+    expect(warnings).toEqual([]);
+
+    const used = collectUsedAssets(mission, readDiskAssetCatalog());
+    expect(used.models.has("door-frame")).toBe(true);
+    expect(used.models.has("door-leaf")).toBe(true);
+    expect(used.sounds.has("door-sound")).toBe(true);
+
+    const doorDef = mission.definitions["sliding-door"]!;
+    const framePart = doorDef.parts["frame"]!;
+    const leafPart = doorDef.parts["leaf"]!;
+    expect(framePart.blocks).toBe(true);
+    expect(framePart.blocksView).toBe(true);
+    expect(framePart.walkable).toBe(false);
+    expect(framePart.routesLeadThrough).toBe(false);
+    await expectPartShapesFitModel(framePart);
+    expectFrameShapesClearOpening(framePart);
+
+    expect(leafPart.blocks).toBe(true);
+    expect(leafPart.blocksView).toBe(true);
+    expect(leafPart.walkable).toBe(false);
+    expect(leafPart.routesLeadThrough).toBe(true);
+    await expectPartShapesFitModel(leafPart);
+
+    const runner = await startRunner(mission);
+
+    // Pressing an unrelated button does not open the door.
+    runner.step({
+      ...IDLE,
+      actionCalls: [
+        { caller: "android-1", target: "btn-other", action: "press" },
+      ],
+    });
+    stepMany(runner, 10);
+    expect(getObject(runner, "door-1").parts["leaf"]?.position.x).toBe(0);
+
+    // Pressing the door's opener opens it, announces "opened", waits staysOpen, closes, announces "closed".
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "btn-1", action: "press" }],
+    });
+    const openEvents = stepMany(runner, 70);
+    expect(
+      openEvents.some(
+        (e) =>
+          e.type === "sound" &&
+          e.object === "door-1" &&
+          e.asset === "door-sound",
+      ),
+    ).toBe(true);
+    expect(getObject(runner, "door-1").parts["leaf"]?.position.x).toBeCloseTo(
+      1.6,
+      5,
+    );
+    expect(codeLogs(runner)).toEqual(["heard:opened:door-1"]);
+
+    // Wait through staysOpen (0.5 s = 30 steps) and closing (1 s = 60 steps).
+    const closeEvents = stepMany(runner, 100);
+    expect(
+      closeEvents.some(
+        (e) =>
+          e.type === "sound" &&
+          e.object === "door-1" &&
+          e.asset === "door-sound",
+      ),
+    ).toBe(true);
+    expect(getObject(runner, "door-1").parts["leaf"]?.position.x).toBeCloseTo(
+      0,
+      5,
+    );
+    expect(codeLogs(runner)).toEqual([
+      "heard:opened:door-1",
+      "heard:closed:door-1",
+    ]);
+
+    // Trigger opening again, then raise "alarm" while the door is mid-open.
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "btn-1", action: "press" }],
+    });
+    stepMany(runner, 30);
+    const midX = getObject(runner, "door-1").parts["leaf"]!.position.x;
+    expect(midX).toBeGreaterThan(0.2);
+    expect(midX).toBeLessThan(1.4);
+
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "ctrl-1", action: "raise" }],
+    });
+    stepMany(runner, 70);
+
+    // The door closed without announcing "opened", announced "closed", and locked "open".
+    expect(getObject(runner, "door-1").parts["leaf"]?.position.x).toBeCloseTo(
+      0,
+      5,
+    );
+    expect(getObject(runner, "door-1").available["open"]).toBe(false);
+    expect(codeLogs(runner)).toEqual([
+      "heard:opened:door-1",
+      "heard:closed:door-1",
+      "heard:closed:door-1",
+    ]);
+
+    // Raising alarm again when already closed emits no spurious "closed" or sound.
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "ctrl-1", action: "raise" }],
+    });
+    const redundantAlarmEvents = stepMany(runner, 10);
+    expect(
+      redundantAlarmEvents.some(
+        (e) => e.type === "sound" && e.object === "door-1",
+      ),
+    ).toBe(false);
+    expect(codeLogs(runner)).toEqual([
+      "heard:opened:door-1",
+      "heard:closed:door-1",
+      "heard:closed:door-1",
+    ]);
+
+    // Pressing the opener while locked is refused and leaves the door shut.
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "btn-1", action: "press" }],
+    });
+    stepMany(runner, 20);
+    expect(getObject(runner, "door-1").parts["leaf"]?.position.x).toBe(0);
+    expect(codeLogs(runner)).toContain("heard:refused:door-1:open");
+
+    // "alarm over" unlocks the door, and pressing the opener opens it again.
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "ctrl-1", action: "clear" }],
+    });
+    stepMany(runner, 2);
+    expect(getObject(runner, "door-1").available["open"]).toBe(true);
+
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "btn-1", action: "press" }],
+    });
+    stepMany(runner, 70);
+    expect(getObject(runner, "door-1").parts["leaf"]?.position.x).toBeCloseTo(
+      1.6,
+      5,
+    );
+
+    // Calling "close" closes it immediately without waiting for staysOpen.
+    runner.step({
+      ...IDLE,
+      actionCalls: [{ caller: "android-1", target: "door-1", action: "close" }],
+    });
+    stepMany(runner, 70);
+    expect(getObject(runner, "door-1").parts["leaf"]?.position.x).toBeCloseTo(
+      0,
+      5,
+    );
+    expect(
+      runner.log.filter((e) => e.kind === "error" || e.kind === "warning"),
+    ).toEqual([]);
+  });
+});
