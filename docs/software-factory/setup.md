@@ -19,7 +19,7 @@ Finish steps 1 to 4 before the workflow is on `main`. GitHub creates an environm
 
 1. Click your profile picture, then **Settings** > **Developer settings** > **GitHub Apps** > **New GitHub App**.
 2. Fill in:
-   - **GitHub App name**: `k-bot-factory`. Names are unique across GitHub; if it is taken, choose another of at most 34 characters.
+   - **GitHub App name**: `k-bot-factory`. Names are unique across GitHub; if it is taken, choose another of at most 34 characters and enter it as `APP_LOGIN` in `scripts/factory/identity.ts`, as it is in the App's URL.
    - **Homepage URL**: `https://github.com/ki-zeitalter/k-bot`
    - **Callback URL** and **Setup URL**: leave empty.
    - **Request user authorization (OAuth) during installation** and **Enable Device Flow**: not selected.
@@ -113,7 +113,10 @@ While there is no model key yet, store a random text as `FACTORY_MODEL_KEY` inst
 2. Enter the name `factory:implement` and the description `Starts a factory run that builds this ticket. Applied by the code owner only.`, then click **Create label**.
 3. For runs on the Mac, also create the label `factory:implement-mac` with the description `Builds this ticket on the code owner's Mac. Applied by the code owner only.`.
 4. Create the label `interactive-only` with the description `Needs something the factory's agents may not do. The factory refuses it.`.
-5. Create no other `factory:` label, and never name one in an issue template or form: strangers could then apply it.
+5. For [Architecture Scans](../software-factory.md#architecture-scans), which run only on the Mac, create two labels:
+   - `factory:scan-mac` with the description `Starts an Architecture Scan on the code owner's Mac. Applied by the code owner only.`
+   - `architecture-finding` with the description `Found by an Architecture Scan. Applied by the factory only.`
+6. Create no other `factory:` label, and never name one in an issue template or form: strangers could then apply it.
 
 ## 6. Set up the rulesets
 
@@ -204,7 +207,7 @@ That the App can write only `factory/**` cannot be tried by hand, because it nee
 - For runs on GitHub: the environment `factory` has three secrets, or five after [step 10](#10-allow-runs-on-github-to-generate-assets), and `main` as its only deployment branch rule.
 - For Gemini: AI Studio shows the monthly spend cap for the project `k-bot-factory`, and automatic reload is off. For Claude: the Console shows the monthly spend limit for the workspace `k-bot-factory`.
 - For runs on GitHub: there are five `FACTORY_` repository variables.
-- `factory:implement` and `factory:implement-mac` are the only labels starting with `factory:`.
+- `factory:implement`, `factory:implement-mac` and `factory:scan-mac` are the only labels starting with `factory:`.
 - Four rulesets are active, and the confirmations in [step 6](#6-set-up-the-rulesets) succeeded.
 
 ## 8. Set up the Mac
@@ -237,9 +240,9 @@ Run these commands on the Mac, outside the Agent Dev Container, in a checkout of
    node scripts/factory/watch-tickets.ts install
    ```
 
-   It ends with the message that the factory now builds tickets with the label `factory:implement-mac`, and with the address of [the dashboard](operation.md#the-dashboard).
+   It ends with the message that the factory now works on tickets with the label `factory:implement-mac` or `factory:scan-mac`, and with the address of [the dashboard](operation.md#the-dashboard).
 
-To try it, write a small ticket and give it that label. The dashboard at <http://localhost:4747> shows within about a minute that the ticket is being built.
+To try it, write a small ticket and give it the label `factory:implement-mac`. The dashboard at <http://localhost:4747> shows within about a minute that the ticket is being built.
 
 ## 9. Allow runs on the Mac to generate assets
 

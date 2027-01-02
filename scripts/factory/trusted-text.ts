@@ -1,8 +1,9 @@
 // Reads a ticket, its comments and its parent, and decides which text may reach the agent
 // (ADR 0005): text that a trusted author wrote and last edited, as it was when the code owner approved
 // it, with the label or, on their Mac, by confirming it (ADR 0007). If it cannot be determined who
-// edited a text, it is not trusted.
-import { MAC_LABEL, readLabelEvent, TRIGGER_LABEL } from "./actions.ts";
+// edited a text, it is not trusted. The exception is an Architecture Finding, which the factory's App
+// writes: there, nobody else except trusted authors may ever have edited the title or body.
+import { FINDING_LABEL, readLabelEvent, TRIGGER_LABEL } from "./actions.ts";
 import type {
   GitHub,
   Edit,
@@ -11,8 +12,12 @@ import type {
   Ticket,
   TicketEvent,
 } from "./github.ts";
-import type { Actor, TrustedAuthors } from "./trusted-authors.ts";
-import { visibleBody, visibleTitle } from "./visible-text.ts";
+import {
+  isFactoryApp,
+  type Actor,
+  type TrustedAuthors,
+} from "./trusted-authors.ts";
+import { visibleBody, visibleTitle, type HiddenText } from "./visible-text.ts";
 
 /** A title or body at one point of its history. */
 type Version = { since: string; by: Actor; text: string | null };
@@ -35,6 +40,8 @@ export type Approval = {
   name: string;
   /** When a change of the ticket was not approved; the end of a sentence. */
   unapprovedChange: string;
+  /** Whether the ticket may be an Architecture Finding by the factory's App. */
+  acceptsFindings: boolean;
 };
 
 export function approvalByLabel(github: GitHub): Approval {
@@ -45,6 +52,7 @@ export function approvalByLabel(github: GitHub): Approval {
       findLabelTime(events, await github.runCreatedAt(), sender.login),
     name: "the label was applied",
     unapprovedChange: "while the label was applied",
+    acceptsFindings: true,
   };
 }
 
@@ -53,9 +61,11 @@ const lastLabel = (events: TicketEvent[], name: string) =>
     (event) => event.type === "LabeledEvent" && event.label.name === name,
   );
 
-/** When MAC_LABEL was last applied, and by whom does not matter. */
-export const macLabelTime = (events: TicketEvent[]): string | undefined =>
-  lastLabel(events, MAC_LABEL)?.createdAt;
+/** When a label was last applied, and by whom does not matter. */
+export const labelTime = (
+  events: TicketEvent[],
+  label: string,
+): string | undefined => lastLabel(events, label)?.createdAt;
 
 /**
  * For runs on the code owner's Mac by label. There is no event with the text as it was, so `ticket` is
@@ -65,17 +75,19 @@ export function approvalByMacLabel(
   number: number,
   ticket: Ticket,
   trusted: TrustedAuthors,
+  { name, acceptsFindings }: { name: string; acceptsFindings: boolean },
 ): Approval {
   return {
     issue: { number, title: ticket.title, body: ticket.body },
     findTime: (events) => {
-      const label = lastLabel(events, MAC_LABEL);
+      const label = lastLabel(events, name);
       return Promise.resolve(
         label && trusted.includes(label.actor) ? label.createdAt : undefined,
       );
     },
-    name: `a trusted author applied the label \`${MAC_LABEL}\``,
+    name: `a trusted author applied the label \`${name}\``,
     unapprovedChange: "after the label was applied",
+    acceptsFindings,
   };
 }
 
@@ -95,7 +107,7 @@ function findLabelTime(
   return label?.actor?.login === sender ? label.createdAt : undefined;
 }
 
-function bodyVersions(ticket: Ticket, edits: Edit[]): Version[] {
+function bodyVersions(ticket: Text, edits: Edit[]): Version[] {
   // Once a body was edited, the edits include its first version. They are listed newest first.
   if (edits.length > 0)
     return edits
@@ -109,7 +121,10 @@ function bodyVersions(ticket: Ticket, edits: Edit[]): Version[] {
   return [{ since: ticket.createdAt, by: ticket.author, text: ticket.body }];
 }
 
-function titleVersions(ticket: Ticket, events: TicketEvent[]): Version[] {
+function titleVersions(
+  ticket: Text & { title: string },
+  events: TicketEvent[],
+): Version[] {
   const renames = events.filter((event) => event.type === "RenamedTitleEvent");
   return [
     {
@@ -148,6 +163,92 @@ function isTrustedVersion(
   );
 }
 
+/** For Architecture Findings: whether all versions up to the approval are by the factory or trusted. */
+const isHistoryBy = (
+  writers: TrustedAuthors,
+  versions: Version[],
+  approvedAt: string,
+): boolean =>
+  versions.every(
+    ({ since, by }) => isBefore(approvedAt, since) || writers.includes(by),
+  );
+
+/** Who may have written an Architecture Finding. */
+const findingWriters = (trusted: TrustedAuthors): TrustedAuthors => ({
+  includes: (actor) => isFactoryApp(actor) || trusted.includes(actor),
+});
+
+/**
+ * Whether only the factory and trusted authors ever edited a finding. An edit that is not in the history
+ * counts as one by somebody else.
+ */
+export function isTrustedFinding(
+  finding: Text & { title: string },
+  { edits, events }: { edits: Edit[]; events: TicketEvent[] },
+  trusted: TrustedAuthors,
+): boolean {
+  const writers = findingWriters(trusted);
+  const isTrustedPart = (text: string, versions: Version[]) =>
+    versions.every(({ by }) => writers.includes(by)) &&
+    versions.some((version) => version.text === text);
+  return (
+    isFactoryApp(finding.author) &&
+    isTrustedPart(finding.title, titleVersions(finding, events)) &&
+    isTrustedPart(finding.body, bodyVersions(finding, edits))
+  );
+}
+
+/** Why the title and body of the ticket itself are not trusted; one full sentence each. */
+function findTextRefusals(
+  { issue, unapprovedChange }: Approval,
+  approvedAt: string,
+  history: { ticket: Ticket; edits: Edit[]; events: TicketEvent[] },
+  trusted: TrustedAuthors,
+  isFinding: boolean,
+): string[] {
+  const { ticket, edits, events } = history;
+  const writers = isFinding ? findingWriters(trusted) : trusted;
+
+  const refusals: string[] = [];
+  if (!writers.includes(ticket.author))
+    refusals.push("The ticket was not written by a trusted author.");
+  for (const [part, text, versions] of [
+    ["title", issue.title, titleVersions(ticket, events)],
+    ["body", issue.body ?? "", bodyVersions(ticket, edits)],
+  ] as const) {
+    if (isFinding && !isHistoryBy(writers, versions, approvedAt))
+      refusals.push(
+        `The ${part} of this Architecture Finding was edited by somebody who is neither the factory nor a trusted author. A later edit does not make up for that: copy what you want to keep into a ticket of your own.`,
+      );
+    else if (!isTrustedVersion(text, versions, approvedAt, writers))
+      refusals.push(
+        `The ticket's ${part} was not last edited by a trusted author, or it changed ${unapprovedChange}.`,
+      );
+  }
+  return refusals;
+}
+
+/** Whether a trusted author wrote and last edited a text, as it is now. */
+export const isTrustedText = (text: Text, trusted: TrustedAuthors): boolean =>
+  trusted.includes(text.author) &&
+  (text.lastEditedAt === null
+    ? text.editor === null
+    : trusted.includes(text.editor));
+
+/** The same for a ticket, title included. */
+export const isTrustedTicket = (
+  ticket: Text & { events: TicketEvent[] },
+  trusted: TrustedAuthors,
+): boolean => {
+  const rename = ticket.events.findLast(
+    (event) => event.type === "RenamedTitleEvent",
+  );
+  return (
+    isTrustedText(ticket, trusted) &&
+    (!rename || trusted.includes(rename.actor))
+  );
+};
+
 /** For texts that are read now: they must not have changed since the approval. */
 function isTrustedSinceApproval(
   text: Text,
@@ -155,12 +256,9 @@ function isTrustedSinceApproval(
   trusted: TrustedAuthors,
 ): boolean {
   return (
-    trusted.includes(text.author) &&
+    isTrustedText(text, trusted) &&
     isBefore(text.createdAt, approvedAt) &&
-    (text.lastEditedAt === null
-      ? text.editor === null
-      : trusted.includes(text.editor) &&
-        isBefore(text.lastEditedAt, approvedAt))
+    (text.lastEditedAt === null || isBefore(text.lastEditedAt, approvedAt))
   );
 }
 
@@ -178,8 +276,17 @@ function isTrustedParent(
   );
 }
 
-const asMarkdown = (title: string, body: string) =>
-  `# ${visibleTitle(title)}\n\n${body}\n`;
+/**
+ * A ticket as the agent that builds it gets it, as Markdown. If GitHub may hide a part of it from the human
+ * who approves it, `hidden` says where: then no run may use it.
+ */
+export function readVisibleTicket(
+  title: string,
+  body: string,
+): { text: string; hidden?: HiddenText } {
+  const { text, ...rest } = visibleBody(body);
+  return { text: `# ${visibleTitle(title)}\n\n${text.trim()}\n`, ...rest };
+}
 
 export type TrustedText = {
   /** Why the run must not go on; one full sentence each. If there are any, ignore the texts. */
@@ -209,17 +316,15 @@ export async function readTrustedText(
       ticket: "",
     };
 
-  const refusals: string[] = [];
-  if (!trusted.includes(ticket.author))
-    refusals.push("The ticket was not written by a trusted author.");
-  for (const [part, text, versions] of [
-    ["title", issue.title, titleVersions(ticket, events)],
-    ["body", approvedBody, bodyVersions(ticket, edits)],
-  ] as const)
-    if (!isTrustedVersion(text, versions, approvedAt, trusted))
-      refusals.push(
-        `The ticket's ${part} was not last edited by a trusted author, or it changed ${approval.unapprovedChange}.`,
-      );
+  const refusals = findTextRefusals(
+    approval,
+    approvedAt,
+    { ticket, edits, events },
+    trusted,
+    approval.acceptsFindings &&
+      isFactoryApp(ticket.author) &&
+      (await github.labels(issue.number)).includes(FINDING_LABEL),
+  );
   const { parent } = ticket;
   if (parent && !isTrustedParent(parent, approvedAt, trusted))
     refusals.push(
@@ -235,29 +340,28 @@ export async function readTrustedText(
   );
 
   /** Refuses a text if GitHub may hide a part of it from the human who approved it. */
-  const readBody = (body: string, name: string) => {
-    const { text, hidden } = visibleBody(body);
+  const accept = (
+    { text, hidden }: { text: string; hidden?: HiddenText },
+    name: string,
+  ) => {
     if (hidden)
       refusals.push(`Line ${hidden.line} of ${name} ${hidden.reason}.`);
-    return text.trim();
+    return text;
   };
   return {
     refusals,
     ticket: [
-      asMarkdown(issue.title, readBody(approvedBody, "the ticket's body")),
+      accept(readVisibleTicket(issue.title, approvedBody), "the ticket's body"),
       ...trustedComments.map(
         ({ createdAt, body }) =>
-          `\n## Comment from ${createdAt}\n\n${readBody(body, `the comment from ${createdAt}`)}\n`,
+          `\n## Comment from ${createdAt}\n\n${accept(visibleBody(body), `the comment from ${createdAt}`).trim()}\n`,
       ),
     ].join(""),
     ...(parent
       ? {
-          parent: asMarkdown(
-            parent.title,
-            readBody(
-              parent.body,
-              `the body of the parent ticket #${parent.number}`,
-            ),
+          parent: accept(
+            readVisibleTicket(parent.title, parent.body),
+            `the body of the parent ticket #${parent.number}`,
           ),
         }
       : {}),

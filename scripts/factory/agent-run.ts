@@ -1,14 +1,7 @@
-// Stage 2, the run script: runs the agent in the container, then checks the work and decides the
-// outcome. Needs no access to GitHub. It runs outside the container and must not run git in the
-// agent's repo once the agent has run, because the agent controls its configuration and hooks.
-import {
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+// Stage 2, the run script: runs the agent in the container, then lets the kind of run check the work
+// and decide the outcome. Needs no access to GitHub. It runs outside the container and must not run git
+// in the agent's repo once the agent has run, because the agent controls its configuration and hooks.
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireEnv } from "./actions.ts";
@@ -19,38 +12,36 @@ import {
   usesLogin,
   usesRelay,
 } from "./agents.ts";
+import { architectureScan } from "./architecture-scan/agent-part.ts";
 import { startAssetRelay } from "./asset-relay/start.ts";
-import { cloneForChecks, runChecks } from "./checks.ts";
 import { isRegularFileIn } from "./container-files.ts";
+import { messageOf } from "./error-message.ts";
 import { LOGIN_VOLUME, NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
 import { forLog } from "./log.ts";
 import { PROGRAM_FOLDERS } from "./login/agy.ts";
 import { LOGIN_HOSTS } from "./login/hosts.ts";
 import { startRelay, type Relay, type RelayEnd } from "./relay/start.ts";
-import { parseResult, resultSchema } from "./result.ts";
 import {
   readRun,
   runFiles,
   writeJson,
   type AgentRun,
   type Run,
+  type Stopped,
 } from "./run-files.ts";
+import type { AgentEnd } from "./run-kind.ts";
 import { runInSandbox, startInSandbox, type SandboxResult } from "./sandbox.ts";
 import { hasValidAssetLimit, requireSecrets } from "./secrets.ts";
-import {
-  agentTime,
-  COLLECT_LIMIT_MS,
-  INSTALL_LIMIT_MS,
-  type AgentTime,
-} from "./time-limits.ts";
+import { agentTime, INSTALL_LIMIT_MS, type AgentTime } from "./time-limits.ts";
+import { ticketBuild } from "./ticket-build/agent-part.ts";
 import { readTranscript } from "./transcript.ts";
 
+const kind = { implement: ticketBuild, scan: architectureScan }[readRun().kind];
 const files = runFiles();
 const outputs = {
   result: join(files.output, "result.json"),
   transcript: join(files.output, "transcript.txt"),
   outcome: join(files.output, "outcome.txt"),
-  commits: join(files.output, "commits.bundle"),
 };
 
 const isAgentFile = (file: string) => isRegularFileIn(files.agentDir, file);
@@ -117,20 +108,15 @@ async function runAgent(
   const agent = selectedAgent();
   const { name, settings } = agent;
 
-  const template = readFileSync(
-    new URL("run-prompt.md", import.meta.url),
-    "utf8",
-  );
+  const template = readFileSync(kind.prompt, "utf8");
   const values: Record<string, string> = {
     ticket: files.ticket,
-    parent: files.parent,
     repo: files.repo,
-    startCommit: run.startCommit,
     result: outputs.result,
     resultSchema: files.resultSchema,
     scripts: SCRIPTS_DIR,
     minutes: String(Math.max(1, Math.floor(time.limitMs / 60_000))),
-    canOrCannot: assetRelay ? "can" : "cannot",
+    ...kind.promptValues(run, { canMakeAssets: assetRelay !== undefined }),
   };
   writeFileSync(
     files.prompt,
@@ -140,7 +126,7 @@ async function runAgent(
       return value;
     }),
   );
-  writeJson(files.resultSchema, resultSchema);
+  writeJson(files.resultSchema, kind.resultSchema);
 
   const container = startInSandbox({
     mount: files.agentDir,
@@ -176,7 +162,7 @@ async function runAgent(
  * What it means if the relay did not work to the end. This counts more than anything from the agent's
  * container.
  */
-const RELAY_OUTCOMES: Record<Exclude<RelayEnd, "working">, AgentRun> = {
+const RELAY_OUTCOMES: Record<Exclude<RelayEnd, "working">, Stopped> = {
   "limit reached": {
     outcome: "limit reached",
     reason: "The spend limit was reached: the relay refused a model call.",
@@ -195,9 +181,9 @@ const RELAY_OUTCOMES: Record<Exclude<RelayEnd, "working">, AgentRun> = {
 type RelayEnds = Record<keyof Relays, RelayEnd>;
 
 /** What the ends of the relays mean for the run, if they decide about it. */
-function outcomeOfRelays(ends: RelayEnds): AgentRun | undefined {
+function outcomeOfRelays(ends: RelayEnds): Stopped | undefined {
   if (ends.model !== "working") return RELAY_OUTCOMES[ends.model];
-  // At the asset limit, only the generation of assets ends: see `withAssetLimit`.
+  // At the asset limit, only the generation of assets ends. The kind decides what that means.
   return ends.assets === "broken"
     ? {
         outcome: "error",
@@ -205,28 +191,6 @@ function outcomeOfRelays(ends: RelayEnds): AgentRun | undefined {
           "The asset relay broke, through which the agent generates assets.",
       }
     : undefined;
-}
-
-/**
- * The outcome of a run whose asset relay refused a request because of the asset limit. The agent went
- * on without it, but its ticket cannot be complete, whatever it says. If something else ended its work,
- * that stays the outcome.
- */
-function withAssetLimit(agentRun: AgentRun): AgentRun {
-  const { outcome } = agentRun;
-  if (outcome === "done" || outcome === "gave up")
-    return {
-      outcome: "limit reached",
-      reason:
-        "The asset limit was reached: the asset relay refused a request, and the agent went on without generating more.",
-      result: agentRun.result,
-    };
-  if (outcome === "limit reached" || outcome === "error")
-    return {
-      ...agentRun,
-      reason: `${agentRun.reason} Before that, the asset limit was reached.`,
-    };
-  return agentRun;
 }
 
 /** Starts the relays that the run needs and adds them to `relays`. Returns the problem, if one fails. */
@@ -248,8 +212,11 @@ async function startRelays(
   }
 }
 
-/** Lets the agent work, with the relays beside it that it uses. Returns the outcome so far. */
-async function letAgentWork(run: Run): Promise<AgentRun> {
+/**
+ * Lets the agent work, with the relays beside it that it uses. Returns why it did not start, or how it
+ * ended.
+ */
+async function letAgentWork(run: Run): Promise<Stopped | AgentEnd> {
   console.log("Step: Starting the agent");
   const relays: Relays = {};
   const ends: RelayEnds = { model: "working", assets: "working" };
@@ -272,34 +239,11 @@ async function letAgentWork(run: Run): Promise<AgentRun> {
     if (relays.assets) ends.assets = await relays.assets.stop();
   }
   const subAgents = await collectTranscript();
-  await collectCommits(run);
-  const agentRun = outcomeOfRelays(ends) ?? readOutcome(ended, time);
-  if (agentRun.outcome === "done" && subAgents !== undefined)
-    agentRun.subAgents = subAgents;
-  return ends.assets === "limit reached" ? withAssetLimit(agentRun) : agentRun;
-}
-
-/** Copies the agent's commits out of the container, without running git in its repo outside. */
-async function collectCommits(run: Run): Promise<void> {
-  await runInSandbox({
-    mount: files.agentDir,
-    cwd: files.repo,
-    // Creates no file if there are no commits.
-    command: [
-      "git",
-      // On a Mac, the repo does not belong to the user in the container.
-      "-c",
-      "safe.directory=*",
-      "bundle",
-      "create",
-      "--quiet",
-      outputs.commits,
-      `${run.startCommit}..HEAD`,
-    ],
-    timeLimitMs: COLLECT_LIMIT_MS,
-  });
-  if (isAgentFile(outputs.commits))
-    copyFileSync(outputs.commits, files.commits);
+  return {
+    work: outcomeOfRelays(ends) ?? readOutcome(ended, time),
+    subAgents,
+    assetLimitReached: ends.assets === "limit reached",
+  };
 }
 
 /**
@@ -320,8 +264,11 @@ async function collectTranscript(): Promise<number | undefined> {
   }
 }
 
-/** The outcome before the checks. */
-function readOutcome(ended: SandboxResult["ended"], time: AgentTime): AgentRun {
+/** Why the agent was stopped, or its result file. */
+function readOutcome(
+  ended: SandboxResult["ended"],
+  time: AgentTime,
+): AgentEnd["work"] {
   // Whatever the agent has written by then, it was not finished.
   if (ended === "at time limit")
     return {
@@ -349,24 +296,10 @@ function readOutcome(ended: SandboxResult["ended"], time: AgentTime): AgentRun {
   if (!isAgentFile(outputs.result))
     return { outcome: "error", reason: "The agent wrote no result file." };
   try {
-    const result = parseResult(readFileSync(outputs.result, "utf8"));
-    if (result.outcome === "gave up") return { outcome: "gave up", result };
-    if (!existsSync(files.commits))
-      return { outcome: "error", reason: "The agent is done without commits." };
-    return { outcome: "done", result };
-  } catch (error) {
-    return { outcome: "error", reason: messageOf(error) };
-  }
-}
-
-async function checkWork(run: Run, agentRun: AgentRun): Promise<AgentRun> {
-  if (agentRun.outcome !== "done") return agentRun;
-  console.log("Stage: Checks");
-  try {
-    const failedChecks = await runChecks(run);
-    return failedChecks.length > 0
-      ? { outcome: "failed checks", failedChecks }
-      : agentRun;
+    return {
+      outcome: "finished",
+      resultFile: readFileSync(outputs.result, "utf8"),
+    };
   } catch (error) {
     return { outcome: "error", reason: messageOf(error) };
   }
@@ -384,11 +317,8 @@ async function work(run: Run): Promise<AgentRun> {
       outcome: "error",
       reason: "The dependencies could not be installed.",
     };
-  return checkWork(run, await letAgentWork(run));
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const end = await letAgentWork(run);
+  return "work" in end ? kind.afterAgent(run, end) : end;
 }
 
 const run = readRun();
@@ -397,7 +327,7 @@ if (run.refusals.length > 0) {
 } else {
   console.log("Stage: Agent");
   requireSecrets(run);
-  cloneForChecks();
+  kind.beforeAgent();
   const agentRun = await work(run);
   writeJson(files.agentRun, agentRun);
   console.log(`Outcome: ${agentRun.outcome}`);

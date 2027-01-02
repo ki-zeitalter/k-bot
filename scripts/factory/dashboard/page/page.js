@@ -128,7 +128,8 @@ function describeWork({ service, runs }) {
   if (current) return status("running", `Working on #${current.ticket}`);
   if (service.building !== undefined)
     return status("running", `Starting #${service.building}`);
-  if (service.problem) return status("warning", "Cannot build at the moment");
+  if (service.problem)
+    return status("warning", "Cannot start a run at the moment");
   return status("good", "Waiting for tickets");
 }
 
@@ -176,7 +177,7 @@ function showService(state) {
             el(
               "span",
               { class: "cut" },
-              `${problem.text} Next try at ${formatTime(problem.retryAt)}.`,
+              `${problem.text}${problem.retryAt ? ` Next try at ${formatTime(problem.retryAt)}.` : ""}`,
             ),
           ),
           problemLog ? el("pre", {}, problemLog) : undefined,
@@ -215,7 +216,11 @@ function showRuns({ service, runs }, selected) {
         el(
           "div",
           { class: "first" },
-          el("span", {}, `#${run.ticket}`),
+          el(
+            "span",
+            {},
+            `#${run.ticket}${run.kind === "scan" ? " · Architecture Scan" : ""}`,
+          ),
           el("span", {}, formatTime(run.startedAt)),
         ),
         el("div", {}, run.title),
@@ -406,6 +411,9 @@ function showHead(run) {
       run.pullRequest
         ? link(run.pullRequest, `PR #${run.pullRequest.split("/").at(-1)}`)
         : undefined,
+      ...(run.findings ?? []).map((url) =>
+        link(url, `Architecture Finding #${url.split("/").at(-1)}`),
+      ),
       link(`/api/runs/${run.id}/log`, "Raw log"),
     ),
     run.reason
@@ -547,7 +555,7 @@ async function refresh() {
           el(
             "p",
             { class: "dim" },
-            "Give a ticket the label factory:implement-mac, and its run appears here.",
+            "Give a ticket the label factory:implement-mac or factory:scan-mac, and its run appears here.",
           ),
       },
     ]);

@@ -16,7 +16,11 @@ import type { RunView, State } from "../dashboard/view.ts";
 import type { AgentRun } from "../run-files.ts";
 import type { RunRecord } from "../run-log.ts";
 import { createFactory } from "./support/factory.ts";
-import { LABELLED_AT, MAC_LABEL, TRUSTED_AUTHOR } from "./support/github.ts";
+import {
+  LABELLED_AT,
+  MAC_IMPLEMENT_LABEL,
+  TRUSTED_AUTHOR,
+} from "./support/github.ts";
 import { createMac, start } from "./support/mac.ts";
 
 const WATCH = fileURLToPath(new URL("../watch-tickets.ts", import.meta.url));
@@ -136,9 +140,11 @@ test("a labelled ticket can be followed from the label to the PR", async () => {
     number: 30,
     title: "Make it jump",
     body: "Pressing space makes the object jump.",
-    triggers: [{ at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_LABEL }],
+    triggers: [
+      { at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_IMPLEMENT_LABEL },
+    ],
   });
-  factory.github.labels.set(30, [MAC_LABEL]);
+  factory.github.labels.set(30, [MAC_IMPLEMENT_LABEL]);
   const home = join(factory.baseEnv.HOME, ".k-bot-factory");
   const clone = join(home, "main");
   execFileSync("git", ["clone", "--quiet", factory.remote, clone]);

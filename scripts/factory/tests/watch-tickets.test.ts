@@ -1,63 +1,39 @@
 // Tickets that the code owner's Mac builds by itself once they have the label.
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createFactory, type Factory } from "./support/factory.ts";
 import {
+  APP,
   at,
+  FINDING_LABEL,
   LABELLED_AT,
-  MAC_LABEL,
+  MAC_IMPLEMENT_LABEL,
   TRIGGER_LABEL,
   TRUSTED_AUTHOR,
   type Ticket,
 } from "./support/github.ts";
 import { createMac, start } from "./support/mac.ts";
+import { startWatching, WATCH } from "./support/watching.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
-
-const WATCH = fileURLToPath(new URL("../watch-tickets.ts", import.meta.url));
 
 function addTicket(factory: Factory, number: number, more: Partial<Ticket>) {
   factory.github.tickets.set(number, {
     number,
     title: "Make it jump",
     body: "Pressing space makes the object jump.",
-    triggers: [{ at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_LABEL }],
+    triggers: [
+      { at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_IMPLEMENT_LABEL },
+    ],
     ...more,
   });
-  factory.github.labels.set(number, ["ready-for-agent", MAC_LABEL]);
-}
-
-/** Starts the program as macOS does, from its own clone of `main`. */
-async function startWatching(
-  factory: Factory,
-  variables: Record<string, string> = {},
-) {
-  const home = join(factory.baseEnv.HOME, ".k-bot-factory");
-  const clone = join(home, "main");
-  execFileSync("git", ["clone", "--quiet", factory.remote, clone]);
-  const env = await createMac(factory);
-  const program = start(WATCH, ["run"], {
-    ...env,
-    FACTORY_TEST_REPO: clone,
-    FACTORY_TEST_POLL_MS: "100",
-    // Any free one, because tests run at the same time.
-    FACTORY_TEST_DASHBOARD_PORT: "0",
-    ...variables,
-  });
-  onTestFinished(program.stop);
-  const notifications = () => {
-    const file = join(factory.root, "notifications");
-    return existsSync(file) ? readFileSync(file, "utf8") : "";
-  };
-  return { ...program, home, notifications };
+  factory.github.labels.set(number, ["ready-for-agent", MAC_IMPLEMENT_LABEL]);
 }
 
 const hasLabel = (factory: Factory, ticket: number) =>
-  factory.github.labels.get(ticket)?.includes(MAC_LABEL);
+  factory.github.labels.get(ticket)?.includes(MAC_IMPLEMENT_LABEL);
 
 /** Lets the program work until ticket 30 has lost its label. */
 async function buildLabelled(
@@ -106,15 +82,19 @@ test.each<[string, Partial<Ticket>, string]>([
   ],
   [
     "was labelled by somebody else",
-    { triggers: [{ at: LABELLED_AT, by: "stranger", label: MAC_LABEL }] },
+    {
+      triggers: [
+        { at: LABELLED_AT, by: "stranger", label: MAC_IMPLEMENT_LABEL },
+      ],
+    },
     "cannot be determined when a trusted author applied the label",
   ],
   [
     "was labelled again by somebody else",
     {
       triggers: [
-        { at: at("11:00"), by: TRUSTED_AUTHOR, label: MAC_LABEL },
-        { at: LABELLED_AT, by: "stranger", label: MAC_LABEL },
+        { at: at("11:00"), by: TRUSTED_AUTHOR, label: MAC_IMPLEMENT_LABEL },
+        { at: LABELLED_AT, by: "stranger", label: MAC_IMPLEMENT_LABEL },
       ],
     },
     "cannot be determined when a trusted author applied the label",
@@ -128,9 +108,49 @@ test.each<[string, Partial<Ticket>, string]>([
   expect(factory.github.pullRequests).toEqual([]);
 });
 
+test.each<[string, Partial<Ticket>, string | undefined]>([
+  [
+    "edited by the code owner before the label is built",
+    { edits: [{ at: at("11:00"), by: TRUSTED_AUTHOR, body: "Better." }] },
+    undefined,
+  ],
+  [
+    "edited after the label is refused",
+    { edits: [{ at: at("12:30"), by: TRUSTED_AUTHOR, body: "Other." }] },
+    "it changed after the label was applied",
+  ],
+  [
+    "edited by a stranger is refused",
+    {
+      edits: [
+        { at: at("11:00"), by: "stranger", body: "Changed." },
+        { at: at("11:01"), by: TRUSTED_AUTHOR, body: "Better." },
+      ],
+    },
+    "neither the factory nor a trusted author",
+  ],
+  [
+    "labelled by somebody else is refused",
+    {
+      triggers: [
+        { at: LABELLED_AT, by: "stranger", label: MAC_IMPLEMENT_LABEL },
+      ],
+    },
+    "cannot be determined when a trusted author applied the label",
+  ],
+])("an Architecture Finding %s", async (_, more, reason) => {
+  const { factory, comment } = await buildLabelled(
+    { author: APP, ...more },
+    ({ github }) => github.labels.set(30, [FINDING_LABEL, MAC_IMPLEMENT_LABEL]),
+  );
+
+  expect(comment).toContain(reason ?? "");
+  expect(factory.github.pullRequests).toHaveLength(reason ? 0 : 1);
+});
+
 test("a ticket is not built in both places at once", async () => {
   const { factory, comment } = await buildLabelled({}, ({ github }) =>
-    github.labels.set(30, [TRIGGER_LABEL, MAC_LABEL]),
+    github.labels.set(30, [TRIGGER_LABEL, MAC_IMPLEMENT_LABEL]),
   );
 
   expect(comment).toContain("a run on GitHub may be building it");
@@ -140,7 +160,7 @@ test("a ticket is not built in both places at once", async () => {
 
 test("a ticket for an interactive session is refused on both routes", async () => {
   const { factory, comment } = await buildLabelled({}, ({ github }) =>
-    github.labels.set(30, ["interactive-only", MAC_LABEL]),
+    github.labels.set(30, ["interactive-only", MAC_IMPLEMENT_LABEL]),
   );
   expect(comment).toContain("`interactive-only`");
   expect(factory.github.pullRequests).toEqual([]);
@@ -157,12 +177,15 @@ test("a ticket for an interactive session is refused on both routes", async () =
 
 test("a run on GitHub refuses a ticket that the Mac may be building", async () => {
   const factory = await createFactory();
-  await factory.run({ otherLabels: [MAC_LABEL] });
+  await factory.run({ otherLabels: [MAC_IMPLEMENT_LABEL] });
 
   expect(factory.github.comments[0]?.body).toContain(
     "a run on the code owner's Mac may be building it",
   );
-  expect(factory.github.labels.get(30)).toEqual(["ready-for-agent", MAC_LABEL]);
+  expect(factory.github.labels.get(30)).toEqual([
+    "ready-for-agent",
+    MAC_IMPLEMENT_LABEL,
+  ]);
 });
 
 test("a run that broke off is reported, and not started again", async () => {
@@ -201,6 +224,7 @@ test("a ticket that cannot be started keeps its label, and the Mac says so once"
   expect(hasLabel(factory, 30)).toBe(true);
   expect(notifications().trim().split("\n")).toHaveLength(1);
   expect(notifications()).toContain("Ticket #30 could not be built");
+  expect(notifications()).toContain("tries again every half hour");
   expect(factory.github.comments).toEqual([]);
 });
 

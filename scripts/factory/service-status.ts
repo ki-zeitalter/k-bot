@@ -20,7 +20,8 @@ export type ServiceStatus = {
     text: string;
     /** File in `LOGS`. */
     log?: string;
-    retryAt: string;
+    /** Missing if the ticket does not wait for another try. */
+    retryAt?: string;
   };
 };
 

@@ -5,10 +5,16 @@ import { appendFileSync, readFileSync } from "node:fs";
 export const TRIGGER_LABEL = "factory:implement";
 
 /** Starts a run on the code owner's Mac, with their Google subscription (ADR 0007). */
-export const MAC_LABEL = "factory:implement-mac";
+export const MAC_IMPLEMENT_LABEL = "factory:implement-mac";
+
+/** Starts an Architecture Scan on the code owner's Mac, which also uses the subscription. */
+export const SCAN_LABEL = "factory:scan-mac";
 
 /** Marks a ticket that needs something the factory's agents may not do. It wins over the others. */
 export const INTERACTIVE_LABEL = "interactive-only";
+
+/** Marks an Architecture Finding, if the factory's App wrote the ticket. */
+export const FINDING_LABEL = "architecture-finding";
 
 /** The parts of an `issues` / `labeled` event that the factory uses. */
 export type LabelEvent = {

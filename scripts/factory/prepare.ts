@@ -2,7 +2,7 @@
 // access to GitHub. Sets the step outputs `refused` and `assets`, whether the run generates any, to
 // `true` or `false`.
 import { readLabelEvent, setOutput, TRIGGER_LABEL } from "./actions.ts";
-import { findAssetRefusalsOnGitHub } from "./assets-line.ts";
+import { findAssetRefusalsOnGitHub, namedAssets } from "./assets-line.ts";
 import { connectToGitHub } from "./github.ts";
 import { branchOf, writeRun } from "./prepared-run.ts";
 import { findStateRefusals } from "./ticket-state.ts";
@@ -25,6 +25,7 @@ const stateRefusals = await findStateRefusals(
   TRIGGER_LABEL,
 );
 const run = writeRun({
+  kind: "implement",
   ticket: issue.number,
   text,
   refusals: [
@@ -32,7 +33,8 @@ const run = writeRun({
     ...findAssetRefusalsOnGitHub(text.ticket),
     ...stateRefusals,
   ],
-  label: TRIGGER_LABEL,
+  labels: [TRIGGER_LABEL],
+  assets: namedAssets(text.ticket),
 });
 const refused = run.refusals.length > 0;
 setOutput("refused", String(refused));

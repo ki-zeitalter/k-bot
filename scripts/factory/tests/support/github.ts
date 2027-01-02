@@ -6,8 +6,12 @@ export const READ_TOKEN = "read-only-token";
 export const APP_TOKEN = "app-token";
 
 export const TRUSTED_AUTHOR = "code-owner";
+/** The factory's own App. */
+export const APP = "k-bot-factory[bot]";
+export const FINDING_LABEL = "architecture-finding";
 export const TRIGGER_LABEL = "factory:implement";
-export const MAC_LABEL = "factory:implement-mac";
+export const MAC_IMPLEMENT_LABEL = "factory:implement-mac";
+export const SCAN_LABEL = "factory:scan-mac";
 
 /** A time on the day of the run, such as `11:30` or `11:30:05`. */
 export function at(time: string): string {
@@ -43,6 +47,12 @@ export type Ticket = Text & {
   /** `repository` is given if it is not this one. */
   blockedBy?: { number: number; closed?: boolean; repository?: string }[];
   subIssues?: { number: number; closed?: boolean }[];
+  /** How it was closed; missing if it is open. */
+  closedAs?: string;
+  /** Missing if it does not matter when. */
+  closedAt?: string;
+  /** It is open again. */
+  reopened?: boolean;
 };
 
 export type PullRequest = {
@@ -100,6 +110,18 @@ function renameEvents(ticket: Ticket) {
   }));
 }
 
+/** Title changes and labels that start runs, in order of time. */
+const listEvents = (ticket: Ticket) =>
+  [
+    ...renameEvents(ticket),
+    ...(ticket.triggers ?? []).map((trigger) => ({
+      type: "LabeledEvent",
+      createdAt: trigger.at,
+      actor: actor(trigger.by),
+      label: { name: trigger.label ?? TRIGGER_LABEL },
+    })),
+  ].toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+
 /** Answers the factory's queries by their name, with the answers' form taken from the real API. */
 const queries: Record<string, (ticket: Ticket) => unknown[] | object> = {
   Ticket: (ticket) => ({
@@ -127,16 +149,7 @@ const queries: Record<string, (ticket: Ticket) => unknown[] | object> = {
       })),
     ].toReversed();
   },
-  Events: (ticket) =>
-    [
-      ...renameEvents(ticket),
-      ...(ticket.triggers ?? []).map((trigger) => ({
-        type: "LabeledEvent",
-        createdAt: trigger.at,
-        actor: actor(trigger.by),
-        label: { name: trigger.label ?? TRIGGER_LABEL },
-      })),
-    ].toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  Events: listEvents,
   Comments: (ticket) => (ticket.comments ?? []).map(describeText),
   Blockers: (ticket) =>
     (ticket.blockedBy ?? []).map(({ number, closed, repository }) => ({
@@ -163,9 +176,33 @@ function asPage(list: unknown[], after?: string | null) {
   };
 }
 
+/** One ticket in the list of all tickets. */
+const describeListed = (ticket: Ticket) => ({
+  number: ticket.number,
+  ...describeText(ticket),
+  title: ticketAt(ticket, END).title,
+  state: ticket.closedAs ? "CLOSED" : "OPEN",
+  stateReason: ticket.reopened
+    ? "REOPENED"
+    : (ticket.closedAs?.toUpperCase() ?? null),
+  closedAt: ticket.closedAs ? (ticket.closedAt ?? at("11:30")) : null,
+  timelineItems: asPage(listEvents(ticket)),
+});
+
+/** The fields of all requests that the factory sends. */
+type Fields = {
+  title?: string;
+  body?: string;
+  head?: string;
+  base?: string;
+  labels?: string[];
+  state?: string;
+  state_reason?: string;
+};
+
 type Handler = (
   match: string[],
-  body: Record<string, string>,
+  body: Fields,
 ) => { status: number; body?: unknown };
 
 /**
@@ -187,11 +224,16 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     pullRequests: [] as PullRequest[],
     /** Faulty answers to queries, by the query's name: the `page` and `errors` to send instead. */
     faultyAnswers: new Map<string, { page: unknown; errors?: unknown }>(),
+    /** How many more tickets GitHub lets the factory create. */
+    ticketsLeft: Infinity,
     /** Whether GitHub refuses to open PRs. */
     refusesPullRequests: false,
     /** The key of the App, for its proof; and the permissions of the tokens it got. */
     appKey: undefined as KeyObject | undefined,
     appTokens: [] as Record<string, string>[],
+    /** What happens elsewhere just before the App gets a token with these permissions. */
+    beforeToken: undefined as
+      ((permissions: Record<string, string>) => void) | undefined,
     /** Requests that no route below answers. A test helper fails the run if there are any. */
     unknownRequests: [] as string[],
   };
@@ -208,7 +250,13 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       variables,
     }: {
       operationName: string;
-      variables: { number: number; branch: string; after?: string | null };
+      variables: {
+        number: number;
+        branch: string;
+        labels?: string[];
+        states?: string[];
+        after?: string | null;
+      };
     } = JSON.parse(request);
     const faulty = state.faultyAnswers.get(operationName);
     if (faulty) {
@@ -222,6 +270,22 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
         isCrossRepository: pullRequest.fork ?? false,
       }));
       const page = asPage(found, variables.after);
+      return { status: 200, body: { data: { repository: { page } } } };
+    }
+    if (operationName === "Tickets") {
+      const { labels, states, after } = variables;
+      const found = [...state.tickets.values()]
+        .toSorted((a, b) => a.number - b.number)
+        .map((ticket) => describeListed(ticket))
+        .filter(
+          (ticket) =>
+            (!states || states.includes(ticket.state)) &&
+            (!labels ||
+              labels.some((name) =>
+                state.labels.get(ticket.number)?.includes(name),
+              )),
+        );
+      const page = asPage(found, after);
       return { status: 200, body: { data: { repository: { page } } } };
     }
     const query = queries[operationName];
@@ -251,7 +315,8 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
         const found = [...state.labels]
           .filter(
             ([number, names]) =>
-              names.includes(label) || state.listedWithoutLabel.has(number),
+              !state.tickets.get(number)?.closedAs &&
+              (names.includes(label) || state.listedWithoutLabel.has(number)),
           )
           .map(([number]) => ({
             number,
@@ -262,6 +327,32 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
           status: 200,
           body: [{ number: 1, pull_request: {} }, ...found],
         };
+      },
+    ],
+    [
+      "POST",
+      /^\/issues$/,
+      (_, { title = "", body = "", labels = [] }) => {
+        if (state.ticketsLeft-- <= 0) return { status: 403 };
+        if (title === "" || Array.from(title).length > 256)
+          return { status: 422 };
+        if (body.length > 65_536) return { status: 422 };
+        const number = Math.max(...state.tickets.keys()) + 1;
+        state.tickets.set(number, { number, title, body, author: APP });
+        state.labels.set(number, labels);
+        const html_url = `https://github.com/${REPOSITORY}/issues/${number}`;
+        return { status: 201, body: { number, html_url } };
+      },
+    ],
+    [
+      "PATCH",
+      /^\/issues\/(\d+)$/,
+      ([number], fields) => {
+        const ticket = state.tickets.get(Number(number));
+        if (!ticket) return { status: 404 };
+        if (fields.state === "closed")
+          ticket.closedAs = fields.state_reason ?? "completed";
+        return { status: 200, body: {} };
       },
     ],
     [
@@ -323,6 +414,7 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     if (url.endsWith("/installation")) return { status: 200, body: { id: 5 } };
     const { permissions }: { permissions: Record<string, string> } =
       JSON.parse(body);
+    state.beforeToken?.(permissions);
     state.appTokens.push(permissions);
     const token = permissions["issues"] === "write" ? APP_TOKEN : READ_TOKEN;
     return { status: 201, body: { token } };
@@ -349,7 +441,7 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       const match = pattern.exec(path);
       if (routeMethod !== method || !match) continue;
       if (method !== "GET" && token !== APP_TOKEN) return { status: 403 };
-      const fields: Record<string, string> = JSON.parse(body || "{}");
+      const fields: Fields = JSON.parse(body || "{}");
       return handler(match.slice(1), fields);
     }
     state.unknownRequests.push(`${method} ${url}`);

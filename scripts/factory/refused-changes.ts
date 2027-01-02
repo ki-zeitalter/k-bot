@@ -92,6 +92,13 @@ function protectionOf(folded: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Why agents may not change a file or folder at all, in a few words. Files with packages, such as
+ * `package.json`, are not among them, because that depends on the change.
+ */
+export const findProtection = (path: string): string | undefined =>
+  protectionOf(foldPath(path));
+
 type PackageRule = (
   before: JsonObject,
   after: JsonObject,
