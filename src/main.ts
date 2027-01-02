@@ -155,15 +155,12 @@ function stepWithinBudget(steps: number): SimulationEvent[] {
   return events;
 }
 
+function isMissionView(): boolean {
+  return view === "playing" || view === "result";
+}
+
 function frame(now: number) {
-  if (
-    (view !== "playing" && view !== "result") ||
-    !runner.running ||
-    !rendering ||
-    !sound
-  ) {
-    return;
-  }
+  if (!isMissionView() || !runner.running || !rendering || !sound) return;
   if (paused || view === "result") {
     previous = now;
     rendering.draw(runner.state);
@@ -353,9 +350,7 @@ if (import.meta.env.MODE !== "production") {
   paused = new URLSearchParams(location.search).has("paused");
   window.testHook = {
     get ready() {
-      return (
-        (view === "playing" || view === "result") && startedLoad === activeLoad
-      );
+      return isMissionView() && startedLoad === activeLoad;
     },
     get view() {
       return view;
