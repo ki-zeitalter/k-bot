@@ -667,6 +667,32 @@ export function createSimulation(
       return stepNumber / STEPS_PER_SECOND;
     },
 
+    solveMission(objectId) {
+      if (isInactiveObject(objectId) || outcome.status !== "running") return;
+      outcome = { status: "solved" };
+      const definition = definitionById.get(objectId);
+      activeLog.push({
+        step: stepNumber,
+        kind: "info",
+        text: "Mission solved",
+        object: objectId,
+        ...(definition ? { definition } : {}),
+      });
+    },
+
+    failMission(objectId, reason) {
+      if (isInactiveObject(objectId) || outcome.status !== "running") return;
+      outcome = { status: "failed", reason };
+      const definition = definitionById.get(objectId);
+      activeLog.push({
+        step: stepNumber,
+        kind: "info",
+        text: `Mission failed: ${reason}`,
+        object: objectId,
+        ...(definition ? { definition } : {}),
+      });
+    },
+
     startWait(objectId, routineId, seconds) {
       const waitId = nextWaitId++;
       if (!isInactiveObject(objectId)) {

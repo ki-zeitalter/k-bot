@@ -221,6 +221,16 @@ function createHostBridgeObject(
     return vm.newNumber(getHost().getMissionTime());
   });
 
+  registerFn("solveMission", (objectId) => {
+    getHost().solveMission(objectId.toString());
+    return vm.undefined;
+  });
+
+  registerFn("failMission", (objectId, reason) => {
+    getHost().failMission(objectId.toString(), reason.toString());
+    return vm.undefined;
+  });
+
   registerFn("startWait", (objectId, routineId, seconds) => {
     const waitId = getHost().startWait(
       objectId.toString(),

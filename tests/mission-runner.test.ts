@@ -4070,3 +4070,94 @@ test("with the same start value and inputs, interrupt and memory limits strike a
       otherSeed.memStep !== first.memStep,
   ).toBe(true);
 });
+
+test("mission.solve() completes the current Simulation Step and the Simulation then stands still", async () => {
+  const mission = makeMission({
+    definitions: {
+      solver: doorDefinition(
+        [
+          "on(MISSION_STARTED, () => {",
+          "  self.parts.leaf.moveTo({ x: 3 }, 1);",
+          "  behave(async () => {",
+          "    await wait(0.6);",
+          '    log("before-solve");',
+          "    mission.solve();",
+          '    log("after-solve-same-handler");',
+          '    send("after-solve-event");',
+          "  });",
+          "});",
+          'on("after-solve-event", () => {',
+          '  log("should-not-run-next-step");',
+          "});",
+        ],
+        { x: 0, y: 0, z: 0 },
+      ),
+      companion: {
+        ...doorDefinition([
+          'action("ping", () => {',
+          '  log("ping-ran");',
+          "});",
+        ]),
+        actions: { ping: actionDecl(true) },
+      },
+    },
+    extraObjects: [
+      { id: "solver-1", definition: "solver", position: { x: 0, y: 0, z: 0 } },
+      { id: "comp-1", definition: "companion", position: { x: 2, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  expect(runner.state.outcome).toEqual({ status: "running" });
+
+  // Jump on step 2 so the landing happens on step 37 (36 steps: steps 2..37),
+  // the exact same Simulation Step where wait(0.6) (36 steps: steps 1..36 -> resume at step 37) calls mission.solve().
+  runner.step(IDLE);
+  runner.step({ ...RIGHT, jump: true });
+  advance(runner, 34, RIGHT);
+  expect(runner.state.step).toBe(36);
+  expect(runner.state.outcome).toEqual({ status: "running" });
+  const leafBefore = runner.state.objects.find((o) => o.id === "solver-1")!
+    .parts["leaf"]!.position.x;
+  const androidBefore = runner.state.android.position.x;
+
+  // Step 37: wait resumes -> calls mission.solve() in phase 2, yet:
+  // - rest of handler and same-step action calls finish,
+  // - phase 3 still advances leaf movement,
+  // - phase 4 still moves the android and emits the landing Simulation Event.
+  const solveStep = runner.step({
+    ...RIGHT,
+    actionCalls: [{ caller: "solver-1", target: "comp-1", action: "ping" }],
+  });
+  expect(runner.state.step).toBe(37);
+  expect(runner.state.outcome).toEqual({ status: "solved" });
+  expect(solveStep.events).toEqual([
+    { type: "landing", position: runner.state.android.position },
+  ]);
+  expect(runner.state.android.position.x).toBeGreaterThan(androidBefore);
+  expect(runner.state.android.position.y).toBe(0);
+  const leafAfterSolve = runner.state.objects.find((o) => o.id === "solver-1")!
+    .parts["leaf"]!.position.x;
+  expect(leafAfterSolve).toBeGreaterThan(leafBefore);
+  expect(
+    solveStep.log.filter((e) => e.kind === "code").map((e) => e.text),
+  ).toEqual(["before-solve", "after-solve-same-handler", "ping-ran"]);
+
+  const frozenState = runner.state;
+  const frozenLogLength = runner.log.length;
+
+  // Subsequent Simulation Steps stand completely still: no step advance, no movement, no events, no log.
+  for (let i = 0; i < 10; i++) {
+    const idleResult = runner.step({
+      ...RUN_RIGHT,
+      jump: true,
+      actionCalls: [{ caller: "solver-1", target: "comp-1", action: "ping" }],
+    });
+    expect(idleResult).toEqual({ state: frozenState, events: [], log: [] });
+  }
+  expect(runner.state).toEqual(frozenState);
+  expect(runner.log).toHaveLength(frozenLogLength);
+  expect(
+    runner.log.some((e) => e.text === "should-not-run-next-step"),
+  ).toBe(false);
+});
