@@ -927,6 +927,43 @@ test("lazy load requested before unlock does not replay stale one-shots on unloc
   ]);
 });
 
+test("suspends and resumes output on visibility changes and retries resume when output starts suspended", () => {
+  const fake = createFakeSoundBackend({ initialRunning: false });
+  const sound = createSoundController(fake.backend);
+
+  // Visibility changes before unlock do not create an output.
+  fake.setHidden(true);
+  expect(fake.outputs).toHaveLength(0);
+  fake.setHidden(false);
+  expect(fake.outputs).toHaveLength(0);
+
+  // Unlock while page is hidden: output starts suspended, does not resume while hidden, keeps unlock listeners.
+  fake.setHidden(true);
+  fake.triggerGesture({ type: "pointer" });
+  expect(fake.outputs).toHaveLength(1);
+  const output = fake.outputs[0]!;
+  expect(output.resumeCount).toBe(0);
+  expect(fake.unlockListenersActive).toBe(true);
+
+  // Becoming visible resumes output, and a subsequent gesture sees running and detaches unlock listeners.
+  fake.setHidden(false);
+  expect(output.resumeCount).toBe(1);
+  fake.triggerGesture({ type: "pointer" });
+  expect(fake.unlockListenersActive).toBe(false);
+
+  // Hiding suspends output; showing resumes output.
+  fake.setHidden(true);
+  expect(output.suspendCount).toBe(1);
+  fake.setHidden(false);
+  expect(output.resumeCount).toBe(2);
+
+  // After dispose, visibility changes are ignored.
+  sound.dispose();
+  fake.setHidden(true);
+  expect(output.suspendCount).toBe(1);
+});
+
+
 
 
 

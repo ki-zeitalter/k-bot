@@ -326,6 +326,12 @@ export function createSoundController<TSound>(
     }
   }
 
+  function onVisibilityChange(hidden: boolean): void {
+    if (!output || disposed) return;
+    if (hidden) output.suspend();
+    else output.resume();
+  }
+
   function unmountMission(): void {
     mounted = false;
     mountGeneration += 1;
@@ -346,7 +352,7 @@ export function createSoundController<TSound>(
   }
 
   removeUnlockListeners = backend.listenUnlock(onGesture);
-  removeVisibilityListener = backend.listenVisibility(() => {});
+  removeVisibilityListener = backend.listenVisibility(onVisibilityChange);
 
   return {
     get muted() {
