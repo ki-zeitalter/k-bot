@@ -2,7 +2,6 @@ import type { ObjectDefinition } from "../simulation/index.ts";
 
 export const BUTTON_DEFINITION: ObjectDefinition = {
   name: "Button",
-  origin: { name: "button", version: 1 },
   parts: {
     body: {
       position: { x: 0, y: 0, z: 0 },
@@ -53,7 +52,6 @@ export const BUTTON_DEFINITION: ObjectDefinition = {
 
 export const LIGHT_DEFINITION: ObjectDefinition = {
   name: "Light",
-  origin: { name: "light", version: 1 },
   parts: {
     lamp: {
       position: { x: 0, y: 0, z: 0 },
@@ -119,7 +117,6 @@ export const LIGHT_DEFINITION: ObjectDefinition = {
 
 export const SIREN_DEFINITION: ObjectDefinition = {
   name: "Siren",
-  origin: { name: "siren", version: 1 },
   parts: {
     lamp: {
       position: { x: 0, y: 0, z: 0 },
