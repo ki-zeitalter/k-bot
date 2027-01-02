@@ -44,13 +44,16 @@ export interface PartLightSystemOptions {
   readonly createLuminanceMask?: LuminanceMaskBuilder;
 }
 
+export interface PartLightVisual {
+  /** Visual subtree attached under the Part's `Group`. */
+  readonly object: Object3D;
+  /** When true, leaves placeholder emissive materials untouched. */
+  readonly isPlaceholder?: boolean;
+}
+
 export interface PartLightSystem {
   /** Registers a newly mounted Part, cloning any glowing materials unless it is a placeholder. */
-  addPart(
-    group: Group,
-    visual: Object3D | null,
-    isPlaceholder: boolean,
-  ): PartLightHandle;
+  addPart(group: Group, visual?: PartLightVisual): PartLightHandle;
   /** Records the Part's current light state and visibility for the next `update` pass. */
   setPartLight(
     handle: PartLightHandle,
@@ -59,7 +62,10 @@ export interface PartLightSystem {
   ): void;
   /** Unregisters a Part and disposes its cloned glowing materials. */
   removePart(handle: PartLightHandle): void;
-  /** Updates all glowing materials and assigns pooled PointLights in a single pass. */
+  /**
+   * Updates all glowing materials and assigns pooled PointLights in a single pass.
+   * Callers must update the root scene graph's world matrices (e.g. `root.updateMatrixWorld(true)`) beforehand.
+   */
   update(effectiveStep: number, camera: Camera, focusPoint: Vector3): void;
   /** Disposes remaining cloned materials, pooled lights, and cached luminance masks. */
   dispose(): void;
@@ -115,15 +121,11 @@ function effectiveLightStrength(light: PartLight, flashOn: boolean): number {
 }
 
 function computeLocalLightOffset(group: Group, visual: Object3D): Vector3 {
-  if (visual.parent === group) {
-    group.updateMatrixWorld(true);
-    const box = new Box3().setFromObject(visual);
-    if (box.isEmpty()) return new Vector3(0, 0, 0);
-    return group.worldToLocal(box.getCenter(new Vector3()));
-  }
-  visual.updateMatrixWorld(true);
+  group.updateWorldMatrix(true, true);
   const box = new Box3().setFromObject(visual);
-  return box.isEmpty() ? new Vector3(0, 0, 0) : box.getCenter(new Vector3());
+  return box.isEmpty()
+    ? new Vector3(0, 0, 0)
+    : group.worldToLocal(box.getCenter(new Vector3()));
 }
 
 function computeLightWorldPosition(record: PartLightRecord): Vector3 {
@@ -202,7 +204,7 @@ export function createPartLightSystem(
   }
 
   return {
-    addPart(group, visual, isPlaceholder) {
+    addPart(group, visual) {
       const handle: PartLightHandle = { [PART_LIGHT_HANDLE]: true };
 
       if (!visual) {
@@ -218,6 +220,7 @@ export function createPartLightSystem(
         return handle;
       }
 
+      const { object, isPlaceholder = false } = visual;
       const glowingMaterials: GlowingMaterialHandle[] = [];
       const clonedBySource = new Map<
         MeshStandardMaterial,
@@ -245,7 +248,7 @@ export function createPartLightSystem(
       };
 
       if (!isPlaceholder) {
-        visual.traverse((node) => {
+        object.traverse((node) => {
           if (!(node instanceof Mesh)) return;
           if (Array.isArray(node.material)) {
             node.material = node.material.map((mat) =>
@@ -260,7 +263,7 @@ export function createPartLightSystem(
       parts.set(handle, {
         group,
         glowingMaterials,
-        lightOffset: computeLocalLightOffset(group, visual),
+        lightOffset: computeLocalLightOffset(group, object),
         hasModel: true,
         controlled: false,
         light: null,

@@ -106,7 +106,7 @@ function buildPartGroup(
     return {
       node: {
         group: partGroup,
-        lightHandle: lightSystem.addPart(partGroup, null, false),
+        lightHandle: lightSystem.addPart(partGroup),
       },
     };
   }
@@ -115,7 +115,10 @@ function buildPartGroup(
   const visual = loaded ? cloneSkeleton(loaded.object) : createPlaceholderBox();
   partGroup.add(visual);
 
-  const lightHandle = lightSystem.addPart(partGroup, visual, !loaded);
+  const lightHandle = lightSystem.addPart(partGroup, {
+    object: visual,
+    isPlaceholder: !loaded,
+  });
   const animation =
     isAndroid && loaded
       ? createCharacterAnimation({ object: visual, clips: loaded.clips })

@@ -927,20 +927,35 @@ test.describe("when a model fails to load or is missing", () => {
     expect(
       consoleErrors.some((message) => /no-such-lamp-model/i.test(message)),
     ).toBe(true);
+    const dpr = await page.evaluate(() => window.devicePixelRatio);
+    const floorSpot = await page.evaluate(() =>
+      window.testHook!.toScreen({ x: 1.5, y: 0, z: 0 }),
+    );
+    const readLampLight = () =>
+      page.evaluate(
+        () =>
+          window.testHook!.state!.objects.find((o) => o.id === "lamp-1")!.parts[
+            "body"
+          ]!.light,
+      );
 
-    // Step 0 (light null): magenta placeholder is visible.
-    expect(
-      countMagentaPixels((await readCanvasPixels(page)).data),
-    ).toBeGreaterThan(20);
+    // Step 0 (light null): magenta placeholder is visible and surrounding floor is unlit.
+    expect(await readLampLight()).toBeNull();
+    const offStartFrame = await readCanvasPixels(page);
+    const offFloorRgb = averageRgbNear(offStartFrame, floorSpot, dpr);
+    expect(countMagentaPixels(offStartFrame.data)).toBeGreaterThan(20);
 
-    // Step 1 (green light ON): placeholder stays magenta instead of turning green.
+    // Step 1 (green light ON): surrounding floor turns green while placeholder stays magenta.
     await page.evaluate(() => window.testHook!.advance(1));
-    expect(
-      countMagentaPixels((await readCanvasPixels(page)).data),
-    ).toBeGreaterThan(20);
+    expect((await readLampLight())?.color).toBe("#00ff22");
+    const litFrame = await readCanvasPixels(page);
+    const litFloorRgb = averageRgbNear(litFrame, floorSpot, dpr);
+    expect(litFloorRgb.g - offFloorRgb.g).toBeGreaterThan(25);
+    expect(countMagentaPixels(litFrame.data)).toBeGreaterThan(20);
 
     // Step 8 (light turned back off to null): placeholder stays magenta instead of going dark.
     await page.evaluate(() => window.testHook!.advance(7));
+    expect(await readLampLight()).toBeNull();
     expect(
       countMagentaPixels((await readCanvasPixels(page)).data),
     ).toBeGreaterThan(20);

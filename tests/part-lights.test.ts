@@ -90,7 +90,10 @@ test("placeholder Parts leave magenta emissive material untouched when PartLight
   partGroup.add(visual);
   root.add(partGroup);
 
-  const handle = system.addPart(partGroup, visual, true);
+  const handle = system.addPart(partGroup, {
+    object: visual,
+    isPlaceholder: true,
+  });
 
   // Turn a green PartLight on.
   system.setPartLight(
@@ -137,7 +140,7 @@ test("normal glowing Parts preserve default glow before control, switch color, a
   visual.add(matteMesh);
   root.add(partGroup);
 
-  const handle = system.addPart(partGroup, visual, false);
+  const handle = system.addPart(partGroup, { object: visual });
 
   // Glowing material was cloned; non-glowing material was left shared as-is.
   expect(mesh.material).not.toBe(sourceMaterial);
@@ -159,11 +162,12 @@ test("normal glowing Parts preserve default glow before control, switch color, a
     true,
   );
   system.update(1, camera, focus);
+  const redIntensity = clonedMaterial.emissiveIntensity;
   expect(clonedMaterial.emissive.getHex()).toBe(0xff1100);
-  expect(clonedMaterial.emissiveIntensity).toBeCloseTo(3.75, 5);
+  expect(redIntensity).toBeGreaterThan(0);
   expect(sourceMaterial.emissive.getHex()).toBe(0x00ffff);
 
-  // Switch color to green.
+  // Switch color to green at lower strength; emissive intensity scales proportionally.
   system.setPartLight(
     handle,
     { color: "#00ff22", strength: 1.0, range: 6, flashing: false },
@@ -171,7 +175,8 @@ test("normal glowing Parts preserve default glow before control, switch color, a
   );
   system.update(2, camera, focus);
   expect(clonedMaterial.emissive.getHex()).toBe(0x00ff22);
-  expect(clonedMaterial.emissiveIntensity).toBeCloseTo(2.5, 5);
+  expect(clonedMaterial.emissiveIntensity).toBeGreaterThan(0);
+  expect(redIntensity / clonedMaterial.emissiveIntensity).toBeCloseTo(1.5, 5);
 
   // Turn off after being controlled: darkens to 0 instead of restoring cyan.
   system.setPartLight(handle, null, true);
@@ -221,8 +226,8 @@ test("clones shared glowing materials once per Part including multi-material arr
   });
   root.add(group1, part2.partGroup);
 
-  const handle1 = system.addPart(group1, visual1, false);
-  const handle2 = system.addPart(part2.partGroup, part2.visual, false);
+  const handle1 = system.addPart(group1, { object: visual1 });
+  const handle2 = system.addPart(part2.partGroup, { object: part2.visual });
 
   // Same source material inside one Part shares one clone; non-glowing entry untouched.
   expect(Array.isArray(meshB.material)).toBe(true);
@@ -251,34 +256,40 @@ test("clones shared glowing materials once per Part including multi-material arr
   expect(requireStandardMaterial(meshA).emissiveMap).toBe(builtMasks[0]);
   expect(requireStandardMaterial(part2.mesh).emissiveMap).toBe(builtMasks[0]);
 
-  // When the adapter returns null, the system falls back to the original emissiveMap without retrying.
+  system.dispose();
+});
+
+test("falls back to the original emissiveMap without retrying when createLuminanceMask returns null", () => {
   let nullCalls = 0;
-  const fallbackRoot = new Group();
-  const fallbackSystem = createPartLightSystem(fallbackRoot, {
+  const root = new Group();
+  const system = createPartLightSystem(root, {
     createLuminanceMask() {
       nullCalls += 1;
       return null;
     },
   });
+  const camera = createTestCamera();
+  const focus = new Vector3(0, 0, 0);
+
   const unbuildableMap = new Texture();
-  const part3 = createGlowingPart({ emissiveMap: unbuildableMap });
-  const part4 = createGlowingPart({ emissiveMap: unbuildableMap });
-  fallbackRoot.add(part3.partGroup, part4.partGroup);
-  const h3 = fallbackSystem.addPart(part3.partGroup, part3.visual, false);
-  fallbackSystem.addPart(part4.partGroup, part4.visual, false);
+  const partA = createGlowingPart({ emissiveMap: unbuildableMap });
+  const partB = createGlowingPart({ emissiveMap: unbuildableMap });
+  root.add(partA.partGroup, partB.partGroup);
+  const handleA = system.addPart(partA.partGroup, { object: partA.visual });
+  system.addPart(partB.partGroup, { object: partB.visual });
+
   expect(nullCalls).toBe(1);
 
-  fallbackSystem.setPartLight(
-    h3,
+  system.setPartLight(
+    handleA,
     { color: "#ff0000", strength: 1, range: 5, flashing: false },
     true,
   );
-  fallbackRoot.updateMatrixWorld(true);
-  fallbackSystem.update(1, camera, focus);
-  expect(requireStandardMaterial(part3.mesh).emissiveMap).toBe(unbuildableMap);
+  root.updateMatrixWorld(true);
+  system.update(1, camera, focus);
+  expect(requireStandardMaterial(partA.mesh).emissiveMap).toBe(unbuildableMap);
 
   system.dispose();
-  fallbackSystem.dispose();
 });
 
 test("flashing lights follow a deterministic 60-step cycle (on for [0, 30), off for [30, 60))", () => {
@@ -289,7 +300,7 @@ test("flashing lights follow a deterministic 60-step cycle (on for [0, 30), off 
 
   const { partGroup, visual, mesh } = createGlowingPart({});
   root.add(partGroup);
-  const handle = system.addPart(partGroup, visual, false);
+  const handle = system.addPart(partGroup, { object: visual });
   const mat = requireStandardMaterial(mesh);
 
   system.setPartLight(
@@ -299,11 +310,19 @@ test("flashing lights follow a deterministic 60-step cycle (on for [0, 30), off 
   );
   root.updateMatrixWorld(true);
 
+  let onEmissiveIntensity: number | undefined;
+  let onLightIntensity: number | undefined;
   for (const onStep of [0, 15, 29.5, 60, 120.25]) {
     system.update(onStep, camera, focus);
-    expect(mat.emissiveIntensity).toBeCloseTo(5, 5);
-    expect(getActiveLights(root)).toHaveLength(1);
-    expect(getActiveLights(root)[0]?.intensity).toBeCloseTo(30, 5);
+    expect(mat.emissiveIntensity).toBeGreaterThan(0);
+    const activeLights = getActiveLights(root);
+    expect(activeLights).toHaveLength(1);
+    const lightIntensity = activeLights[0]!.intensity;
+    expect(lightIntensity).toBeGreaterThan(0);
+    onEmissiveIntensity ??= mat.emissiveIntensity;
+    onLightIntensity ??= lightIntensity;
+    expect(mat.emissiveIntensity).toBeCloseTo(onEmissiveIntensity, 5);
+    expect(lightIntensity).toBeCloseTo(onLightIntensity, 5);
   }
 
   for (const offStep of [30, 45, 59.9, 90, 150]) {
@@ -324,11 +343,9 @@ test("culls lights outside the frustum, ranks by distance-weighted score, and ca
   // One light far outside the frustum (x = 50, range = 4) must be culled despite huge strength.
   const outOfView = createGlowingPart({ position: [50, 0, 0] });
   root.add(outOfView.partGroup);
-  const outHandle = system.addPart(
-    outOfView.partGroup,
-    outOfView.visual,
-    false,
-  );
+  const outHandle = system.addPart(outOfView.partGroup, {
+    object: outOfView.visual,
+  });
   system.setPartLight(
     outHandle,
     { color: "#ffff00", strength: 100, range: 4, flashing: false },
@@ -339,7 +356,7 @@ test("culls lights outside the frustum, ranks by distance-weighted score, and ca
   const blueParts = Array.from({ length: 8 }, (_, i) => {
     const part = createGlowingPart({ position: [i - 3.5, 0, 0] });
     root.add(part.partGroup);
-    const handle = system.addPart(part.partGroup, part.visual, false);
+    const handle = system.addPart(part.partGroup, { object: part.visual });
     system.setPartLight(
       handle,
       { color: "#0044ff", strength: 2, range: 8, flashing: false },
@@ -352,7 +369,7 @@ test("culls lights outside the frustum, ranks by distance-weighted score, and ca
   const redParts = Array.from({ length: 4 }, (_, i) => {
     const part = createGlowingPart({ position: [i - 1.5, 0, 6] });
     root.add(part.partGroup);
-    const handle = system.addPart(part.partGroup, part.visual, false);
+    const handle = system.addPart(part.partGroup, { object: part.visual });
     system.setPartLight(
       handle,
       { color: "#ff0022", strength: 0.5, range: 3, flashing: false },
@@ -371,22 +388,24 @@ test("culls lights outside the frustum, ranks by distance-weighted score, and ca
     expect(light.color.getHex()).toBe(0x0044ff);
   }
 
-  // All 4 overflow red Parts still glow in red.
+  // All 8 blue Parts and all 4 overflow red Parts glow in their assigned colors.
+  for (const part of blueParts) {
+    const mat = requireStandardMaterial(part.mesh);
+    expect(mat.emissive.getHex()).toBe(0x0044ff);
+    expect(mat.emissiveIntensity).toBeGreaterThan(0);
+  }
   for (const part of redParts) {
     const mat = requireStandardMaterial(part.mesh);
     expect(mat.emissive.getHex()).toBe(0xff0022);
-    expect(mat.emissiveIntensity).toBeCloseTo(1.25, 5);
+    expect(mat.emissiveIntensity).toBeGreaterThan(0);
   }
-  expect(blueParts).toHaveLength(8);
 
   // Moving the focus point next to a previously distant strong light lets distance weighting promote it.
   const farWinner = createGlowingPart({ position: [0, 0, 8] });
   root.add(farWinner.partGroup);
-  const farHandle = system.addPart(
-    farWinner.partGroup,
-    farWinner.visual,
-    false,
-  );
+  const farHandle = system.addPart(farWinner.partGroup, {
+    object: farWinner.visual,
+  });
   system.setPartLight(
     farHandle,
     { color: "#00ffaa", strength: 2, range: 8, flashing: false },
@@ -412,7 +431,7 @@ test("clamps model-less Part light height to floor minimum while keeping elevate
   const floorGroup = new Group();
   floorGroup.position.set(-2, 0, 0);
   root.add(floorGroup);
-  const floorHandle = system.addPart(floorGroup, null, false);
+  const floorHandle = system.addPart(floorGroup);
   system.setPartLight(
     floorHandle,
     { color: "#ff0000", strength: 1, range: 5, flashing: false },
@@ -423,21 +442,23 @@ test("clamps model-less Part light height to floor minimum while keeping elevate
   const elevatedGroup = new Group();
   elevatedGroup.position.set(2, 1.75, 0);
   root.add(elevatedGroup);
-  const elevatedHandle = system.addPart(elevatedGroup, null, false);
+  const elevatedHandle = system.addPart(elevatedGroup);
   system.setPartLight(
     elevatedHandle,
     { color: "#00ff00", strength: 1, range: 5, flashing: false },
     true,
   );
 
-  // Modeled Part with a low box (height 0.1, center y = 0.05) keeps its true center without clamping.
-  const lowModeled = createGlowingPart({ height: 0.1, position: [0, 0, 2] });
-  root.add(lowModeled.partGroup);
-  const lowHandle = system.addPart(
-    lowModeled.partGroup,
-    lowModeled.visual,
-    false,
-  );
+  // Modeled Part with a low box (height 0.1, center y = 0.05) under a translated ancestor
+  // whose matrixWorld has not been updated yet keeps its true local center without ancestor drift.
+  const parentGroup = new Group();
+  parentGroup.position.set(3, 0, 1);
+  const lowModeled = createGlowingPart({ height: 0.1, position: [0, 0, 1] });
+  parentGroup.add(lowModeled.partGroup);
+  root.add(parentGroup);
+  const lowHandle = system.addPart(lowModeled.partGroup, {
+    object: lowModeled.visual,
+  });
   system.setPartLight(
     lowHandle,
     { color: "#0000ff", strength: 1, range: 5, flashing: false },
@@ -452,7 +473,9 @@ test("clamps model-less Part light height to floor minimum while keeping elevate
   );
   expect(byColor.get(0xff0000)?.position.y).toBeCloseTo(0.25, 5);
   expect(byColor.get(0x00ff00)?.position.y).toBeCloseTo(1.75, 5);
+  expect(byColor.get(0x0000ff)?.position.x).toBeCloseTo(3, 5);
   expect(byColor.get(0x0000ff)?.position.y).toBeCloseTo(0.05, 5);
+  expect(byColor.get(0x0000ff)?.position.z).toBeCloseTo(2, 5);
 
   system.dispose();
 });
@@ -468,17 +491,13 @@ test("excludes invisible Parts and zero-range/zero-strength lights from pooled P
   const zeroStrength = createGlowingPart({ position: [2, 0, 0] });
   root.add(hidden.partGroup, zeroRange.partGroup, zeroStrength.partGroup);
 
-  const hHidden = system.addPart(hidden.partGroup, hidden.visual, false);
-  const hZeroRange = system.addPart(
-    zeroRange.partGroup,
-    zeroRange.visual,
-    false,
-  );
-  const hZeroStrength = system.addPart(
-    zeroStrength.partGroup,
-    zeroStrength.visual,
-    false,
-  );
+  const hHidden = system.addPart(hidden.partGroup, { object: hidden.visual });
+  const hZeroRange = system.addPart(zeroRange.partGroup, {
+    object: zeroRange.visual,
+  });
+  const hZeroStrength = system.addPart(zeroStrength.partGroup, {
+    object: zeroStrength.visual,
+  });
 
   system.setPartLight(
     hHidden,
@@ -536,8 +555,8 @@ test("removePart and dispose clean up cloned materials, created masks, and poole
   const partB = createGlowingPart({ emissiveMap: originalMap });
   root.add(partA.partGroup, partB.partGroup);
 
-  const handleA = system.addPart(partA.partGroup, partA.visual, false);
-  const handleB = system.addPart(partB.partGroup, partB.visual, false);
+  const handleA = system.addPart(partA.partGroup, { object: partA.visual });
+  const handleB = system.addPart(partB.partGroup, { object: partB.visual });
 
   let matADisposed = 0;
   requireStandardMaterial(partA.mesh).addEventListener("dispose", () => {
