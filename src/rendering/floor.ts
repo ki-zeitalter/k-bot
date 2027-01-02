@@ -103,6 +103,80 @@ function writeInstanceTransform(
   array[offset + 15] = 1;
 }
 
+interface FloorTileGrid {
+  readonly width: number;
+  readonly depth: number;
+  readonly totalTiles: number;
+  readonly typeGrid: Uint8Array;
+  readonly rotGrid: Uint8Array;
+  readonly counts: Uint32Array;
+}
+
+function buildTileGrid(bounds: Bounds, floor: MissionFloor): FloorTileGrid {
+  const width = bounds.maxX - bounds.minX;
+  const depth = bounds.maxZ - bounds.minZ;
+  const totalTiles = width * depth;
+  const baseType = resolveFloorType(floor.type);
+  const baseIndex = FLOOR_TYPE_INDEX.get(baseType.id) ?? 0;
+
+  const typeGrid = new Uint8Array(totalTiles);
+  typeGrid.fill(baseIndex);
+  const rotGrid = new Uint8Array(totalTiles);
+
+  for (const tile of floor.tiles) {
+    if (!isTileInBounds(tile, bounds)) continue;
+    const resolved = resolveFloorType(tile.type, floor.type);
+    const cellIndex = (tile.z - bounds.minZ) * width + (tile.x - bounds.minX);
+    typeGrid[cellIndex] = FLOOR_TYPE_INDEX.get(resolved.id) ?? baseIndex;
+    rotGrid[cellIndex] = (tile.rotation / 90) & 3;
+  }
+
+  const counts = new Uint32Array(FLOOR_TYPES.length);
+  for (let i = 0; i < totalTiles; i++) {
+    const typeIdx = typeGrid[i]!;
+    counts[typeIdx] = (counts[typeIdx] ?? 0) + 1;
+  }
+
+  return { width, depth, totalTiles, typeGrid, rotGrid, counts };
+}
+
+function populateFloorMeshes(
+  bounds: Bounds,
+  grid: FloorTileGrid,
+  meshes: readonly (InstancedMesh | undefined)[],
+): InstancedMesh[] {
+  const writeCursors = new Uint32Array(FLOOR_TYPES.length);
+  for (let dz = 0; dz < grid.depth; dz++) {
+    const worldZ = bounds.minZ + dz;
+    const rowOffset = dz * grid.width;
+    for (let dx = 0; dx < grid.width; dx++) {
+      const cellIndex = rowOffset + dx;
+      const typeIdx = grid.typeGrid[cellIndex]!;
+      const mesh = meshes[typeIdx];
+      if (!mesh) continue;
+      const instanceIndex = writeCursors[typeIdx]!;
+      writeCursors[typeIdx] = instanceIndex + 1;
+      writeInstanceTransform(
+        mesh.instanceMatrix.array,
+        instanceIndex,
+        bounds.minX + dx,
+        worldZ,
+        grid.rotGrid[cellIndex]!,
+      );
+    }
+  }
+
+  const activeMeshes: InstancedMesh[] = [];
+  for (const mesh of meshes) {
+    if (!mesh) continue;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+    activeMeshes.push(mesh);
+  }
+  return activeMeshes;
+}
+
 /**
  * Builds the 1 m tiled floor within `bounds` using at most one `InstancedMesh` per Floor Type.
  * Tiles outside `bounds` are ignored, and missing Floor Types fall back to the Mission's basic
@@ -116,89 +190,35 @@ export function createMissionFloor(
   const group = new Group();
   group.name = "mission-floor";
 
-  const width = bounds.maxX - bounds.minX;
-  const depth = bounds.maxZ - bounds.minZ;
-  if (width <= 0 || depth <= 0) {
+  if (bounds.maxX <= bounds.minX || bounds.maxZ <= bounds.minZ) {
     return { group, tileCount: 0, meshCount: 0, dispose() {} };
   }
 
-  const totalTiles = width * depth;
-  const baseType = resolveFloorType(floor.type);
-  const baseIndex = FLOOR_TYPE_INDEX.get(baseType.id) ?? 0;
-
-  const typeGrid = new Uint8Array(totalTiles);
-  typeGrid.fill(baseIndex);
-  const rotGrid = new Uint8Array(totalTiles);
-
-  for (const tile of floor.tiles) {
-    if (!isTileInBounds(tile, bounds)) continue;
-    const resolved = resolveFloorType(tile.type, floor.type);
-    const resolvedIndex = FLOOR_TYPE_INDEX.get(resolved.id) ?? baseIndex;
-    const cellIndex = (tile.z - bounds.minZ) * width + (tile.x - bounds.minX);
-    typeGrid[cellIndex] = resolvedIndex;
-    rotGrid[cellIndex] = (tile.rotation / 90) & 3;
-  }
-
-  const counts = new Uint32Array(FLOOR_TYPES.length);
-  for (let i = 0; i < totalTiles; i++) {
-    const typeIdx = typeGrid[i]!;
-    counts[typeIdx] = (counts[typeIdx] ?? 0) + 1;
-  }
-
+  const grid = buildTileGrid(bounds, floor);
   const tileGeometry = new PlaneGeometry(1, 1);
   tileGeometry.rotateX(-Math.PI / 2);
 
-  const meshes: (InstancedMesh | undefined)[] = FLOOR_TYPES.map(
-    (floorType, index) => {
-      const count = counts[index] ?? 0;
-      if (count === 0) return undefined;
-      const material = createFloorMaterial(
-        floorType,
-        textures.get(floorType.texture),
-      );
-      const mesh = new InstancedMesh(tileGeometry, material, count);
-      mesh.name = `floor-${floorType.id}`;
-      mesh.receiveShadow = true;
-      mesh.castShadow = false;
-      group.add(mesh);
-      return mesh;
-    },
-  );
+  const meshes = FLOOR_TYPES.map((floorType, index) => {
+    const count = grid.counts[index] ?? 0;
+    if (count === 0) return undefined;
+    const material = createFloorMaterial(
+      floorType,
+      textures.get(floorType.texture),
+    );
+    const mesh = new InstancedMesh(tileGeometry, material, count);
+    mesh.name = `floor-${floorType.id}`;
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    group.add(mesh);
+    return mesh;
+  });
 
-  const writeCursors = new Uint32Array(FLOOR_TYPES.length);
-  for (let dz = 0; dz < depth; dz++) {
-    const worldZ = bounds.minZ + dz;
-    const rowOffset = dz * width;
-    for (let dx = 0; dx < width; dx++) {
-      const cellIndex = rowOffset + dx;
-      const typeIdx = typeGrid[cellIndex]!;
-      const mesh = meshes[typeIdx];
-      if (!mesh) continue;
-      const instanceIndex = writeCursors[typeIdx]!;
-      writeCursors[typeIdx] = instanceIndex + 1;
-      writeInstanceTransform(
-        mesh.instanceMatrix.array,
-        instanceIndex,
-        bounds.minX + dx,
-        worldZ,
-        rotGrid[cellIndex]!,
-      );
-    }
-  }
-
-  const activeMeshes: InstancedMesh[] = [];
-  for (const mesh of meshes) {
-    if (!mesh) continue;
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.computeBoundingBox();
-    mesh.computeBoundingSphere();
-    activeMeshes.push(mesh);
-  }
+  const activeMeshes = populateFloorMeshes(bounds, grid, meshes);
 
   let disposed = false;
   return {
     group,
-    tileCount: totalTiles,
+    tileCount: grid.totalTiles,
     meshCount: activeMeshes.length,
     dispose() {
       if (disposed) return;

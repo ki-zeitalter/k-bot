@@ -118,6 +118,58 @@ function addScratches(
   }
 }
 
+const METAL_SEAM_Y = 344;
+const METAL_RIVETS: readonly [number, number][] = [
+  [34, 34],
+  [SIZE - 35, 34],
+  [34, METAL_SEAM_Y - 26],
+  [SIZE - 35, METAL_SEAM_Y - 26],
+  [34, METAL_SEAM_Y + 26],
+  [SIZE - 35, METAL_SEAM_Y + 26],
+  [34, SIZE - 35],
+  [SIZE - 35, SIZE - 35],
+];
+
+const METAL_BASE: Rgb = { r: 96, g: 105, b: 115 };
+const METAL_ACCESS: Rgb = { r: 87, g: 95, b: 105 };
+const METAL_DARK_SEAM: Rgb = { r: 44, g: 50, b: 57 };
+const METAL_EDGE_WEAR: Rgb = { r: 120, g: 128, b: 137 };
+const METAL_RUST_ACCENT: Rgb = { r: 146, g: 88, b: 60 };
+const METAL_RIVET_RING: Rgb = { r: 52, g: 58, b: 66 };
+const METAL_RIVET_HEAD: Rgb = { r: 114, g: 122, b: 132 };
+
+function applyMetalSeams(color: Rgb, x: number, y: number): Rgb {
+  let result = color;
+  const edgeDist = Math.min(x, y, SIZE - 1 - x, SIZE - 1 - y);
+  if (edgeDist < 6) {
+    result = blendColor(result, METAL_DARK_SEAM, 0.88);
+  } else if (edgeDist < 10) {
+    result = blendColor(result, METAL_EDGE_WEAR, 0.28);
+  }
+
+  const dySeam = Math.abs(y - METAL_SEAM_Y);
+  if (edgeDist >= 6 && dySeam <= 2) {
+    return blendColor(result, METAL_DARK_SEAM, 0.85);
+  }
+  if (edgeDist >= 6 && dySeam <= 5) {
+    return blendColor(result, METAL_EDGE_WEAR, 0.22);
+  }
+  return result;
+}
+
+function applyMetalRivets(color: Rgb, x: number, y: number): Rgb {
+  let result = color;
+  for (const [rx, ry] of METAL_RIVETS) {
+    const dist = Math.hypot(x - rx, y - ry);
+    if (dist <= 6) {
+      result = blendColor(result, METAL_RIVET_HEAD, 0.75);
+    } else if (dist <= 10) {
+      result = blendColor(result, METAL_RIVET_RING, 0.8);
+    }
+  }
+  return result;
+}
+
 /**
  * Muted cool steel deck plate with panel border, off-center inspection seam, corner rivets,
  * brushed grain, light scratches, and a worn rust-orange edge marker along the +Z side (bottom).
@@ -128,73 +180,26 @@ function generateMetalPlate(): Uint8Array {
   const medium = createValueNoise(102, 24);
   const grain = createValueNoise(103, 96);
 
-  const basePlate: Rgb = { r: 96, g: 105, b: 115 };
-  const accessPlate: Rgb = { r: 87, g: 95, b: 105 };
-  const darkSeam: Rgb = { r: 44, g: 50, b: 57 };
-  const edgeWear: Rgb = { r: 120, g: 128, b: 137 };
-  const rustAccent: Rgb = { r: 146, g: 88, b: 60 };
-  const rivetRing: Rgb = { r: 52, g: 58, b: 66 };
-  const rivetHead: Rgb = { r: 114, g: 122, b: 132 };
-
-  const seamY = 344;
-  const rivets: readonly [number, number][] = [
-    [34, 34],
-    [SIZE - 35, 34],
-    [34, seamY - 26],
-    [SIZE - 35, seamY - 26],
-    [34, seamY + 26],
-    [SIZE - 35, seamY + 26],
-    [34, SIZE - 35],
-    [SIZE - 35, SIZE - 35],
-  ];
-
   for (let y = 0; y < SIZE; y++) {
+    const plateBase = y < METAL_SEAM_Y ? METAL_BASE : METAL_ACCESS;
     for (let x = 0; x < SIZE; x++) {
       const nCoarse = coarse(x, y) - 0.5;
       const nMed = medium(x, y) - 0.5;
       // Anisotropic horizontal brushed metal streaks.
       const brush = grain(x * 0.2, y * 1.4) - 0.5;
-
-      let color = y < seamY ? { ...basePlate } : { ...accessPlate };
       const variation = nCoarse * 16 + nMed * 9 + brush * 10;
-      color = {
-        r: color.r + variation,
-        g: color.g + variation,
-        b: color.b + variation,
-      };
 
-      // Subtle rust-orange worn industrial marker strip near the +Z (bottom) edge.
+      let color: Rgb = {
+        r: plateBase.r + variation,
+        g: plateBase.g + variation,
+        b: plateBase.b + variation,
+      };
       if (y >= 464 && y <= 488 && x >= 60 && x <= SIZE - 61) {
         const wearMask = 0.72 + nMed * 0.55 - Math.abs(nCoarse) * 0.35;
-        color = blendColor(color, rustAccent, Math.max(0.25, wearMask));
+        color = blendColor(color, METAL_RUST_ACCENT, Math.max(0.25, wearMask));
       }
-
-      // Outer panel seam and subtle bevel.
-      const edgeDist = Math.min(x, y, SIZE - 1 - x, SIZE - 1 - y);
-      if (edgeDist < 6) {
-        color = blendColor(color, darkSeam, 0.88);
-      } else if (edgeDist < 10) {
-        color = blendColor(color, edgeWear, 0.28);
-      }
-
-      // Off-center horizontal inspection seam.
-      const dySeam = Math.abs(y - seamY);
-      if (edgeDist >= 6 && dySeam <= 2) {
-        color = blendColor(color, darkSeam, 0.85);
-      } else if (edgeDist >= 6 && dySeam <= 5) {
-        color = blendColor(color, edgeWear, 0.22);
-      }
-
-      // Corner rivets.
-      for (const [rx, ry] of rivets) {
-        const dist = Math.hypot(x - rx, y - ry);
-        if (dist <= 6) {
-          color = blendColor(color, rivetHead, 0.75);
-        } else if (dist <= 10) {
-          color = blendColor(color, rivetRing, 0.8);
-        }
-      }
-
+      color = applyMetalSeams(color, x, y);
+      color = applyMetalRivets(color, x, y);
       setPixel(data, x, y, color);
     }
   }
@@ -254,6 +259,85 @@ function generateCarpet(): Uint8Array {
   return data;
 }
 
+const GRATING_FRAME_WIDTH = 22;
+const GRATING_BAR_PITCH_X = 32;
+const GRATING_BAR_HALF_WIDTH = 5;
+const GRATING_TIE_PITCH_Y = 64;
+const GRATING_TIE_HALF_WIDTH = 3;
+
+const GRATING_GAP: Rgb = { r: 26, g: 30, b: 35 };
+const GRATING_BEARING_BAR: Rgb = { r: 118, g: 127, b: 138 };
+const GRATING_CROSS_BAR: Rgb = { r: 78, g: 85, b: 94 };
+const GRATING_FRAME_STEEL: Rgb = { r: 86, g: 94, b: 103 };
+const GRATING_FRAME_EDGE: Rgb = { r: 46, g: 52, b: 59 };
+const GRATING_RUST_WEAR: Rgb = { r: 140, g: 82, b: 55 };
+
+function sampleGratingFrame(
+  x: number,
+  y: number,
+  edgeDist: number,
+  nGrime: number,
+  nWear: number,
+  nGrain: number,
+): Rgb {
+  const v = nGrime * 14 + nWear * 8 + nGrain * 8;
+  let color: Rgb = {
+    r: GRATING_FRAME_STEEL.r + v,
+    g: GRATING_FRAME_STEEL.g + v,
+    b: GRATING_FRAME_STEEL.b + v,
+  };
+  const onSouthRail =
+    y >= SIZE - GRATING_FRAME_WIDTH + 4 &&
+    y <= SIZE - 5 &&
+    x >= 36 &&
+    x <= SIZE - 37;
+  if (onSouthRail) {
+    color = blendColor(color, GRATING_RUST_WEAR, 0.55 + nWear * 0.35);
+  }
+  if (edgeDist < 4 || edgeDist >= GRATING_FRAME_WIDTH - 2) {
+    return blendColor(color, GRATING_FRAME_EDGE, 0.78);
+  }
+  return color;
+}
+
+function sampleGratingInterior(
+  x: number,
+  y: number,
+  nGrime: number,
+  nWear: number,
+  nGrain: number,
+): Rgb {
+  const distFromBarCenter = Math.abs(
+    ((x - GRATING_FRAME_WIDTH) % GRATING_BAR_PITCH_X) - GRATING_BAR_PITCH_X / 2,
+  );
+  if (distFromBarCenter <= GRATING_BAR_HALF_WIDTH) {
+    const ridge = 1 - (distFromBarCenter / GRATING_BAR_HALF_WIDTH) * 0.22;
+    const v = nWear * 14 + nGrain * 10;
+    return {
+      r: GRATING_BEARING_BAR.r * ridge + v,
+      g: GRATING_BEARING_BAR.g * ridge + v,
+      b: GRATING_BEARING_BAR.b * ridge + v,
+    };
+  }
+  const distFromTieCenter = Math.abs(
+    ((y - GRATING_FRAME_WIDTH) % GRATING_TIE_PITCH_Y) - GRATING_TIE_PITCH_Y / 2,
+  );
+  if (distFromTieCenter <= GRATING_TIE_HALF_WIDTH) {
+    const v = nGrime * 10 + nGrain * 8;
+    return {
+      r: GRATING_CROSS_BAR.r + v,
+      g: GRATING_CROSS_BAR.g + v,
+      b: GRATING_CROSS_BAR.b + v,
+    };
+  }
+  const v = nGrime * 8 + nGrain * 4;
+  return {
+    r: GRATING_GAP.r + v,
+    g: GRATING_GAP.g + v,
+    b: GRATING_GAP.b + v,
+  };
+}
+
 /**
  * Heavy-duty dark industrial catwalk grating: deep recessed openings, parallel brushed-steel
  * bearing bars along Z, thinner transverse tie bars, sturdy outer frame, and worn rust-orange
@@ -265,81 +349,16 @@ function generateGrating(): Uint8Array {
   const wear = createValueNoise(302, 28);
   const grain = createValueNoise(303, 96);
 
-  const deepGap: Rgb = { r: 26, g: 30, b: 35 };
-  const bearingBar: Rgb = { r: 118, g: 127, b: 138 };
-  const crossBar: Rgb = { r: 78, g: 85, b: 94 };
-  const frameSteel: Rgb = { r: 86, g: 94, b: 103 };
-  const frameEdge: Rgb = { r: 46, g: 52, b: 59 };
-  const rustWear: Rgb = { r: 140, g: 82, b: 55 };
-
-  const frameWidth = 22;
-  const barPitchX = 32;
-  const barHalfWidth = 5;
-  const tiePitchY = 64;
-  const tieHalfWidth = 3;
-
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       const nGrime = grime(x, y) - 0.5;
       const nWear = wear(x, y) - 0.5;
       const nGrain = grain(x, y) - 0.5;
       const edgeDist = Math.min(x, y, SIZE - 1 - x, SIZE - 1 - y);
-
-      let color: Rgb;
-      if (edgeDist < frameWidth) {
-        // Outer steel catwalk frame.
-        const v = nGrime * 14 + nWear * 8 + nGrain * 8;
-        color = {
-          r: frameSteel.r + v,
-          g: frameSteel.g + v,
-          b: frameSteel.b + v,
-        };
-        // Worn rust-orange accent on the +Z (bottom) frame rail for clear orientation.
-        if (
-          y >= SIZE - frameWidth + 4 &&
-          y <= SIZE - 5 &&
-          x >= 36 &&
-          x <= SIZE - 37
-        ) {
-          color = blendColor(color, rustWear, 0.55 + nWear * 0.35);
-        }
-        if (edgeDist < 4 || edgeDist >= frameWidth - 2) {
-          color = blendColor(color, frameEdge, 0.78);
-        }
-      } else {
-        const modX = (x - frameWidth) % barPitchX;
-        const distFromBarCenter = Math.abs(modX - barPitchX / 2);
-        const modY = (y - frameWidth) % tiePitchY;
-        const distFromTieCenter = Math.abs(modY - tiePitchY / 2);
-
-        if (distFromBarCenter <= barHalfWidth) {
-          // Parallel steel bearing bars along Z.
-          const ridge = 1 - (distFromBarCenter / barHalfWidth) * 0.22;
-          const v = nWear * 14 + nGrain * 10;
-          color = {
-            r: bearingBar.r * ridge + v,
-            g: bearingBar.g * ridge + v,
-            b: bearingBar.b * ridge + v,
-          };
-        } else if (distFromTieCenter <= tieHalfWidth) {
-          // Thinner recessed cross tie bars along X.
-          const v = nGrime * 10 + nGrain * 8;
-          color = {
-            r: crossBar.r + v,
-            g: crossBar.g + v,
-            b: crossBar.b + v,
-          };
-        } else {
-          // Dark opening into the sub-floor void.
-          const v = nGrime * 8 + nGrain * 4;
-          color = {
-            r: deepGap.r + v,
-            g: deepGap.g + v,
-            b: deepGap.b + v,
-          };
-        }
-      }
-
+      const color =
+        edgeDist < GRATING_FRAME_WIDTH
+          ? sampleGratingFrame(x, y, edgeDist, nGrime, nWear, nGrain)
+          : sampleGratingInterior(x, y, nGrime, nWear, nGrain);
       setPixel(data, x, y, color);
     }
   }
