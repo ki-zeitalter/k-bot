@@ -551,6 +551,23 @@ export function createSimulation(
     };
   }
 
+  function finishMission(
+    objectId: string,
+    nextOutcome: Exclude<MissionOutcome, { status: "running" }>,
+    text: string,
+  ): void {
+    if (isInactiveObject(objectId) || outcome.status !== "running") return;
+    outcome = nextOutcome;
+    const definition = definitionById.get(objectId);
+    activeLog.push({
+      step: stepNumber,
+      kind: "info",
+      text,
+      object: objectId,
+      ...(definition ? { definition } : {}),
+    });
+  }
+
   function startPartMovement(
     objectId: string,
     partName: string,
@@ -668,29 +685,15 @@ export function createSimulation(
     },
 
     solveMission(objectId) {
-      if (isInactiveObject(objectId) || outcome.status !== "running") return;
-      outcome = { status: "solved" };
-      const definition = definitionById.get(objectId);
-      activeLog.push({
-        step: stepNumber,
-        kind: "info",
-        text: "Mission solved",
-        object: objectId,
-        ...(definition ? { definition } : {}),
-      });
+      finishMission(objectId, { status: "solved" }, "Mission solved");
     },
 
     failMission(objectId, reason) {
-      if (isInactiveObject(objectId) || outcome.status !== "running") return;
-      outcome = { status: "failed", reason };
-      const definition = definitionById.get(objectId);
-      activeLog.push({
-        step: stepNumber,
-        kind: "info",
-        text: `Mission failed: ${reason}`,
-        object: objectId,
-        ...(definition ? { definition } : {}),
-      });
+      finishMission(
+        objectId,
+        { status: "failed", reason },
+        `Mission failed: ${reason}`,
+      );
     },
 
     startWait(objectId, routineId, seconds) {

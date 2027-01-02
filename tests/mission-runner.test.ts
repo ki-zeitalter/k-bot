@@ -4122,7 +4122,7 @@ test("mission.solve() completes the current Simulation Step and the Simulation t
   const androidBefore = runner.state.android.position.x;
 
   // Step 37: wait resumes -> calls mission.solve() in phase 2, yet:
-  // - rest of handler and same-step action calls finish,
+  // - rest of handler and same-step Object Action calls finish,
   // - phase 3 still advances leaf movement,
   // - phase 4 still moves the android and emits the landing Simulation Event.
   const solveStep = runner.step({

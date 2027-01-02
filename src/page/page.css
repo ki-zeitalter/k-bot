@@ -75,7 +75,8 @@ canvas[hidden],
   color: #a9bacd;
 }
 
-.open-file-button {
+.open-file-button,
+.mission-result-button {
   padding: 8px 14px;
   border: 1px solid rgba(143, 180, 224, 0.55);
   border-radius: 6px;
@@ -88,7 +89,8 @@ canvas[hidden],
   cursor: pointer;
 }
 
-.open-file-button:hover {
+.open-file-button:hover,
+.mission-result-button:hover {
   border-color: rgba(143, 180, 224, 0.95);
   background: rgba(28, 42, 60, 0.96);
 }
@@ -274,22 +276,4 @@ canvas[hidden],
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 20px;
-}
-
-.mission-result-button {
-  padding: 8px 14px;
-  border: 1px solid rgba(143, 180, 224, 0.55);
-  border-radius: 6px;
-  background: rgba(20, 31, 44, 0.92);
-  color: #e6eef8;
-  font:
-    500 14px/1.2 system-ui,
-    -apple-system,
-    sans-serif;
-  cursor: pointer;
-}
-
-.mission-result-button:hover {
-  border-color: rgba(143, 180, 224, 0.95);
-  background: rgba(28, 42, 60, 0.96);
 }
