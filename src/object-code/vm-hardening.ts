@@ -516,6 +516,10 @@ export const VM_HARDENING = `
     deepFreeze(hiddenIntrinsics[i]);
   }
 
+  // Narrow Routine-context tracker shared with the guest runtime:
+  // - enteredEnded() reflects whether the Routine had already been replaced when this turn or
+  //   reaction started, so a Routine calling behave() can still finish synchronous cleanup.
+  // - isReplaced() checks the predicate live so any subsequent wait() or Part movement stalls.
   const routines = {
     setIsCurrent(predicate) {
       if (isRoutineCurrent !== null) {
@@ -532,7 +536,7 @@ export const VM_HARDENING = `
     currentId() {
       return activeRoutineId;
     },
-    hasEnded() {
+    enteredEnded() {
       return activeHasEnded;
     },
     isReplaced() {

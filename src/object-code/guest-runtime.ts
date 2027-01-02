@@ -239,7 +239,7 @@ export const GUEST_RUNTIME = `
       throw new origTypeError("The handler of an Object Event must be a function");
     }
     const entry = mapGet.call(objects, objectId);
-    if (!entry || entry.disabled || entry.removed || routines.hasEnded()) return;
+    if (!entry || entry.disabled || entry.removed || routines.enteredEnded()) return;
     entry.listeners.push({ name, handler, selfOnly });
     host.registerListener(objectId, name, selfOnly);
   }
@@ -359,7 +359,7 @@ export const GUEST_RUNTIME = `
           throw new origTypeError("The name of an Object Action must be a non-empty string");
         }
         const valuesJson = serializeValues(values);
-        if (!activeEntry || activeEntry.disabled || activeEntry.removed || routines.hasEnded()) return;
+        if (!activeEntry || activeEntry.disabled || activeEntry.removed || routines.enteredEnded()) return;
         host.callObjectAction(activeEntry.objectId, objectId, actionName, valuesJson);
       },
 
@@ -381,7 +381,7 @@ export const GUEST_RUNTIME = `
         if (typeof yesOrNo !== "boolean") {
           throw new origTypeError("setAvailable expects a boolean");
         }
-        if (routines.hasEnded() || activeEntry.removed) return;
+        if (routines.enteredEnded() || activeEntry.removed) return;
         if (!host.setActionAvailable(objectId, actionName, yesOrNo)) {
           throw new origError('Unknown Object Action "' + actionName + '"');
         }
@@ -391,7 +391,7 @@ export const GUEST_RUNTIME = `
         if (!activeEntry || activeEntry.objectId !== objectId) {
           throw new origTypeError("Cannot remove another object");
         }
-        if (routines.hasEnded() || activeEntry.removed) return;
+        if (routines.enteredEnded() || activeEntry.removed) return;
         activeEntry.removed = true;
         if (
           activeAction &&
@@ -415,7 +415,7 @@ export const GUEST_RUNTIME = `
         if (typeof asset !== "string" || asset.length === 0) {
           throw new origTypeError("playSound expects a non-empty Asset name");
         }
-        if (routines.hasEnded() || activeEntry.removed) return;
+        if (routines.enteredEnded() || activeEntry.removed) return;
         charge(asset.length);
         host.playSound(objectId, asset);
       },
@@ -427,7 +427,7 @@ export const GUEST_RUNTIME = `
         if (typeof clip !== "string" || clip.length === 0) {
           throw new origTypeError("playAnimation expects a non-empty clip name");
         }
-        if (routines.hasEnded() || activeEntry.removed) return;
+        if (routines.enteredEnded() || activeEntry.removed) return;
         charge(clip.length);
         host.playAnimation(objectId, clip);
       },
@@ -505,7 +505,7 @@ export const GUEST_RUNTIME = `
             throw new origTypeError("Cannot change a Part's light on another object");
           }
           const validated = validatePartLight(value);
-          if (routines.hasEnded() || activeEntry.removed) return;
+          if (routines.enteredEnded() || activeEntry.removed) return;
           host.setPartLight(objectId, partName, validated);
         },
       );
@@ -553,7 +553,7 @@ export const GUEST_RUNTIME = `
         if (typeof value !== "boolean") {
           throw new origTypeError("visible must be a boolean");
         }
-        if (routines.hasEnded() || activeEntry.removed) return;
+        if (routines.enteredEnded() || activeEntry.removed) return;
         host.setObjectVisible(objectId, value);
       },
       true,
@@ -569,7 +569,7 @@ export const GUEST_RUNTIME = `
         if (value !== null && (typeof value !== "string" || value.length === 0)) {
           throw new origTypeError("sound must be a non-empty Asset name or null");
         }
-        if (routines.hasEnded() || activeEntry.removed) return;
+        if (routines.enteredEnded() || activeEntry.removed) return;
         if (typeof value === "string") charge(value.length);
         host.setObjectSound(objectId, value);
       },
@@ -594,7 +594,7 @@ export const GUEST_RUNTIME = `
 
   const mission = freezeMethods({
     solve() {
-      if (!activeEntry || activeEntry.disabled || activeEntry.removed || routines.hasEnded()) return;
+      if (!activeEntry || activeEntry.disabled || activeEntry.removed || routines.enteredEnded()) return;
       host.solveMission(activeEntry.objectId);
     },
 
@@ -602,7 +602,7 @@ export const GUEST_RUNTIME = `
       if (typeof reason !== "string" || reason.length === 0) {
         throw new origTypeError("mission.fail expects a non-empty string reason");
       }
-      if (!activeEntry || activeEntry.disabled || activeEntry.removed || routines.hasEnded()) return;
+      if (!activeEntry || activeEntry.disabled || activeEntry.removed || routines.enteredEnded()) return;
       charge(reason.length);
       host.failMission(activeEntry.objectId, reason);
     },
@@ -650,7 +650,7 @@ export const GUEST_RUNTIME = `
           throw new origError('Cannot send predefined Object Event "' + name + '"');
         }
         const valuesJson = serializeValues(values);
-        if (routines.hasEnded() || entry.removed) return;
+        if (routines.enteredEnded() || entry.removed) return;
         host.sendObjectEvent(objectId, name, valuesJson);
       },
 
@@ -661,7 +661,7 @@ export const GUEST_RUNTIME = `
         if (typeof handler !== "function") {
           throw new origTypeError("The handler of an Object Action must be a function");
         }
-        if (entry.disabled || entry.removed || routines.hasEnded()) return;
+        if (entry.disabled || entry.removed || routines.enteredEnded()) return;
         mapSet.call(entry.actionHandlers, name, handler);
       },
 
@@ -697,14 +697,14 @@ export const GUEST_RUNTIME = `
         if (typeof routine !== "function") {
           throw new origTypeError("behave expects a function");
         }
-        if (routines.hasEnded() || entry.removed) return;
+        if (routines.enteredEnded() || entry.removed) return;
         const routineId = host.beginRoutine(objectId);
         entry.currentRoutineId = routineId;
         pendingRoutines.push({ objectId, routineId, routine });
       },
 
       log() {
-        if (routines.hasEnded() || entry.removed) return;
+        if (routines.enteredEnded() || entry.removed) return;
         let text = "";
         for (let i = 0; i < arguments.length; i++) {
           if (i > 0) text += " ";
