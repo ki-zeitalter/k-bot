@@ -313,3 +313,81 @@ test("stays quiet until unlocked by a non-shortcut gesture, then starts backgrou
   expect(makeCatalog([])).toBeInstanceOf(Map);
   expect(makeObject("a").id).toBe("a");
 });
+
+test("persists muted, unlocked, and output across unmount and mount with a different backgroundSound, until dispose", () => {
+  const fake = createFakeSoundBackend();
+  const sound = createSoundController(fake.backend);
+
+  // Toggling mute before unlock carries into output creation.
+  expect(sound.muted).toBe(false);
+  sound.toggleMute();
+  expect(sound.muted).toBe(true);
+
+  sound.mount({
+    sounds: new Map([["station-hum", "buf:hum-1"]]),
+    backgroundSound: "station-hum",
+  });
+  fake.triggerGesture({ type: "pointer" });
+
+  expect(fake.outputs).toHaveLength(1);
+  const output = fake.outputs[0]!;
+  expect(output.muted).toBe(true);
+  expect(sound.unlocked).toBe(true);
+  expect(sound.active).toEqual([{ name: "station-hum", loop: true }]);
+
+  // Unmounting stops active background and clears started while keeping output, muted, and unlocked intact.
+  sound.unmount();
+  expect(output.backgrounds[0]!.stopped).toBe(true);
+  expect(output.closed).toBe(false);
+  expect(sound.started).toEqual([]);
+  expect(sound.active).toEqual([]);
+  expect(sound.muted).toBe(true);
+  expect(sound.unlocked).toBe(true);
+  expect(fake.visibilityListenersActive).toBe(true);
+
+  // Mounting another Mission reuses the existing output, keeps muted/unlocked, and starts the new background immediately.
+  sound.mount({
+    sounds: new Map([["engine-room", "buf:hum-2"]]),
+    backgroundSound: "engine-room",
+  });
+  expect(fake.outputs).toHaveLength(1);
+  expect(sound.muted).toBe(true);
+  expect(sound.unlocked).toBe(true);
+  expect(sound.started).toEqual([{ name: "engine-room", loop: true }]);
+  expect(sound.active).toEqual([{ name: "engine-room", loop: true }]);
+  expect(output.backgrounds[1]).toEqual({ sound: "buf:hum-2", stopped: false });
+
+  // Mounting directly over an active mount stops the previous background and resets started.
+  sound.mount({
+    sounds: new Map([["quiet-deck", "buf:hum-3"]]),
+    backgroundSound: "quiet-deck",
+  });
+  expect(output.backgrounds[1]!.stopped).toBe(true);
+  expect(sound.started).toEqual([{ name: "quiet-deck", loop: true }]);
+  expect(sound.active).toEqual([{ name: "quiet-deck", loop: true }]);
+
+  // Unmuting updates master mute on the existing output.
+  sound.toggleMute();
+  expect(sound.muted).toBe(false);
+  expect(output.muted).toBe(false);
+
+  // Disposing stops sounds, closes output, removes all listeners, and clears started/active.
+  sound.dispose();
+  expect(output.backgrounds[2]!.stopped).toBe(true);
+  expect(output.closed).toBe(true);
+  expect(sound.started).toEqual([]);
+  expect(sound.active).toEqual([]);
+  expect(fake.unlockListenersActive).toBe(false);
+  expect(fake.visibilityListenersActive).toBe(false);
+
+  // Operations after dispose are ignored.
+  sound.mount({
+    sounds: new Map([["station-hum", "buf:hum-1"]]),
+    backgroundSound: "station-hum",
+  });
+  sound.toggleMute();
+  expect(sound.started).toEqual([]);
+  expect(sound.active).toEqual([]);
+  expect(sound.muted).toBe(false);
+});
+

@@ -152,6 +152,14 @@ export function createSoundController<TSound>(
     }
   }
 
+  function unmountMission(): void {
+    backgroundHandle?.handle.stop();
+    backgroundHandle = undefined;
+    started.length = 0;
+    mountedSounds.clear();
+    backgroundSound = undefined;
+  }
+
   removeUnlockListeners = backend.listenUnlock(onGesture);
   removeVisibilityListener = backend.listenVisibility(() => {});
 
@@ -174,7 +182,7 @@ export function createSoundController<TSound>(
     },
     mount(options) {
       if (disposed) return;
-      mountedSounds.clear();
+      unmountMission();
       for (const [name, sound] of options.sounds) {
         mountedSounds.set(name, sound);
       }
@@ -182,11 +190,7 @@ export function createSoundController<TSound>(
       startBackground();
     },
     unmount() {
-      backgroundHandle?.handle.stop();
-      backgroundHandle = undefined;
-      started.length = 0;
-      mountedSounds.clear();
-      backgroundSound = undefined;
+      unmountMission();
     },
     update(state, _events) {
       if (disposed) return;
@@ -201,12 +205,11 @@ export function createSoundController<TSound>(
     dispose() {
       if (disposed) return;
       disposed = true;
+      unmountMission();
       removeUnlockListeners?.();
       removeUnlockListeners = undefined;
       removeVisibilityListener?.();
       removeVisibilityListener = undefined;
-      backgroundHandle?.handle.stop();
-      backgroundHandle = undefined;
       output?.close();
       output = undefined;
     },
