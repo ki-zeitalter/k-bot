@@ -44,7 +44,6 @@ interface FakeOutput {
   running: boolean;
   muted: boolean;
   listenerPosition: Position;
-  readonly listenerPositions: Position[];
   readonly oneShots: RecordedOneShot[];
   readonly backgrounds: RecordedBackground[];
   readonly lastings: RecordedLasting[];
@@ -60,22 +59,18 @@ function createFakeSoundBackend(options?: {
   let hidden = options?.initialHidden ?? false;
   let unlockListener: ((gesture: SoundGesture) => void) | undefined;
   let visibilityListener: ((hidden: boolean) => void) | undefined;
-  let unlockListenCount = 0;
-  let visibilityListenCount = 0;
   const outputs: FakeOutput[] = [];
   const loadRequests: DeferredLoad[] = [];
   const loggedErrors: string[] = [];
 
   const backend: SoundBackend<string> = {
     listenUnlock(onGesture) {
-      unlockListenCount += 1;
       unlockListener = onGesture;
       return () => {
         if (unlockListener === onGesture) unlockListener = undefined;
       };
     },
     listenVisibility(onVisibilityChange) {
-      visibilityListenCount += 1;
       visibilityListener = onVisibilityChange;
       return () => {
         if (visibilityListener === onVisibilityChange) {
@@ -91,7 +86,6 @@ function createFakeSoundBackend(options?: {
         running: options?.initialRunning ?? true,
         muted,
         listenerPosition: { ...listenerPosition },
-        listenerPositions: [{ ...listenerPosition }],
         oneShots: [],
         backgrounds: [],
         lastings: [],
@@ -110,7 +104,6 @@ function createFakeSoundBackend(options?: {
         },
         setListenerPosition(position) {
           record.listenerPosition = { ...position };
-          record.listenerPositions.push({ ...position });
         },
         playOneShot(sound, position) {
           record.oneShots.push({ sound, position: { ...position } });
@@ -144,11 +137,9 @@ function createFakeSoundBackend(options?: {
         },
         suspend() {
           record.suspendCount += 1;
-          record.running = false;
         },
         resume() {
           record.resumeCount += 1;
-          record.running = true;
         },
         close() {
           record.closed = true;
@@ -176,12 +167,6 @@ function createFakeSoundBackend(options?: {
     },
     get visibilityListenersActive() {
       return visibilityListener !== undefined;
-    },
-    get unlockListenCount() {
-      return unlockListenCount;
-    },
-    get visibilityListenCount() {
-      return visibilityListenCount;
     },
     triggerGesture(gesture: SoundGesture) {
       unlockListener?.(gesture);
@@ -960,28 +945,36 @@ test("suspends and resumes output on visibility changes and retries resume when 
   fake.setHidden(false);
   expect(fake.outputs).toHaveLength(0);
 
-  // Unlock while page is hidden: output starts suspended, does not resume while hidden, keeps unlock listeners.
-  fake.setHidden(true);
+  // Visible gesture on an initially suspended output calls resume() and keeps unlock listeners
+  // attached because real Web Audio resume() settles asynchronously.
   fake.triggerGesture({ type: "pointer" });
   expect(fake.outputs).toHaveLength(1);
   const output = fake.outputs[0]!;
-  expect(output.resumeCount).toBe(0);
+  expect(output.resumeCount).toBe(1);
   expect(fake.unlockListenersActive).toBe(true);
 
-  // Becoming visible resumes output, and a subsequent gesture sees running and detaches unlock listeners.
-  fake.setHidden(false);
+  // While still suspended and hidden, another gesture does not call resume().
+  fake.setHidden(true);
+  expect(output.suspendCount).toBe(1);
+  fake.triggerGesture({ type: "pointer" });
   expect(output.resumeCount).toBe(1);
+  expect(fake.unlockListenersActive).toBe(true);
+
+  // Becoming visible resumes output; once output settles to running, the next gesture detaches unlock listeners.
+  fake.setHidden(false);
+  expect(output.resumeCount).toBe(2);
+  output.running = true;
   fake.triggerGesture({ type: "pointer" });
   expect(fake.unlockListenersActive).toBe(false);
 
   // Hiding suspends output; showing resumes output.
   fake.setHidden(true);
-  expect(output.suspendCount).toBe(1);
+  expect(output.suspendCount).toBe(2);
   fake.setHidden(false);
-  expect(output.resumeCount).toBe(2);
+  expect(output.resumeCount).toBe(3);
 
   // After dispose, visibility changes are ignored.
   sound.dispose();
   fake.setHidden(true);
-  expect(output.suspendCount).toBe(1);
+  expect(output.suspendCount).toBe(2);
 });

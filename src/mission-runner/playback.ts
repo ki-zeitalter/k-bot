@@ -91,7 +91,7 @@ export interface PlaybackSessionOptions<TModel = unknown, TSound = unknown> {
 
 /**
  * Owns live playback of a loaded Mission: frame loop, StepClock, step budget, interpolation,
- * Rendering, Sound lifecycle and persisted mute, KeyboardInput enablement, mistake logging,
+ * Rendering and Sound mount/unmount lifecycle, KeyboardInput enablement, mistake logging,
  * pause/advance, restart, and outcome transitions.
  */
 export interface PlaybackSession<TModel = unknown, TSound = unknown> {

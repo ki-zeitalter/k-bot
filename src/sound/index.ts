@@ -180,11 +180,14 @@ function createBrowserSoundBackend(target: Window): SoundBackend<AudioBuffer> {
     },
     createOutput: createWebAudioOutput,
     async loadSound(url, name): Promise<SoundLoadResult<AudioBuffer>> {
-      let error = `Failed to load sound "${name}" from ${url}`;
+      let error = "";
       const buffer = await loadSound(url, name, (message) => {
         error = message;
       });
       return buffer ? { ok: true, sound: buffer } : { ok: false, error };
+    },
+    logError(message) {
+      console.error(message);
     },
   };
 }

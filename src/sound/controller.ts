@@ -81,7 +81,7 @@ export interface SoundBackend<TSound> {
   isHidden(): boolean;
   createOutput(muted: boolean, listenerPosition: Position): SoundOutput<TSound>;
   loadSound(url: string, name: string): Promise<SoundLoadResult<TSound>>;
-  logError?(message: string): void;
+  logError(message: string): void;
 }
 
 interface BackgroundHandle {
@@ -245,7 +245,7 @@ export function createSoundController<TSound>(
 
     loggedMissing.add(name);
     const message = `Missing sound Asset "${name}"`;
-    (backend.logError ?? console.error)(message);
+    backend.logError(message);
     recordSoundError(step, message, objectId);
     return undefined;
   }
@@ -348,6 +348,7 @@ export function createSoundController<TSound>(
     backgroundSound = undefined;
     mountCatalog = undefined;
     onLog = undefined;
+    listenerPosition = { x: 0, y: 0, z: 0 };
     lastState = undefined;
   }
 
@@ -383,7 +384,6 @@ export function createSoundController<TSound>(
       if (disposed) return;
       unmountMission();
       mounted = true;
-      mountGeneration += 1;
       for (const [name, sound] of options.sounds) {
         mountedSounds.set(name, sound);
       }
