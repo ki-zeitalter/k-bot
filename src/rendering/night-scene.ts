@@ -11,11 +11,14 @@ import {
   Scene,
   SpotLight,
   type BufferGeometry,
+  type Light,
   type Material,
+  type Object3D,
   type WebGLRenderer,
 } from "three";
-import type { Bounds } from "../simulation/index.ts";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import type { Bounds } from "../simulation/index.ts";
+import { disposeObjectGraph } from "./dispose.ts";
 
 /** Large enough that the camera never sees the end of the land around the viewer ground. */
 const LAND_SIZE = 140;
@@ -35,6 +38,8 @@ export interface NightScene {
   readonly scene: Scene;
   /** Resizes and repositions the ground floor and shadow area to cover these Mission bounds. */
   setGround(bounds: Bounds): void;
+  /** Releases the PMREM environment target, lights, and scene geometries and materials. */
+  dispose(): void;
 }
 
 /** The ground at night: cold, weak light from the sky, optionally with warm pools of light under two lamps. */
@@ -49,13 +54,14 @@ export function createNightScene(
 
   // Something for metal to reflect.
   const environments = new PMREMGenerator(renderer);
-  scene.environment = environments.fromScene(
-    new RoomEnvironment(),
-    0.04,
-  ).texture;
+  const roomEnvironment = new RoomEnvironment();
+  const environmentTarget = environments.fromScene(roomEnvironment, 0.04);
+  scene.environment = environmentTarget.texture;
   scene.environmentIntensity = 0.16;
+  roomEnvironment.dispose();
   environments.dispose();
 
+  const hemisphere = new HemisphereLight(0x5f7f9f, 0x1a1410, 0.5);
   const moon = createMoon();
   const floor = createFloor(groundSize, groundSize, 0, {
     color: 0x5a5d60,
@@ -63,26 +69,30 @@ export function createNightScene(
     metalness: 0.2,
   });
 
-  scene.add(
-    new HemisphereLight(0x5f7f9f, 0x1a1410, 0.5),
-    moon,
-    moon.target,
-    floor,
-  );
+  const ownedObjects: Object3D[] = [hemisphere, moon, moon.target, floor];
+  const ownedLights: Light[] = [hemisphere, moon];
+  scene.add(hemisphere, moon, moon.target, floor);
 
   if (lamps) {
-    scene.add(
-      createFloor(LAND_SIZE, LAND_SIZE, -0.06, {
-        color: 0x3c342e,
-        roughness: 1,
-      }),
-    );
-    for (const { x, z } of LAMP_PLACES) addLamp(scene, x, z);
+    const land = createFloor(LAND_SIZE, LAND_SIZE, -0.06, {
+      color: 0x3c342e,
+      roughness: 1,
+    });
+    scene.add(land);
+    ownedObjects.push(land);
+    for (const { x, z } of LAMP_PLACES) {
+      const lamp = addLamp(scene, x, z);
+      ownedObjects.push(...lamp.objects);
+      ownedLights.push(lamp.light);
+    }
   }
+
+  let disposed = false;
 
   return {
     scene,
     setGround(bounds) {
+      if (disposed) return;
       const width = bounds.maxX - bounds.minX;
       const depth = bounds.maxZ - bounds.minZ;
       const centerX = (bounds.minX + bounds.maxX) / 2;
@@ -105,6 +115,19 @@ export function createNightScene(
         far: shadowExtent * 4 + 30,
       });
       moon.shadow.camera.updateProjectionMatrix();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      scene.environment = null;
+      environmentTarget.dispose();
+      disposeObjectGraph(ownedObjects);
+      for (const light of ownedLights) {
+        light.dispose();
+      }
+      for (const object of ownedObjects) {
+        object.removeFromParent();
+      }
     },
   };
 }
@@ -144,7 +167,11 @@ function createFloor(
   return floor;
 }
 
-function addLamp(scene: Scene, x: number, z: number) {
+function addLamp(
+  scene: Scene,
+  x: number,
+  z: number,
+): { readonly objects: readonly Object3D[]; readonly light: SpotLight } {
   const metal = new MeshStandardMaterial({
     color: 0x2a2d31,
     roughness: 0.5,
@@ -161,12 +188,14 @@ function addLamp(scene: Scene, x: number, z: number) {
     [new BoxGeometry(0.7, 0.1, 0.3), metal, LAMP_HEIGHT],
     [new BoxGeometry(0.7, 0.07, 0.3), glow, LAMP_HEIGHT - 0.085],
   ];
+  const objects: Object3D[] = [];
   for (const [shape, look, height] of parts) {
     const part = new Mesh(shape, look);
     part.position.set(x, height, z);
     part.castShadow = true;
     part.receiveShadow = true;
     scene.add(part);
+    objects.push(part);
   }
 
   const light = new SpotLight(0xffd9a8, 130, 16, 0.95, 0.6);
@@ -177,4 +206,6 @@ function addLamp(scene: Scene, x: number, z: number) {
   light.shadow.mapSize.set(1024, 1024);
   light.shadow.bias = -0.001;
   scene.add(light, light.target);
+  objects.push(light, light.target);
+  return { objects, light };
 }

@@ -10,6 +10,9 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { AssetEntry } from "../asset-catalog/types.ts";
 import type { LogEntry } from "../simulation/index.ts";
+import { disposeObjectGraph } from "./dispose.ts";
+
+export { disposeObjectGraph } from "./dispose.ts";
 
 const PLACEHOLDER_WIDTH = 0.8;
 const PLACEHOLDER_HEIGHT = 1.85;
@@ -23,6 +26,8 @@ export interface LoadedModel {
 export interface LoadedMissionModels {
   readonly models: ReadonlyMap<string, LoadedModel>;
   readonly log: readonly LogEntry[];
+  /** Releases geometries, materials, textures, and skeletons uploaded for these models. */
+  dispose(): void;
 }
 
 export function createPlaceholderBox(): Object3D {
@@ -102,5 +107,14 @@ export async function loadMissionModels(
       if (model) models.set(name, model);
     }),
   );
-  return { models, log };
+  let disposed = false;
+  return {
+    models,
+    log,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      disposeObjectGraph([...models.values()].map((loaded) => loaded.object));
+    },
+  };
 }

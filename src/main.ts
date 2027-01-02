@@ -4,7 +4,10 @@ import { collectUsedAssets, readMission } from "./mission-files/index.ts";
 import { createBrowserPlaybackSession } from "./mission-runner/browser.ts";
 import { builtInMissions, type BuiltInMission } from "./missions/index.ts";
 import { mountPageUi, type PageView } from "./page/index.ts";
-import { loadMissionModels } from "./rendering/index.ts";
+import {
+  loadMissionModels,
+  type LoadedMissionModels,
+} from "./rendering/index.ts";
 import type { LogEntry, Mission } from "./simulation/index.ts";
 import { loadMissionSounds } from "./sound/index.ts";
 
@@ -16,6 +19,12 @@ if (!loadingDisplay) throw new Error("index.html has no loading display");
 
 let view: PageView = "list";
 let assetLoadToken = 0;
+let activeModels: LoadedMissionModels | undefined;
+
+function disposeActiveModels() {
+  activeModels?.dispose();
+  activeModels = undefined;
+}
 
 const playback = createBrowserPlaybackSession({
   canvas,
@@ -37,6 +46,7 @@ async function startMission(
 ) {
   const token = ++assetLoadToken;
   playback.stop();
+  disposeActiveModels();
   view = "loading";
   pageUi.showLoading();
 
@@ -45,19 +55,31 @@ async function startMission(
     loadMissionModels(used.models, assetCatalog),
     loadMissionSounds(used.sounds, assetCatalog),
   ]);
-  if (token !== assetLoadToken) return;
+  if (token !== assetLoadToken) {
+    loadedModels.dispose();
+    return;
+  }
 
-  await playback.start(
-    {
-      mission,
-      warnings,
-      loadLog: [...warnings, ...loadedModels.log, ...loadedSounds.log],
-      models: loadedModels.models,
-      sounds: loadedSounds.sounds,
-      failedSounds: loadedSounds.failed,
-    },
-    seed !== undefined ? { seed } : undefined,
-  );
+  activeModels = loadedModels;
+  let started = false;
+  try {
+    started = await playback.start(
+      {
+        mission,
+        warnings,
+        loadLog: [...warnings, ...loadedModels.log, ...loadedSounds.log],
+        models: loadedModels.models,
+        sounds: loadedSounds.sounds,
+        failedSounds: loadedSounds.failed,
+      },
+      seed !== undefined ? { seed } : undefined,
+    );
+  } finally {
+    if (!started && activeModels === loadedModels) {
+      playback.stop();
+      disposeActiveModels();
+    }
+  }
 }
 
 async function openMissionFile(file: File) {
@@ -88,6 +110,7 @@ function restartMission() {
 function returnToList() {
   assetLoadToken += 1;
   playback.stop();
+  disposeActiveModels();
   view = "list";
   pageUi.showList();
 }

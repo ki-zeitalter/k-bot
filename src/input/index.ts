@@ -20,6 +20,8 @@ export interface KeyboardInput {
   read(): SimulationInput;
   /** Stops or resumes listening to game keys, dropping any held or queued keys. */
   setEnabled(enabled: boolean): void;
+  /** Detaches all event listeners and drops any held or queued keys. */
+  dispose(): void;
 }
 
 function isUiControl(target: EventTarget | null): boolean {
@@ -43,6 +45,7 @@ export function createKeyboardInput(
   const held = new Set<string>();
   const queued = new Set<string>();
   let enabled = true;
+  let disposed = false;
 
   function clear() {
     held.clear();
@@ -50,7 +53,7 @@ export function createKeyboardInput(
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    if (!enabled || isIgnoredKey(event)) return;
+    if (disposed || !enabled || isIgnoredKey(event)) return;
     if (event.code === "KeyM") {
       if (!event.repeat) onToggleMute?.();
       return;
@@ -63,13 +66,18 @@ export function createKeyboardInput(
       held.add(event.code);
   }
 
+  function handleKeyUp(event: KeyboardEvent) {
+    held.delete(event.code);
+  }
+
   target.addEventListener("keydown", handleKeyDown);
-  target.addEventListener("keyup", (event) => held.delete(event.code));
+  target.addEventListener("keyup", handleKeyUp);
   // The window gets no keyup while it is not focused, and unused Space presses must not fire on return.
   target.addEventListener("blur", clear);
 
   return {
     setEnabled(next) {
+      if (disposed) return;
       enabled = next;
       clear();
     },
@@ -88,6 +96,15 @@ export function createKeyboardInput(
       // Two keys for the same direction count once.
       const ground = toGround(Math.sign(x), Math.sign(y));
       return { ...ground, run, jump };
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      enabled = false;
+      clear();
+      target.removeEventListener("keydown", handleKeyDown);
+      target.removeEventListener("keyup", handleKeyUp);
+      target.removeEventListener("blur", clear);
     },
   };
 }

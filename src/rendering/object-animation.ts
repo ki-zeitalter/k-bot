@@ -12,6 +12,7 @@ export interface ObjectClipPlayer {
   play(clipName: string, startStep: number): void;
   /** Advances the playing clip to `effectiveStep`, stopping once finished. */
   apply(effectiveStep: number): void;
+  /** Stops any active clip and uncaches the mixer root. */
   dispose(): void;
 }
 
@@ -26,6 +27,7 @@ export function createObjectClipPlayer(
     actions.set(clip.name, mixer.clipAction(clip));
   }
 
+  let disposed = false;
   let active: {
     readonly action: AnimationAction;
     readonly duration: number;
@@ -34,6 +36,7 @@ export function createObjectClipPlayer(
 
   return {
     play(clipName, startStep) {
+      if (disposed) return;
       const action = actions.get(clipName);
       if (!action) return;
       active?.action.stop();
@@ -48,7 +51,7 @@ export function createObjectClipPlayer(
       };
     },
     apply(effectiveStep) {
-      if (!active) return;
+      if (disposed || !active) return;
       const elapsed = Math.max(
         0,
         (effectiveStep - active.startStep) / STEPS_PER_SECOND,
@@ -62,7 +65,10 @@ export function createObjectClipPlayer(
       mixer.setTime(elapsed);
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       mixer.stopAllAction();
+      mixer.uncacheRoot(object);
       active = null;
     },
   };
