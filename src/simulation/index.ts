@@ -116,6 +116,7 @@ export interface ObjectState {
   /** Rotation around the vertical axis, in degrees. 0 faces +Z, 90 faces +X. */
   readonly rotation: number;
   readonly visible: boolean;
+  readonly sound: string | null;
   readonly parts: Readonly<Record<string, PartState>>;
   readonly properties: Readonly<Record<string, PropertyValue>>;
   readonly available: Readonly<Record<string, boolean>>;
@@ -166,8 +167,21 @@ export interface LandingEvent {
   readonly position: Position;
 }
 
+export interface SoundEvent {
+  readonly type: "sound";
+  readonly object: string;
+  readonly asset: string;
+  readonly position: Position;
+}
+
+export interface AnimationEvent {
+  readonly type: "animation";
+  readonly object: string;
+  readonly clip: string;
+}
+
 /** Something that happened during a Simulation Step, reported for Rendering and Sound. */
-export type SimulationEvent = LandingEvent;
+export type SimulationEvent = LandingEvent | SoundEvent | AnimationEvent;
 
 export interface ActionCallInput {
   readonly caller: string;
@@ -280,6 +294,7 @@ function buildObjectState(
       : { ...instance.position },
     rotation: instance.rotation,
     visible: instance.visible,
+    sound: null,
     parts,
     properties: { ...instance.properties },
     available: { ...instance.available },
@@ -417,6 +432,7 @@ export function createSimulation(
   let nextWaitId = 1;
   let nextRoutineId = 1;
   let activeLog: LogEntry[] = [];
+  let stepEvents: SimulationEvent[] = [];
 
   function removeMatchingWaitsAndMovements(
     predicate: (entry: Waiter) => boolean,
@@ -529,7 +545,7 @@ export function createSimulation(
   function updatePart(
     objectId: string,
     partName: string,
-    patch: Partial<Pick<PartState, "position" | "rotation">>,
+    patch: Partial<Pick<PartState, "position" | "rotation" | "light">>,
   ): void {
     const index = objectIndexById.get(objectId);
     if (index === undefined) return;
@@ -664,12 +680,61 @@ export function createSimulation(
       return lookupObject(objectId)?.visible;
     },
 
+    getObjectSound(objectId) {
+      return lookupObject(objectId)?.sound;
+    },
+
+    setObjectSound(objectId, sound) {
+      if (isInactiveObject(objectId)) return;
+      const index = objectIndexById.get(objectId);
+      if (index === undefined) return;
+      const obj = currentObjects[index]!;
+      if (obj.sound === sound) return;
+      currentObjects = currentObjects.slice();
+      currentObjects[index] = {
+        ...obj,
+        sound,
+      };
+    },
+
+    playSound(objectId, asset) {
+      if (isInactiveObject(objectId)) return;
+      const obj = lookupObject(objectId);
+      if (!obj) return;
+      stepEvents.push({
+        type: "sound",
+        object: objectId,
+        asset,
+        position: { ...obj.position },
+      });
+    },
+
+    playAnimation(objectId, clip) {
+      if (isInactiveObject(objectId)) return;
+      stepEvents.push({
+        type: "animation",
+        object: objectId,
+        clip,
+      });
+    },
+
     getPartPosition(objectId, partName) {
       return lookupObject(objectId)?.parts[partName]?.position;
     },
 
     getPartRotation(objectId, partName) {
       return lookupObject(objectId)?.parts[partName]?.rotation;
+    },
+
+    getPartLight(objectId, partName) {
+      return lookupObject(objectId)?.parts[partName]?.light;
+    },
+
+    setPartLight(objectId, partName, light) {
+      if (isInactiveObject(objectId)) return;
+      updatePart(objectId, partName, {
+        light: light ? { ...light } : null,
+      });
     },
 
     findObjectsByTag(tag) {
@@ -1140,6 +1205,7 @@ export function createSimulation(
 
   const initialLog: readonly LogEntry[] = activeLog.slice();
   activeLog = [];
+  stepEvents = [];
   let state: SimulationState = snapshotState();
 
   return {
@@ -1154,6 +1220,7 @@ export function createSimulation(
 
       stepNumber += 1;
       activeLog = [];
+      stepEvents = [];
       sentCountByObject.clear();
       limitLoggedObjects.clear();
 
@@ -1177,10 +1244,13 @@ export function createSimulation(
       processMovementsAndWaitsPhase();
 
       // 4. The android.
-      const events = stepAndroidPhase(input);
+      const androidEvents = stepAndroidPhase(input);
+      if (androidEvents.length > 0) stepEvents.push(...androidEvents);
 
+      const events = stepEvents;
       const stepLog = activeLog;
       activeLog = [];
+      stepEvents = [];
       state = snapshotState();
       return { events, log: stepLog };
     },

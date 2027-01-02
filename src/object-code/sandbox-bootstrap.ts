@@ -744,6 +744,41 @@ export const SANDBOX_BOOTSTRAP = `
     return origFreeze({ x: pos.x, y: pos.y, z: pos.z });
   }
 
+  function freezePartLight(light) {
+    if (!light) return null;
+    return origFreeze({
+      color: light.color,
+      strength: light.strength,
+      range: light.range,
+      flashing: light.flashing,
+    });
+  }
+
+  function validatePartLight(value) {
+    if (value === null) return null;
+    if (typeof value !== "object" || origIsArray(value)) {
+      throw new origTypeError("Part light must be an object or null");
+    }
+    const color = value.color;
+    if (typeof color !== "string" || color.length === 0) {
+      throw new origTypeError("Part light color must be a non-empty string");
+    }
+    const strength = value.strength;
+    if (typeof strength !== "number" || !origIsFinite(strength) || strength < 0) {
+      throw new origTypeError("Part light strength must be a non-negative finite number");
+    }
+    const range = value.range;
+    if (typeof range !== "number" || !origIsFinite(range) || range < 0) {
+      throw new origTypeError("Part light range must be a non-negative finite number");
+    }
+    const flashing = value.flashing === undefined ? false : value.flashing;
+    if (typeof flashing !== "boolean") {
+      throw new origTypeError("Part light flashing must be a boolean");
+    }
+    charge(color.length);
+    return { color, strength, range, flashing };
+  }
+
   /** Freezes concise methods so they have no mutable .prototype and cannot be called with new. */
   function freezeMethods(methods) {
     const keys = origOwnKeys(methods);
@@ -822,6 +857,30 @@ export const SANDBOX_BOOTSTRAP = `
         host.removeObject(objectId);
       },
 
+      playSound(asset) {
+        if (!activeEntry || activeEntry.objectId !== objectId) {
+          throw new origTypeError("Cannot play a sound on another object");
+        }
+        if (typeof asset !== "string" || asset.length === 0) {
+          throw new origTypeError("playSound expects a non-empty Asset name");
+        }
+        if (activeHasEnded || activeEntry.removed) return;
+        charge(asset.length);
+        host.playSound(objectId, asset);
+      },
+
+      playAnimation(clip) {
+        if (!activeEntry || activeEntry.objectId !== objectId) {
+          throw new origTypeError("Cannot play an animation on another object");
+        }
+        if (typeof clip !== "string" || clip.length === 0) {
+          throw new origTypeError("playAnimation expects a non-empty clip name");
+        }
+        if (activeHasEnded || activeEntry.removed) return;
+        charge(clip.length);
+        host.playAnimation(objectId, clip);
+      },
+
       hasTag(tag) {
         if (typeof tag !== "string") {
           throw new origTypeError("hasTag expects a string tag");
@@ -886,6 +945,19 @@ export const SANDBOX_BOOTSTRAP = `
       defineFrozenAccessor(partHandle, "rotation", () =>
         host.getPartRotation(objectId, partName) ?? 0,
       );
+      defineFrozenAccessor(
+        partHandle,
+        "light",
+        () => freezePartLight(host.getPartLight(objectId, partName)),
+        (value) => {
+          if (!activeEntry || activeEntry.objectId !== objectId) {
+            throw new origTypeError("Cannot change a Part's light on another object");
+          }
+          const validated = validatePartLight(value);
+          if (activeHasEnded || activeEntry.removed) return;
+          host.setPartLight(objectId, partName, validated);
+        },
+      );
       partsObj[partName] = origFreeze(partHandle);
     }
     origFreeze(partsObj);
@@ -898,6 +970,8 @@ export const SANDBOX_BOOTSTRAP = `
       call: methods.call,
       isAvailable: methods.isAvailable,
       setAvailable: methods.setAvailable,
+      playSound: methods.playSound,
+      playAnimation: methods.playAnimation,
       remove: methods.remove,
       hasTag: methods.hasTag,
       distanceTo: methods.distanceTo,
@@ -930,6 +1004,23 @@ export const SANDBOX_BOOTSTRAP = `
         }
         if (activeHasEnded || activeEntry.removed) return;
         host.setObjectVisible(objectId, value);
+      },
+      true,
+    );
+    defineFrozenAccessor(
+      handle,
+      "sound",
+      () => host.getObjectSound(objectId) ?? null,
+      (value) => {
+        if (!activeEntry || activeEntry.objectId !== objectId) {
+          throw new origTypeError("Cannot change another object's sound");
+        }
+        if (value !== null && (typeof value !== "string" || value.length === 0)) {
+          throw new origTypeError("sound must be a non-empty Asset name or null");
+        }
+        if (activeHasEnded || activeEntry.removed) return;
+        if (typeof value === "string") charge(value.length);
+        host.setObjectSound(objectId, value);
       },
       true,
     );

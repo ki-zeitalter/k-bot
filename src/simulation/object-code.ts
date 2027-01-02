@@ -1,4 +1,4 @@
-import type { Mission, Position } from "./mission.ts";
+import type { Mission, PartLight, Position } from "./mission.ts";
 
 /** Predefined Object Event sent by the game after all Object Instances have initialized. */
 export const MISSION_STARTED = "mission started";
@@ -41,6 +41,9 @@ export const OBJECT_INTERFACE_NAMES: ReadonlySet<string> = new Set([
   "call",
   "isAvailable",
   "setAvailable",
+  "sound",
+  "playSound",
+  "playAnimation",
   "remove",
 ]);
 
@@ -142,8 +145,21 @@ export interface ObjectCodeHost {
   getObjectPosition(objectId: string): Position | undefined;
   getObjectRotation(objectId: string): number | undefined;
   getObjectVisible(objectId: string): boolean | undefined;
+  getObjectSound(objectId: string): string | null | undefined;
+  setObjectSound(objectId: string, sound: string | null): void;
+  playSound(objectId: string, asset: string): void;
+  playAnimation(objectId: string, clip: string): void;
   getPartPosition(objectId: string, partName: string): Position | undefined;
   getPartRotation(objectId: string, partName: string): number | undefined;
+  getPartLight(
+    objectId: string,
+    partName: string,
+  ): PartLight | null | undefined;
+  setPartLight(
+    objectId: string,
+    partName: string,
+    light: PartLight | null,
+  ): void;
   findObjectsByTag(tag: string): readonly string[];
   getMissionTime(): number;
   solveMission(objectId: string): void;

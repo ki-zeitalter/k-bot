@@ -319,10 +319,12 @@ test("a landing Simulation Event carries the world position where the android la
   }
 
   expect(events).toHaveLength(1);
-  expect(events[0]?.type).toBe("landing");
-  expect(events[0]?.position.x).toBeCloseTo(1.2);
-  expect(events[0]?.position.y).toBe(0);
-  expect(events[0]?.position.z).toBe(0);
+  const landing = events[0];
+  expect(landing?.type).toBe("landing");
+  if (landing?.type !== "landing") return;
+  expect(landing.position.x).toBeCloseTo(1.2);
+  expect(landing.position.y).toBe(0);
+  expect(landing.position.z).toBe(0);
 });
 
 test("starts facing +Z and standing still at step 0 with zero distance", async () => {
@@ -4437,4 +4439,405 @@ test("solving or failing during initialization sets outcome at step 0 and stands
     log: [],
   });
   expect(runner.state).toEqual(frozen);
+});
+
+test("Object Code switches a Part's light on, to another color, to flashing, and off, and enforces ownership and validation", async () => {
+  const mission = makeMission({
+    definitions: {
+      lamp: {
+        name: "Lamp",
+        parts: {
+          bulb: {
+            position: { x: 0, y: 1.5, z: 0 },
+            rotation: 0,
+            model: "supply-crate",
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: {
+              color: "#00ffff",
+              strength: 1,
+              range: 4,
+              flashing: false,
+            },
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, async () => {",
+          "  const initial = self.parts.bulb.light;",
+          '  log("init", initial.color, initial.strength, initial.range, initial.flashing, Object.isFrozen(initial));',
+          '  self.parts.bulb.light = { color: "#ff2200", strength: 2.5, range: 6, flashing: false };',
+          "  await wait(0.05);",
+          '  self.parts.bulb.light = { color: "#22ff66", strength: 1.5, range: 5, flashing: true };',
+          "  await wait(0.05);",
+          "  self.parts.bulb.light = null;",
+          '  log("after-off", self.parts.bulb.light);',
+          "});",
+          'on("bad-light", () => {',
+          '  self.parts.bulb.light = { color: "", strength: 1, range: 2, flashing: false };',
+          "});",
+          'on("bad-strength", () => {',
+          '  self.parts.bulb.light = { color: "#fff", strength: -1, range: 2, flashing: false };',
+          "});",
+          'on("bad-range", () => {',
+          '  self.parts.bulb.light = { color: "#fff", strength: 1, range: -2, flashing: false };',
+          "});",
+          'on("bad-flashing", () => {',
+          '  self.parts.bulb.light = { color: "#fff", strength: 1, range: 2, flashing: "yes" };',
+          "});",
+        ],
+      },
+      observer: {
+        name: "Observer",
+        parts: {},
+        builtIn: {},
+        properties: {
+          target: { type: "reference", default: null },
+        },
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          '  log("saw", self.target.parts.bulb.light.color);',
+          '  send("bad-light");',
+          '  send("bad-strength");',
+          '  send("bad-range");',
+          '  send("bad-flashing");',
+          "  self.target.parts.bulb.light = null;",
+          "});",
+        ],
+      },
+    },
+    extraObjects: [
+      { id: "lamp-1", definition: "lamp", position: { x: 2, y: 0, z: 0 } },
+      {
+        id: "obs-1",
+        definition: "observer",
+        position: { x: 0, y: 0, z: 0 },
+        properties: { target: "lamp-1" },
+      },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const bulbLight = () =>
+    runner.state.objects.find((o) => o.id === "lamp-1")!.parts["bulb"]!.light;
+
+  expect(bulbLight()).toEqual({
+    color: "#00ffff",
+    strength: 1,
+    range: 4,
+    flashing: false,
+  });
+
+  // Step 1: MISSION_STARTED switches light to steady red; observer reads it and fails to mutate it.
+  runner.step(IDLE);
+  expect(bulbLight()).toEqual({
+    color: "#ff2200",
+    strength: 2.5,
+    range: 6,
+    flashing: false,
+  });
+  expect(
+    runner.log.some(
+      (e) =>
+        e.kind === "code" &&
+        e.object === "lamp-1" &&
+        e.text === "init #00ffff 1 4 false true",
+    ),
+  ).toBe(true);
+  expect(
+    runner.log.some(
+      (e) =>
+        e.kind === "code" && e.object === "obs-1" && e.text === "saw #ff2200",
+    ),
+  ).toBe(true);
+  expect(
+    runner.log.some(
+      (e) =>
+        e.kind === "error" &&
+        e.object === "obs-1" &&
+        /another object/i.test(e.text),
+    ),
+  ).toBe(true);
+
+  // Step 2: invalid light assignments log mistakes without changing the light.
+  runner.step(IDLE);
+  expect(bulbLight()).toEqual({
+    color: "#ff2200",
+    strength: 2.5,
+    range: 6,
+    flashing: false,
+  });
+  expect(
+    runner.log.filter((e) => e.kind === "error" && e.object === "lamp-1"),
+  ).toHaveLength(4);
+
+  // Step 4: first wait(0.05) (3 steps) resumes -> flashing green.
+  advance(runner, 2, IDLE);
+  expect(bulbLight()).toEqual({
+    color: "#22ff66",
+    strength: 1.5,
+    range: 5,
+    flashing: true,
+  });
+
+  // Step 8: second wait(0.05) resumes -> light switched off (null).
+  advance(runner, 4, IDLE);
+  expect(bulbLight()).toBeNull();
+  expect(
+    runner.log.some(
+      (e) =>
+        e.kind === "code" &&
+        e.object === "lamp-1" &&
+        e.text === "after-off null",
+    ),
+  ).toBe(true);
+});
+
+test("Object Code controls lasting self.sound state, reports self.playSound and self.playAnimation as Simulation Events, and enforces ownership and validation", async () => {
+  const mission = makeMission({
+    definitions: {
+      emitter: {
+        name: "Emitter",
+        parts: {},
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, async () => {",
+          '  log("init-sound", self.sound);',
+          '  const animResult = self.playAnimation("pulse");',
+          '  log("anim-ret", animResult);',
+          '  self.playSound("click");',
+          '  self.sound = "siren";',
+          "  await wait(0.05);",
+          "  self.sound = null;",
+          '  log("after-clear", self.sound);',
+          "});",
+          'on("bad-sound-empty", () => { self.sound = ""; });',
+          'on("bad-sound-num", () => { self.sound = 123; });',
+          'on("bad-play-empty", () => { self.playSound(""); });',
+          'on("bad-anim-empty", () => { self.playAnimation(""); });',
+        ],
+      },
+      neighbor: {
+        name: "Neighbor",
+        parts: {},
+        builtIn: {},
+        properties: {
+          target: { type: "reference", default: null },
+        },
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          '  log("heard-state", self.target.sound);',
+          '  send("bad-sound-empty");',
+          '  send("bad-sound-num");',
+          '  send("bad-play-empty");',
+          '  send("bad-anim-empty");',
+          "});",
+          'on("mutate-sound", () => { self.target.sound = "siren"; });',
+          'on("mutate-play", () => { self.target.playSound("click"); });',
+          'on("mutate-anim", () => { self.target.playAnimation("pulse"); });',
+        ],
+      },
+      driver: {
+        name: "Driver",
+        parts: {},
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          '  send("mutate-sound");',
+          '  send("mutate-play");',
+          '  send("mutate-anim");',
+          "});",
+        ],
+      },
+    },
+    extraObjects: [
+      { id: "em-1", definition: "emitter", position: { x: 4, y: 0, z: -2 } },
+      {
+        id: "nb-1",
+        definition: "neighbor",
+        position: { x: 0, y: 0, z: 0 },
+        properties: { target: "em-1" },
+      },
+      { id: "drv-1", definition: "driver", position: { x: 1, y: 0, z: 1 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const emitterSound = () =>
+    runner.state.objects.find((o) => o.id === "em-1")!.sound;
+
+  expect(emitterSound()).toBeNull();
+
+  // Step 1: MISSION_STARTED emits playAnimation and playSound once and sets lasting sound = "siren".
+  const step1 = runner.step(IDLE);
+  expect(emitterSound()).toBe("siren");
+  expect(step1.events).toEqual([
+    { type: "animation", object: "em-1", clip: "pulse" },
+    {
+      type: "sound",
+      object: "em-1",
+      asset: "click",
+      position: { x: 4, y: 0, z: -2 },
+    },
+  ]);
+  expect(
+    runner.log.some(
+      (e) =>
+        e.kind === "code" &&
+        e.object === "em-1" &&
+        e.text === "anim-ret undefined",
+    ),
+  ).toBe(true);
+  expect(
+    runner.log.some(
+      (e) =>
+        e.kind === "code" &&
+        e.object === "nb-1" &&
+        e.text === "heard-state siren",
+    ),
+  ).toBe(true);
+
+  // Step 2: one-shot events do NOT repeat; invalid calls and cross-object mutations log errors only.
+  const step2 = runner.step(IDLE);
+  expect(step2.events).toEqual([]);
+  expect(emitterSound()).toBe("siren");
+  expect(
+    runner.log.filter((e) => e.kind === "error" && e.object === "em-1"),
+  ).toHaveLength(4);
+  expect(
+    runner.log.filter((e) => e.kind === "error" && e.object === "nb-1"),
+  ).toHaveLength(3);
+
+  // Step 4: wait(0.05) finishes -> self.sound cleared to null.
+  advance(runner, 2, IDLE);
+  expect(emitterSound()).toBeNull();
+  expect(
+    runner.log.some(
+      (e) =>
+        e.kind === "code" &&
+        e.object === "em-1" &&
+        e.text === "after-clear null",
+    ),
+  ).toBe(true);
+});
+
+test("own Properties named sound, playSound, or playAnimation are logged on load and win over the interface", async () => {
+  const loaded = readTestMission({
+    definitions: {
+      custom: {
+        name: "Custom",
+        parts: {},
+        builtIn: {},
+        properties: {
+          sound: { type: "text", default: "own-sound" },
+          playSound: { type: "text", default: "own-play" },
+          playAnimation: { type: "text", default: "own-anim" },
+        },
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          "  log(self.sound, self.playSound, self.playAnimation);",
+          "});",
+        ],
+      },
+    },
+    extraObjects: [
+      { id: "c-1", definition: "custom", position: { x: 0, y: 0, z: 0 } },
+    ],
+  });
+
+  expect(
+    loaded.warnings.filter((w) => /Object Code interface/i.test(w.text)),
+  ).toHaveLength(3);
+
+  const runner = await startRunner(loaded.mission);
+  runner.step(IDLE);
+  expect(
+    runner.log.some(
+      (e) =>
+        e.kind === "code" &&
+        e.object === "c-1" &&
+        e.text === "own-sound own-play own-anim",
+    ),
+  ).toBe(true);
+});
+
+test("ended Routines and removed objects cannot change Part light or sound or emit sound/animation events", async () => {
+  const mission = makeMission({
+    definitions: {
+      unit: {
+        name: "Unit",
+        parts: {
+          lamp: {
+            position: { x: 0, y: 0, z: 0 },
+            rotation: 0,
+            model: null,
+            shapes: [],
+            blocks: false,
+            blocksView: false,
+            walkable: false,
+            routesLeadThrough: false,
+            floorType: null,
+            light: null,
+          },
+        },
+        builtIn: {},
+        properties: {},
+        actions: {},
+        code: [
+          "on(MISSION_STARTED, () => {",
+          "  let release;",
+          "  const gate = new Promise((r) => { release = r; });",
+          "  behave(async () => {",
+          "    await gate;",
+          '    self.parts.lamp.light = { color: "#ff0000", strength: 1, range: 4, flashing: false };',
+          '    self.sound = "siren";',
+          '    self.playSound("click");',
+          '    self.playAnimation("pulse");',
+          "  });",
+          "  behave(() => { release(); });",
+          "});",
+          'on("vanish", () => {',
+          "  self.remove();",
+          '  self.parts.lamp.light = { color: "#00ff00", strength: 1, range: 4, flashing: false };',
+          '  self.sound = "siren";',
+          '  self.playSound("click");',
+          '  self.playAnimation("pulse");',
+          "});",
+        ],
+      },
+      driver: doorDefinition([
+        "on(MISSION_STARTED, () => {",
+        '  send("vanish");',
+        "});",
+      ]),
+    },
+    extraObjects: [
+      { id: "u-1", definition: "unit", position: { x: 0, y: 0, z: 0 } },
+      { id: "d-1", definition: "driver", position: { x: 1, y: 0, z: 0 } },
+    ],
+  });
+
+  const runner = await startRunner(mission);
+  const step1 = runner.step(IDLE);
+  expect(step1.events).toEqual([]);
+  const u1 = runner.state.objects.find((o) => o.id === "u-1")!;
+  expect(u1.parts["lamp"]!.light).toBeNull();
+  expect(u1.sound).toBeNull();
+
+  const step2 = runner.step(IDLE);
+  expect(step2.events).toEqual([]);
+  expect(runner.state.objects.find((o) => o.id === "u-1")).toBeUndefined();
 });
