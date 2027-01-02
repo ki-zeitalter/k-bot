@@ -101,7 +101,7 @@ export function describePullRequest(options: {
   const reviewer = describeReviewer(result.reviewedBySubAgents, subAgents);
   const sections = [
     `Closes #${ticket}`,
-    `${writtenBy(source)} ${transcriptNote} ${reviewer}`,
+    `${writtenBy(source, "implement")} ${transcriptNote} ${reviewer}`,
     ...describeAssets(changes.assets),
     ...listSection("## Packages", describePackages(changes.packages)),
     ...listSection(

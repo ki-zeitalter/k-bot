@@ -19,7 +19,11 @@ import {
   type AgyWork,
 } from "./support/asset-tickets.ts";
 import { createFactory, type ContainerEvent } from "./support/factory.ts";
-import { LABELLED_AT, MAC_LABEL, TRUSTED_AUTHOR } from "./support/github.ts";
+import {
+  LABELLED_AT,
+  MAC_IMPLEMENT_LABEL,
+  TRUSTED_AUTHOR,
+} from "./support/github.ts";
 import { createMac, start } from "./support/mac.ts";
 import { isAgent, isAssetRelay } from "./support/relay-command.ts";
 
@@ -59,9 +63,11 @@ async function build({
     number: 30,
     title: "Make a crate",
     body: `The station needs a crate.\n\n${body}`,
-    triggers: [{ at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_LABEL }],
+    triggers: [
+      { at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_IMPLEMENT_LABEL },
+    ],
   });
-  factory.github.labels.set(30, [MAC_LABEL]);
+  factory.github.labels.set(30, [MAC_IMPLEMENT_LABEL]);
   const env = await createMac(factory);
   if (hasKey) expect(await storeKey(env, limit)).toMatchObject({ status: 0 });
 

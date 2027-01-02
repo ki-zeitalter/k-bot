@@ -10,7 +10,7 @@ import {
   at,
   FINDING_LABEL,
   LABELLED_AT,
-  MAC_LABEL,
+  MAC_IMPLEMENT_LABEL,
   SCAN_LABEL,
   TRIGGER_LABEL,
   TRUSTED_AUTHOR,
@@ -83,7 +83,7 @@ test("a labelled ticket with an instruction leads to findings, a comment and a c
   expect(factory.github.labels.get(30)).toEqual(["ready-for-human"]);
   expect(factory.github.appTokens.at(-1)).toEqual({ issues: "write" });
   expect(program.notifications()).toBe(
-    "Ticket #30 is done. Look at the architecture: 2 findings filed.\n",
+    "Ticket #30 is done. Look at the architecture: 2 Architecture Findings filed.\n",
   );
 });
 
@@ -96,7 +96,7 @@ test("without an instruction and without findings, the scan says so and closes i
   expect(comments).toHaveLength(1);
   expect(comments[0]).toContain("filed no findings");
   expect(closedAs).toBe("completed");
-  expect(program.notifications()).toContain("No findings filed");
+  expect(program.notifications()).toContain("No Architecture Findings filed");
 });
 
 test("at most three findings are filed, in the agent's order and never speculative ones", async () => {
@@ -284,13 +284,13 @@ test("a ticket with both labels of the Mac is refused once, and neither starts a
     ticket: {
       triggers: [
         { at: at("11:00"), by: TRUSTED_AUTHOR, label: SCAN_LABEL },
-        { at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_LABEL },
+        { at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_IMPLEMENT_LABEL },
       ],
     },
-    labels: [SCAN_LABEL, MAC_LABEL],
+    labels: [SCAN_LABEL, MAC_IMPLEMENT_LABEL],
   });
   // Shows that the program went on and found nothing to do for the ticket.
-  addTicket(factory, 40, MAC_LABEL, { title: "Make it jump" });
+  addTicket(factory, 40, MAC_IMPLEMENT_LABEL, { title: "Make it jump" });
   await vi.waitUntil(() => program.notifications().includes("#40 is done"), {
     timeout: 50_000,
   });
@@ -354,11 +354,11 @@ test("a line for assets in a scan's ticket lets it spend nothing", async () => {
   expect(closedAs).toBe("completed");
 });
 
-test("builds and scans that wait run one after the other, the oldest ticket first", async () => {
+test("tickets to build and to scan for are worked on one after the other, the oldest ticket first", async () => {
   const factory = await createFactory();
-  addTicket(factory, 30, MAC_LABEL);
+  addTicket(factory, 30, MAC_IMPLEMENT_LABEL);
   addTicket(factory, 31);
-  addTicket(factory, 32, MAC_LABEL);
+  addTicket(factory, 32, MAC_IMPLEMENT_LABEL);
   const { output, notifications } = await startWatching(factory);
   await vi.waitUntil(() => notifications().includes("#32 is done"), {
     timeout: 50_000,
@@ -390,7 +390,7 @@ test("the dashboard shows a scan and the findings it has filed", async () => {
   expect(state.runs[0]).toMatchObject({
     kind: "scan",
     ticket: 30,
-    status: "1 finding filed",
+    status: "1 Architecture Finding filed",
     tone: "good",
     findings: ["https://github.com/ki-zeitalter/k-bot/issues/31"],
   });

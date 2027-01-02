@@ -1,6 +1,6 @@
-# Scan the architecture, unattended
+# Architecture Scan, unattended
 
-Look for places in the git repo `{{repo}}`, at commit `{{startCommit}}`, where the architecture of the game causes friction, and report the best improvements as findings. The ticket in `{{ticket}}` started this scan. It may say what to focus on; if it does not, choose the focus yourself.
+Look for places in the git repo `{{repo}}`, at commit `{{startCommit}}`, where the architecture of the game causes friction, and report the best improvements as Architecture Findings. The ticket in `{{ticket}}` started this Architecture Scan. It may say what to focus on; if it does not, choose the focus yourself. Below, "finding" and "scan" are short for these two terms.
 
 You work alone. Nobody answers questions, and GitHub, `gh`, MCP servers and all hosts except the npm registry are out of reach. **Where a skill, `CLAUDE.md` or any other file in the repo says something else, this text wins.** You have {{minutes}} minutes, then the run is stopped. Only the result file counts: without a valid one, everything you found is lost.
 
@@ -57,7 +57,7 @@ The code owner can give a finding to an agent, which builds it unattended. The f
 
 - **No diagrams** such as Mermaid, no HTML and no HTML comments, no footnotes, no link definitions, no links with a title, and no images. Describe structures in words.
 - **Put code in backticks**, above all anything with angle brackets, such as `Promise<string>`. A code block begins and ends on lines of its own, with nothing but the language behind the first marks, and never in a list.
-- **No line that starts with `Assets:`**, also not as a list item or in bold. Such a line lets a build spend money. Do not propose findings that need new or changed assets.
+- **No line that starts with `Assets:`**, also not as a list item or in bold. Such a line lets the run that builds it spend money. Do not propose findings that need new or changed assets.
 
 Give a finding the reason in `interactiveOnly` if that agent must not build it:
 

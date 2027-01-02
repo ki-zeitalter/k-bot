@@ -219,7 +219,7 @@ function showRuns({ service, runs }, selected) {
           el(
             "span",
             {},
-            `#${run.ticket}${run.kind === "scan" ? " · Scan" : ""}`,
+            `#${run.ticket}${run.kind === "scan" ? " · Architecture Scan" : ""}`,
           ),
           el("span", {}, formatTime(run.startedAt)),
         ),
@@ -412,7 +412,7 @@ function showHead(run) {
         ? link(run.pullRequest, `PR #${run.pullRequest.split("/").at(-1)}`)
         : undefined,
       ...(run.findings ?? []).map((url) =>
-        link(url, `Finding #${url.split("/").at(-1)}`),
+        link(url, `Architecture Finding #${url.split("/").at(-1)}`),
       ),
       link(`/api/runs/${run.id}/log`, "Raw log"),
     ),

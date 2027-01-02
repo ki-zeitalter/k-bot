@@ -7,7 +7,7 @@ import {
   APP,
   at,
   FINDING_LABEL,
-  MAC_LABEL,
+  MAC_IMPLEMENT_LABEL,
   SCAN_LABEL,
   TRUSTED_AUTHOR,
   type Ticket,
@@ -190,14 +190,14 @@ test("the agent gets the open tickets by trusted authors, without findings and s
       add(28, {
         triggers: [
           label(SCAN_LABEL),
-          label(MAC_LABEL, "10:40"),
-          label(MAC_LABEL, "10:50"),
+          label(MAC_IMPLEMENT_LABEL, "10:40"),
+          label(MAC_IMPLEMENT_LABEL, "10:50"),
         ],
       });
       add(34, { triggers: [label(SCAN_LABEL)] });
       labels.set(34, [SCAN_LABEL]);
       add(33, {
-        triggers: [label(MAC_LABEL)],
+        triggers: [label(MAC_IMPLEMENT_LABEL)],
         renames: [{ at: at("11:00"), by: TRUSTED_AUTHOR, title: "Renamed" }],
       });
     },

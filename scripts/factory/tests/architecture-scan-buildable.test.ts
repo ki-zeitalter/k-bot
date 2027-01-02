@@ -3,14 +3,14 @@ import { expect, test, vi } from "vitest";
 import {
   FINDING_LABEL,
   LABELLED_AT,
-  MAC_LABEL,
+  MAC_IMPLEMENT_LABEL,
   TRUSTED_AUTHOR,
 } from "./support/github.ts";
 import { finding, scan } from "./support/scanning.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-test("findings that a build would refuse are left out and use up no place, and a filed one can be built", async () => {
+test("findings that a run would refuse to build are left out and use up no place, and a filed one can be built", async () => {
   const { factory, program, filed, comment, closedAs } = await scan({
     scan: {
       findings: [
@@ -47,8 +47,10 @@ test("findings that a build would refuse are left out and use up no place, and a
   const { github } = factory;
   const ticket = github.tickets.get(31);
   if (!ticket) throw new Error("Nothing was filed.");
-  ticket.triggers = [{ at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_LABEL }];
-  github.labels.get(31)?.push(MAC_LABEL);
+  ticket.triggers = [
+    { at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_IMPLEMENT_LABEL },
+  ];
+  github.labels.get(31)?.push(MAC_IMPLEMENT_LABEL);
   await vi.waitUntil(() => program.notifications().includes("#31"), {
     timeout: 50_000,
   });

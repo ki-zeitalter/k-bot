@@ -18,7 +18,7 @@ const LINE = new RegExp(
 /** Looks as if it was meant to be such a line, for example with other names or as a list item. */
 const SIMILAR = /^[\s>*_`#-]*assets[*_`]*:.*$/gim;
 
-/** Whether a build would take a line of the ticket for one about assets, even if it is not quite right. */
+/** Whether a run that builds the ticket would take a line of the ticket for one about assets, even if it is not quite right. */
 export const hasAssetsLine = (ticket: string): boolean =>
   ticket.search(SIMILAR) !== -1;
 

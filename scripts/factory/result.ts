@@ -7,6 +7,7 @@ import {
   parseJson,
   text,
   texts,
+  title,
   type ValueOf,
 } from "./result-format.ts";
 
@@ -30,8 +31,7 @@ const schemas = {
     outcome: { const: "done" },
     ...common,
     pullRequest: object({
-      // One line, and within GitHub's limit of 256 characters.
-      title: { type: "string", pattern: "^\\S[^\\r\\n]{0,199}$" },
+      title,
       description: text,
     }),
   }),

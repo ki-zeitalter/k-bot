@@ -2,11 +2,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { requireEnv } from "./actions.ts";
-import {
-  writeKnownTickets,
-  type KnownTickets,
-} from "./architecture-scan/known-tickets.ts";
-import { namedAssets } from "./assets-line.ts";
 import { createGit } from "./git.ts";
 import { AUTHOR } from "./identity.ts";
 import { runFiles, writeJson, type Run } from "./run-files.ts";
@@ -18,14 +13,14 @@ export const branchOf = (ticket: number) => `factory/${ticket}`;
 function writeAgentFiles(
   run: Run,
   text: TrustedText,
-  known: KnownTickets | undefined,
+  writeInput: () => void,
 ): void {
   const files = runFiles();
   mkdirSync(files.input, { recursive: true });
   mkdirSync(files.output);
   writeFileSync(files.ticket, text.ticket);
   if (text.parent) writeFileSync(files.parent, text.parent);
-  if (known) writeKnownTickets(known);
+  writeInput();
 
   // A clone has its own configuration, so credentials stored in the checkout's do not get into it.
   createGit(files.agentDir)(
@@ -51,11 +46,12 @@ export function writeRun({
   text,
   refusals,
   labels,
-  known,
-}: Pick<Run, "kind" | "ticket" | "refusals" | "labels"> & {
+  assets,
+  writeInput = () => {},
+}: Omit<Run, "branch" | "startCommit"> & {
   text: TrustedText;
-  /** What an Architecture Scan has to know; missing for other runs, and if there are refusals. */
-  known?: KnownTickets | undefined;
+  /** Writes what the agent gets beside the ticket, if there is anything. */
+  writeInput?: () => void;
 }): Run {
   const run: Run = {
     kind,
@@ -64,10 +60,9 @@ export function writeRun({
     branch: branchOf(ticket),
     startCommit: createGit(requireEnv("GITHUB_WORKSPACE"))("rev-parse", "HEAD"),
     refusals,
-    // A scan changes nothing, so it must not spend money on assets either.
-    assets: kind === "scan" ? [] : namedAssets(text.ticket),
+    assets,
   };
-  if (refusals.length === 0) writeAgentFiles(run, text, known);
+  if (refusals.length === 0) writeAgentFiles(run, text, writeInput);
   const file = runFiles().run;
   mkdirSync(dirname(file), { recursive: true });
   writeJson(file, run);

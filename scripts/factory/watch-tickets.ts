@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { DASHBOARD_URL } from "./dashboard/address.ts";
 import { listRuns } from "./dashboard/runs.ts";
 import { startDashboard } from "./dashboard/start.ts";
+import { messageOf } from "./error-message.ts";
 import { createGit } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import { ENGINE } from "./image.ts";
@@ -99,7 +100,7 @@ function startEngine(): void {
 /** A ticket that waits, and for what. */
 type Waiting = { ticket: number; kind: RunKind };
 
-type Build = {
+type RunResult = {
   /** Whether the run ended as it should. */
   isDone: boolean;
   /** File in `LOGS`. */
@@ -107,7 +108,7 @@ type Build = {
 };
 
 /** Builds one ticket or scans for it, with a log of its own. */
-async function build({ ticket, kind }: Waiting): Promise<Build> {
+async function startRun({ ticket, kind }: Waiting): Promise<RunResult> {
   mkdirSync(LOGS, { recursive: true, mode: 0o700 });
   const time = new Date().toISOString().replaceAll(/[:.]/g, "-");
   const name = `${ticket}-${time}.log`;
@@ -227,10 +228,10 @@ async function askForTickets(github: GitHub, building?: number) {
 }
 
 /** Lets a run work on a ticket and keeps the dashboard up to date meanwhile. */
-async function buildAndWatch(
+async function runAndWatch(
   waiting: Waiting,
   connect: () => Promise<GitHub>,
-): Promise<Build> {
+): Promise<RunResult> {
   const { ticket } = waiting;
   setStatus({
     building: ticket,
@@ -244,7 +245,7 @@ async function buildAndWatch(
       .catch(() => {});
   }, POLL_MS);
   try {
-    return await build(waiting);
+    return await startRun(waiting);
   } finally {
     clearInterval(timer);
     setStatus({ building: undefined });
@@ -277,7 +278,7 @@ async function work(): Promise<void> {
       const waiting = await findLabelled(github, listed);
       if (waiting) {
         const { ticket, kind } = waiting;
-        const { isDone, log: name } = await buildAndWatch(waiting, connect);
+        const { isDone, log: name } = await runAndWatch(waiting, connect);
         if (isDone) {
           reportEnd(ticket);
           problem = "";
@@ -305,7 +306,7 @@ async function work(): Promise<void> {
       }
     } catch (error) {
       // For example, there is no network. The next round may work.
-      const text = error instanceof Error ? error.message : String(error);
+      const text = messageOf(error);
       report(text);
       setStatus({
         problem: {

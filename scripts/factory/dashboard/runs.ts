@@ -184,7 +184,7 @@ const ENDS: Record<Exclude<RunEnd, "published">, Status> = {
 };
 
 /** For a run that has published a comment and no PR. */
-function describeNoPullRequest(
+function describeOutcome(
   agentRun: AgentRun | undefined,
   findings: string[],
 ): Status {
@@ -208,7 +208,7 @@ function describeNoPullRequest(
     case "scanned": {
       const { length } = findings;
       return {
-        status: `${length || "No"} ${length === 1 ? "finding" : "findings"} filed`,
+        status: `${length || "No"} ${length === 1 ? "Architecture Finding" : "Architecture Findings"} filed`,
         tone: "good",
         ...(length === 0 && { reason: ON_TICKET }),
       };
@@ -241,7 +241,7 @@ function describeStatus(facts: Facts): Status {
   const [pullRequest] = findPublished(facts, "Opened");
   return pullRequest
     ? { status: "PR ready", tone: "good", pullRequest }
-    : describeNoPullRequest(facts.agentRun, findPublished(facts, "Filed"));
+    : describeOutcome(facts.agentRun, findPublished(facts, "Filed"));
 }
 
 function summarize(facts: Facts): RunSummary {

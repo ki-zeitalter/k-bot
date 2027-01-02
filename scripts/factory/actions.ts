@@ -5,7 +5,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 export const TRIGGER_LABEL = "factory:implement";
 
 /** Starts a run on the code owner's Mac, with their Google subscription (ADR 0007). */
-export const MAC_LABEL = "factory:implement-mac";
+export const MAC_IMPLEMENT_LABEL = "factory:implement-mac";
 
 /** Starts an Architecture Scan on the code owner's Mac, which also uses the subscription. */
 export const SCAN_LABEL = "factory:scan-mac";

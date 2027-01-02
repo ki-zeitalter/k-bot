@@ -1,7 +1,7 @@
 // Finds reasons why a ticket should not be built now, whatever its text says.
 import {
   INTERACTIVE_LABEL,
-  MAC_LABEL,
+  MAC_IMPLEMENT_LABEL,
   requireEnv,
   SCAN_LABEL,
   TRIGGER_LABEL,
@@ -17,9 +17,9 @@ function reference({ number, repository }: Blocker): string {
 }
 
 /** The labels that start a run, and what that run may be doing. A ticket must have only one of them. */
-const RUNS = new Map([
+const RUN_BY_LABEL = new Map([
   [TRIGGER_LABEL, "a run on GitHub may be building it"],
-  [MAC_LABEL, "a run on the code owner's Mac may be building it"],
+  [MAC_IMPLEMENT_LABEL, "a run on the code owner's Mac may be building it"],
   [SCAN_LABEL, "an Architecture Scan on the code owner's Mac may be using it"],
 ]);
 
@@ -60,7 +60,7 @@ export async function findStateRefusals(
     );
 
   for (const name of labels) {
-    const other = RUNS.get(name);
+    const other = RUN_BY_LABEL.get(name);
     if (other && name !== label)
       refusals.push(`The ticket has the label \`${name}\`, so ${other}.`);
   }

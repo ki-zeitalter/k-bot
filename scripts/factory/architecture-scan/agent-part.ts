@@ -1,5 +1,6 @@
 // What the agent stage does only for an Architecture Scan: the prompt and the result file. What the agent
 // changed or committed in its repo is ignored, so there is nothing to collect or to check.
+import { messageOf } from "../error-message.ts";
 import { runFiles, type ScanRun } from "../run-files.ts";
 import type { AgentPart } from "../run-kind.ts";
 import { parseScanResult, scanResultSchema } from "./result.ts";
@@ -18,8 +19,7 @@ export const architectureScan: AgentPart<ScanRun> = {
       const result = parseScanResult(work.resultFile);
       return Promise.resolve({ outcome: "scanned", result });
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      return Promise.resolve({ outcome: "error", reason });
+      return Promise.resolve({ outcome: "error", reason: messageOf(error) });
     }
   },
 };

@@ -4,6 +4,7 @@ import { copyFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { cloneForChecks, runChecks } from "../checks.ts";
 import { isRegularFileIn } from "../container-files.ts";
+import { messageOf } from "../error-message.ts";
 import { parseResult, resultSchema } from "../result.ts";
 import { runFiles, type BuildRun, type Run } from "../run-files.ts";
 import type { AgentEnd, AgentPart } from "../run-kind.ts";
@@ -87,10 +88,6 @@ async function checkWork(run: Run, agentRun: BuildRun): Promise<BuildRun> {
   } catch (error) {
     return { outcome: "error", reason: messageOf(error) };
   }
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export const ticketBuild: AgentPart<BuildRun> = {

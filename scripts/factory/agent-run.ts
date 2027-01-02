@@ -15,6 +15,7 @@ import {
 import { architectureScan } from "./architecture-scan/agent-part.ts";
 import { startAssetRelay } from "./asset-relay/start.ts";
 import { isRegularFileIn } from "./container-files.ts";
+import { messageOf } from "./error-message.ts";
 import { LOGIN_VOLUME, NPM_REGISTRY, SCRIPTS_DIR } from "./image.ts";
 import { forLog } from "./log.ts";
 import { PROGRAM_FOLDERS } from "./login/agy.ts";
@@ -318,10 +319,6 @@ async function work(run: Run): Promise<AgentRun> {
     };
   const end = await letAgentWork(run);
   return "work" in end ? kind.afterAgent(run, end) : end;
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 const run = readRun();

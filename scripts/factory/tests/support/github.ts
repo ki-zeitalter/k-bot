@@ -10,7 +10,7 @@ export const TRUSTED_AUTHOR = "code-owner";
 export const APP = "k-bot-factory[bot]";
 export const FINDING_LABEL = "architecture-finding";
 export const TRIGGER_LABEL = "factory:implement";
-export const MAC_LABEL = "factory:implement-mac";
+export const MAC_IMPLEMENT_LABEL = "factory:implement-mac";
 export const SCAN_LABEL = "factory:scan-mac";
 
 /** A time on the day of the run, such as `11:30` or `11:30:05`. */

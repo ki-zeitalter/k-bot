@@ -9,7 +9,7 @@ import {
   at,
   FINDING_LABEL,
   LABELLED_AT,
-  MAC_LABEL,
+  MAC_IMPLEMENT_LABEL,
   TRIGGER_LABEL,
   TRUSTED_AUTHOR,
   type Ticket,
@@ -24,14 +24,16 @@ function addTicket(factory: Factory, number: number, more: Partial<Ticket>) {
     number,
     title: "Make it jump",
     body: "Pressing space makes the object jump.",
-    triggers: [{ at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_LABEL }],
+    triggers: [
+      { at: LABELLED_AT, by: TRUSTED_AUTHOR, label: MAC_IMPLEMENT_LABEL },
+    ],
     ...more,
   });
-  factory.github.labels.set(number, ["ready-for-agent", MAC_LABEL]);
+  factory.github.labels.set(number, ["ready-for-agent", MAC_IMPLEMENT_LABEL]);
 }
 
 const hasLabel = (factory: Factory, ticket: number) =>
-  factory.github.labels.get(ticket)?.includes(MAC_LABEL);
+  factory.github.labels.get(ticket)?.includes(MAC_IMPLEMENT_LABEL);
 
 /** Lets the program work until ticket 30 has lost its label. */
 async function buildLabelled(
@@ -80,15 +82,19 @@ test.each<[string, Partial<Ticket>, string]>([
   ],
   [
     "was labelled by somebody else",
-    { triggers: [{ at: LABELLED_AT, by: "stranger", label: MAC_LABEL }] },
+    {
+      triggers: [
+        { at: LABELLED_AT, by: "stranger", label: MAC_IMPLEMENT_LABEL },
+      ],
+    },
     "cannot be determined when a trusted author applied the label",
   ],
   [
     "was labelled again by somebody else",
     {
       triggers: [
-        { at: at("11:00"), by: TRUSTED_AUTHOR, label: MAC_LABEL },
-        { at: LABELLED_AT, by: "stranger", label: MAC_LABEL },
+        { at: at("11:00"), by: TRUSTED_AUTHOR, label: MAC_IMPLEMENT_LABEL },
+        { at: LABELLED_AT, by: "stranger", label: MAC_IMPLEMENT_LABEL },
       ],
     },
     "cannot be determined when a trusted author applied the label",
@@ -125,13 +131,17 @@ test.each<[string, Partial<Ticket>, string | undefined]>([
   ],
   [
     "labelled by somebody else is refused",
-    { triggers: [{ at: LABELLED_AT, by: "stranger", label: MAC_LABEL }] },
+    {
+      triggers: [
+        { at: LABELLED_AT, by: "stranger", label: MAC_IMPLEMENT_LABEL },
+      ],
+    },
     "cannot be determined when a trusted author applied the label",
   ],
 ])("an Architecture Finding %s", async (_, more, reason) => {
   const { factory, comment } = await buildLabelled(
     { author: APP, ...more },
-    ({ github }) => github.labels.set(30, [FINDING_LABEL, MAC_LABEL]),
+    ({ github }) => github.labels.set(30, [FINDING_LABEL, MAC_IMPLEMENT_LABEL]),
   );
 
   expect(comment).toContain(reason ?? "");
@@ -140,7 +150,7 @@ test.each<[string, Partial<Ticket>, string | undefined]>([
 
 test("a ticket is not built in both places at once", async () => {
   const { factory, comment } = await buildLabelled({}, ({ github }) =>
-    github.labels.set(30, [TRIGGER_LABEL, MAC_LABEL]),
+    github.labels.set(30, [TRIGGER_LABEL, MAC_IMPLEMENT_LABEL]),
   );
 
   expect(comment).toContain("a run on GitHub may be building it");
@@ -150,7 +160,7 @@ test("a ticket is not built in both places at once", async () => {
 
 test("a ticket for an interactive session is refused on both routes", async () => {
   const { factory, comment } = await buildLabelled({}, ({ github }) =>
-    github.labels.set(30, ["interactive-only", MAC_LABEL]),
+    github.labels.set(30, ["interactive-only", MAC_IMPLEMENT_LABEL]),
   );
   expect(comment).toContain("`interactive-only`");
   expect(factory.github.pullRequests).toEqual([]);
@@ -167,12 +177,15 @@ test("a ticket for an interactive session is refused on both routes", async () =
 
 test("a run on GitHub refuses a ticket that the Mac may be building", async () => {
   const factory = await createFactory();
-  await factory.run({ otherLabels: [MAC_LABEL] });
+  await factory.run({ otherLabels: [MAC_IMPLEMENT_LABEL] });
 
   expect(factory.github.comments[0]?.body).toContain(
     "a run on the code owner's Mac may be building it",
   );
-  expect(factory.github.labels.get(30)).toEqual(["ready-for-agent", MAC_LABEL]);
+  expect(factory.github.labels.get(30)).toEqual([
+    "ready-for-agent",
+    MAC_IMPLEMENT_LABEL,
+  ]);
 });
 
 test("a run that broke off is reported, and not started again", async () => {

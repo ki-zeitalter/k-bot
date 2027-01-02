@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { createAppToken } from "./github-app.ts";
 import { connectToGitHub, type GitHub } from "./github.ts";
-import { MAC_LABEL, SCAN_LABEL } from "./actions.ts";
+import { MAC_IMPLEMENT_LABEL, SCAN_LABEL } from "./actions.ts";
 import { ENGINE } from "./image.ts";
 import type { RunKind } from "./run-files.ts";
 import { AGENT_LIMIT_MINUTES } from "./time-limits.ts";
@@ -22,7 +22,7 @@ export const usesImage = process.env["FACTORY_SANDBOX"] === undefined;
 
 /** The labels that start a run on this Mac, and what that run does. */
 export const MAC_LABELS: ReadonlyMap<string, RunKind> = new Map([
-  [MAC_LABEL, "implement"],
+  [MAC_IMPLEMENT_LABEL, "implement"],
   [SCAN_LABEL, "scan"],
 ]);
 

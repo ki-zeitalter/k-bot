@@ -41,9 +41,9 @@ function findObstacle(
 /** Why no more findings become tickets, if one of the limits is reached. */
 function findLimit(filed: number, open: number): string | undefined {
   if (filed >= MAX_FINDINGS)
-    return `A scan files at most ${MAX_FINDINGS} findings.`;
+    return `An Architecture Scan files at most ${MAX_FINDINGS} findings.`;
   if (open + filed >= MAX_OPEN_FINDINGS)
-    return `There may be at most ${MAX_OPEN_FINDINGS} findings open at the same time.`;
+    return `There may be at most ${MAX_OPEN_FINDINGS} Architecture Findings open at the same time.`;
   return undefined;
 }
 

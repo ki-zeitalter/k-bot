@@ -133,7 +133,7 @@ async function findReason(
 const WITHHELD =
   "text withheld, because somebody else than the factory or a trusted author edited it";
 
-async function describeFinding(
+async function toEntry(
   github: GitHub,
   trusted: TrustedAuthors,
   ticket: ListedTicket,
@@ -209,7 +209,7 @@ export async function readKnownTickets(
 ): Promise<KnownTickets> {
   const findings: Entry[] = [];
   for (const ticket of await listFindings(github))
-    findings.push(await describeFinding(github, trusted, ticket));
+    findings.push(await toEntry(github, trusted, ticket));
   const openTickets = await listOpenTickets(github, trusted);
   return { findings, openTickets };
 }

@@ -6,12 +6,11 @@ import {
   parseJson,
   text,
   texts,
+  title,
   type ValueOf,
 } from "../result-format.ts";
 
 const atLeastOne = { ...texts, minItems: 1 } as const;
-/** One line, and within GitHub's limit of 256 characters. */
-const title = { type: "string", pattern: "^\\S[^\\r\\n]{0,199}$" } as const;
 
 /** The number of a finding, as in a text on GitHub. */
 const FINDING_NUMBER = "#[1-9]\\d{0,8}";

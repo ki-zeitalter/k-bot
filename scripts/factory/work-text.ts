@@ -6,10 +6,7 @@ import type { RunKind } from "./run-files.ts";
 import type { RunSource } from "./run-source.ts";
 
 /** Says where a PR or comment comes from. */
-export const writtenBy = (
-  source: RunSource,
-  kind: RunKind = "implement",
-): string =>
+export const writtenBy = (source: RunSource, kind: RunKind): string =>
   source === "mac"
     ? `Written by the factory task \`${kind}\` in a run on the code owner's Mac.`
     : `Written by the factory task \`${kind}\` in [this Actions run](${source.url}).`;

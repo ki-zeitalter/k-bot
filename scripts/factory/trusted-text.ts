@@ -277,8 +277,8 @@ function isTrustedParent(
 }
 
 /**
- * A ticket as the agent of a build gets it, as Markdown. If GitHub may hide a part of it from the human
- * who approves it, `hidden` says where: then no build may use it.
+ * A ticket as the agent that builds it gets it, as Markdown. If GitHub may hide a part of it from the human
+ * who approves it, `hidden` says where: then no run may use it.
  */
 export function readVisibleTicket(
   title: string,

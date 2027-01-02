@@ -32,6 +32,11 @@ export type ValueOf<S> = S extends { const: infer Value }
 
 /** Text that is not blank. */
 export const text = { type: "string", pattern: "\\S" } as const;
+/** One line, and within GitHub's limit of 256 characters. */
+export const title = {
+  type: "string",
+  pattern: "^\\S[^\\r\\n]{0,199}$",
+} as const;
 export const texts = { type: "array", items: text } as const;
 
 /** An object that has all of these fields and no others. */

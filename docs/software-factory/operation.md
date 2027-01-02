@@ -18,7 +18,7 @@ To cancel a run, open it and click **Cancel workflow**. Nothing is published the
 A service of macOS looks for open tickets with the label `factory:implement-mac` or `factory:scan-mac` while you are logged in and the Mac is awake. During a run, it keeps the Mac from falling asleep by itself, but not if you close the lid. It works from its own copy of `main`, so what you have checked out does not matter. While no ticket waits, it looks for a new `main` every ten minutes and restarts itself with it.
 
 - **A ticket waits with its label** while the Mac is asleep or switched off, and if a run cannot start, for example because the quota is used up. The Mac then shows a message and tries again every half hour. To stop waiting, remove the label.
-- **A run whose agent has started is never repeated by itself.** It removes the label and explains on the ticket why there is no PR or no result of the scan.
+- **A run whose agent has started is never repeated by itself.** It removes the label and explains on the ticket why there is no PR or no result of the Architecture Scan.
 
 ### The dashboard
 
@@ -26,7 +26,7 @@ While the service is installed, <http://localhost:4747> shows what it is doing. 
 
 - **At the top**: what the service is working on, when it last got an answer from GitHub, and how much quota was left when a run last checked it. If a run could not start or its result could not be published, the reason is here, too, with the time of the next try if the ticket still has its label.
 - **On the left**: tickets that wait with their label, and all runs whose folder still exists, also those started by command.
-- **On the right**: the stages of the selected run and what the agent does: its messages, the commands with their output, and the files that it reads and writes. An Architecture Scan is marked as "Scan", has no stage "Checks", and links to the findings that it has filed. `agy` does not report what it thinks, nor what it writes into a file. **Raw log** has everything as text.
+- **On the right**: the stages of the selected run and what the agent does: its messages, the commands with their output, and the files that it reads and writes. An Architecture Scan is marked as such, has no stage "Checks", and links to the Architecture Findings that it has filed. `agy` does not report what it thinks, nor what it writes into a file. **Raw log** has everything as text.
 
 Only this Mac can open the page. It shows things, but cannot start or cancel anything. The Google login is hidden if it appears in a text.
 

@@ -36,10 +36,7 @@ ${writtenBy(options.source, options.kind)}
 }
 
 /** Only a ticket can be built by command, not scanned for. */
-export const describeRetry = (
-  source: RunSource,
-  kind: RunKind = "implement",
-): string =>
+export const describeRetry = (source: RunSource, kind: RunKind): string =>
   `The factory does not try again by itself. To start a new ${kind === "scan" ? "scan of" : "run from"} the current \`main\`, ${source === "mac" && kind === "implement" ? "run the command again or apply the label" : "apply the label again"}.`;
 
 /** What is on the ticket's branch. */
@@ -61,9 +58,9 @@ export function describeFailedPublishing(options: {
   const { branch, pushed, source } = options;
   const sections = [
     "The factory run ended, but could not publish its result. Outcome: **error**",
-    `${writtenBy(source)} ${source === "mac" ? "The terminal there shows" : "Its log says"} what went wrong.`,
+    `${writtenBy(source, "implement")} ${source === "mac" ? "The terminal there shows" : "Its log says"} what went wrong.`,
     describeBranch(branch, pushed),
-    describeRetry(source),
+    describeRetry(source, "implement"),
   ];
   return `${sections.join("\n\n")}\n`;
 }
@@ -93,9 +90,9 @@ export function describeUnsuccessfulRun(options: {
   const { report, branch, pushed, source, transcriptNote } = options;
   const sections = [
     `The factory run ended without a PR. Outcome: **${report.outcome}**`,
-    `${writtenBy(source)} ${transcriptNote}`,
+    `${writtenBy(source, "implement")} ${transcriptNote}`,
     describeBranch(branch, pushed),
-    describeRetry(source),
+    describeRetry(source, "implement"),
     describeDetails(report, source),
   ];
   return limitBody(`${sections.join("\n\n")}\n`);

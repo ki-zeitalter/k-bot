@@ -12,11 +12,9 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import {
-  findScanRefusals,
-  readKnownTickets,
-} from "./architecture-scan/known-tickets.ts";
-import { findAssetRefusals, namedAssets } from "./assets-line.ts";
+import { architectureScan } from "./architecture-scan/prepare-part.ts";
+import { namedAssets } from "./assets-line.ts";
+import { messageOf } from "./error-message.ts";
 import { readAssetSecrets, type AssetSecrets } from "./fal-key.ts";
 import { createGit } from "./git.ts";
 import { createAppToken } from "./github-app.ts";
@@ -35,8 +33,10 @@ import { branchOf, writeRun } from "./prepared-run.ts";
 import { describeBrokenRun } from "./report.ts";
 import { readAgentRun, runFiles, type Run, type RunKind } from "./run-files.ts";
 import { createRunLog, RUNS, type RunLog } from "./run-log.ts";
+import type { PreparePart } from "./run-kind.ts";
 import { runSource } from "./run-source.ts";
 import { findStateRefusals } from "./ticket-state.ts";
+import { ticketBuild } from "./ticket-build/prepare-part.ts";
 import { STAGE_LIMIT_MS } from "./time-limits.ts";
 import { readTrustedAuthors } from "./trusted-authors.ts";
 import {
@@ -48,6 +48,11 @@ import {
 
 /** Something the code owner has to know or solve; there is no point in a stack trace. */
 class Stop extends Error {}
+
+const PARTS: Record<RunKind, PreparePart> = {
+  implement: ticketBuild,
+  scan: architectureScan,
+};
 
 /** How the code owner approved the ticket. */
 type Start = { ticket: number; byLabel: boolean };
@@ -108,23 +113,6 @@ function stopIfRefused(refusals: string[]): void {
     );
 }
 
-/** Why the text cannot be built, and why it cannot be built now. */
-function findRefusals(text: TrustedText, obstacles: string[]): string[] {
-  const refusals = [
-    ...text.refusals,
-    ...findAssetRefusals(text.ticket),
-    ...obstacles,
-  ];
-  if (namedAssets(text.ticket).length > 0)
-    try {
-      readAssetSecrets();
-    } catch (error) {
-      // Not left waiting with its label: that would hold up all tickets after it.
-      refusals.push(error instanceof Error ? error.message : String(error));
-    }
-  return refusals;
-}
-
 async function readTicket(
   github: GitHub,
   number: number,
@@ -138,9 +126,12 @@ async function readTicket(
     findTime: () => Promise.resolve(now),
     name: "this run started",
     unapprovedChange: "while this run started",
-    acceptsFindings: true,
+    acceptsFindings: ticketBuild.acceptsFindings,
   });
-  const refusals = findRefusals(text, await findObstacles(github, number));
+  const refusals = await ticketBuild.findRefusals(github, {
+    text,
+    obstacles: await findObstacles(github, number),
+  });
   const renames = (await github.events(number)).filter(
     ({ type }) => type === "RenamedTitleEvent",
   );
@@ -329,6 +320,7 @@ async function prepareByConfirmation(ticket: number): Promise<Run> {
     text: shown.text,
     refusals: [],
     labels: [],
+    assets: ticketBuild.assetsOf(shown.text.ticket),
   });
 }
 
@@ -354,25 +346,28 @@ async function prepareByLabel(
   number: number,
   { label, kind, labels }: MacStart,
 ): Promise<Run> {
+  const part = PARTS[kind];
   const trusted = readTrustedAuthors();
   const ticket = await github.ticket(number);
   runLog?.setTitle(ticket.title);
   const approval = approvalByMacLabel(number, ticket, trusted, {
     name: label,
-    acceptsFindings: kind === "implement",
+    acceptsFindings: part.acceptsFindings,
   });
   const text = await readTrustedText(github, trusted, approval);
   const obstacles = await findObstacles(github, number, label);
-  const refusals =
-    // A scan makes no assets, whatever its ticket says.
-    kind === "scan"
-      ? [...text.refusals, ...obstacles, ...(await findScanRefusals(github))]
-      : findRefusals(text, obstacles);
-  const known =
-    kind === "scan" && refusals.length === 0
-      ? await readKnownTickets(github, trusted)
-      : undefined;
-  return writeRun({ kind, ticket: number, text, refusals, labels, known });
+  const refusals = await part.findRefusals(github, { text, obstacles });
+  return writeRun({
+    kind,
+    ticket: number,
+    text,
+    refusals,
+    labels,
+    assets: part.assetsOf(text.ticket),
+    ...(refusals.length === 0 && {
+      writeInput: await part.readInput(github, trusted),
+    }),
+  });
 }
 
 /** Remembers for which label the agent has started, so that no label can start it twice. */
@@ -400,11 +395,7 @@ async function publish(
     variables: {
       // Only to keep them out of everything that is published.
       ...secrets,
-      GITHUB_TOKEN: await createAppToken(
-        kind === "scan"
-          ? { issues: "write" }
-          : { contents: "write", issues: "write", pull_requests: "write" },
-      ),
+      GITHUB_TOKEN: await createAppToken(PARTS[kind].publishPermissions),
     },
   });
   if (isBlocked()) runLog?.end("blocked");
@@ -494,7 +485,7 @@ try {
   );
   await build(readStart());
 } catch (error) {
-  runLog?.add(error instanceof Error ? error.message : String(error));
+  runLog?.add(messageOf(error));
   // Unless it is already known better.
   runLog?.end(hasStarted ? "broke off" : "not started");
   if (!(error instanceof Stop)) throw error;

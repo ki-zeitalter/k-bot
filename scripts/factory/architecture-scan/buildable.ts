@@ -1,21 +1,21 @@
-// Whether the factory could build a finding. The code owner should never label one that a build then
-// refuses, so this asks the checks of a build itself.
+// Whether the factory could build a finding. The code owner should never label one that the run then
+// refuses, so this asks the checks of a run that builds a ticket itself.
 import { posix } from "node:path";
 import { hasAssetsLine } from "../assets-line.ts";
 import { findProtection } from "../refused-changes.ts";
 import { readVisibleTicket } from "../trusted-text.ts";
 import type { Finding } from "./result.ts";
 
-/** Why a build must not get this text, which is the ticket as it will be on GitHub; one full sentence. */
+/** Why no ticket can be built from this text, which is the ticket as it will be on GitHub; one full sentence. */
 export function findTextObstacle(ticket: {
   title: string;
   body: string;
 }): string | undefined {
   const { text, hidden } = readVisibleTicket(ticket.title, ticket.body);
   if (hidden)
-    return `A build would refuse its text, because a line of it ${hidden.reason}.`;
+    return `A run that builds it would refuse its text, because a line of it ${hidden.reason}.`;
   return hasAssetsLine(text)
-    ? "Its text has a line that starts with `Assets:`, which would let a build spend money."
+    ? "Its text has a line that starts with `Assets:`, which would let a run that builds it spend money."
     : undefined;
 }
 

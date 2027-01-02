@@ -81,7 +81,7 @@ Before the first such ticket, store the factory's fal.ai key [on the Mac](softwa
 An [Architecture Scan](../GLOSSARY.md) looks for places where the architecture of the game causes friction. It changes no code. It files up to three Architecture Findings as tickets, and you decide what becomes of them.
 
 1. **Create a ticket.** Its text can say what to focus on, such as "focus on large files". If you leave the text empty, the scan chooses its own focus. An instruction can only narrow the scan: it never looks at the factory or other scripts.
-2. **Apply the label `factory:scan-mac`.** Your Mac runs the scan with the Google subscription, never with the paid API, and there is no schedule. Builds and scans run one after the other, the oldest ticket first.
+2. **Apply the label `factory:scan-mac`.** Your Mac runs the scan with the Google subscription, never with the paid API, and there is no schedule. It works on one ticket after the other, the oldest first, whether it builds or scans.
 3. **Read the comment on the ticket.** It lists the new findings, and what was left out and why. The ticket is then closed.
 4. **Triage the findings.** Each is a ticket of its own with the labels `architecture-finding` and `needs-triage`, and says how strong the scan rates it: `Strong` or `Worth exploring`. To have one built, read it, edit it if you like, and apply `factory:implement-mac` or `factory:implement`, as for any other ticket. To reject one, [close it as "not planned"](#rejecting-a-finding).
 
@@ -109,8 +109,8 @@ If the agent could not start, for example because the quota was already used up,
 The factory leaves out some findings, whatever the agent says. They do not count towards the three, and the comment names each with the reason:
 
 - **Speculative ones**: those that the agent itself rates as `Speculative`
-- **Text that a build would refuse**, such as [diagrams or hidden text](#whose-text-the-agent-reads)
-- **A line `Assets:`**, because it would let a build spend money
+- **Text that a run would refuse**, such as [diagrams or hidden text](#whose-text-the-agent-reads)
+- **A line `Assets:`**, because it would let the run that builds it spend money
 - **One that came back, as the agent says, from a finding that was not done**, because a rejected or open one is never filed again
 
 If more than three others remain, the factory files the first three in the agent's order, and the comment names the rest.

@@ -1,10 +1,37 @@
-// What a run does, apart from how it runs. Every run goes through the same stages: agent-run.ts and
-// publish.ts have what all runs need, such as the container, the relays, the time limits, the transcript
-// and the search for credentials. A kind of run adds one part to each of the two: the building
-// of a ticket in `ticket-build/`, and the Architecture Scan in `architecture-scan/`.
+// What a run does, apart from how it runs. Every run goes through the same stages: build-ticket.ts,
+// agent-run.ts and publish.ts have what all runs need, such as the trust in the ticket's text, the
+// container, the relays, the time limits, the transcript and the search for credentials. A kind of run adds
+// one part to each of the three: the building of a ticket in `ticket-build/`, and the Architecture Scan in
+// `architecture-scan/`. On GitHub, prepare.ts needs no such part, because a run there only builds tickets.
+import type { GitHub } from "./github.ts";
 import type { Credential } from "./secrets.ts";
 import type { Outgoing, Sent } from "./outgoing.ts";
 import type { AgentRun, Run, Stopped } from "./run-files.ts";
+import type { TrustedAuthors } from "./trusted-authors.ts";
+import type { TrustedText } from "./trusted-text.ts";
+
+/** A kind's part of prepare on the code owner's Mac. */
+export type PreparePart = {
+  /** Whether the ticket may be an Architecture Finding. */
+  acceptsFindings: boolean;
+  /**
+   * All reasons to refuse the ticket, one full sentence each: those of its text, those of its state, which
+   * are the obstacles, and those that only this kind has.
+   */
+  findRefusals: (
+    github: GitHub,
+    ticket: { text: TrustedText; obstacles: string[] },
+  ) => Promise<string[]>;
+  /**
+   * Reads what the agent needs beside the ticket, and returns how to write it into the agent's folder. Is not
+   * called for a refused ticket.
+   */
+  readInput: (github: GitHub, trusted: TrustedAuthors) => Promise<() => void>;
+  /** The assets that the run may generate, by the text of its ticket. */
+  assetsOf: (ticket: string) => string[];
+  /** What the App's token for publish may do. */
+  publishPermissions: Record<string, "read" | "write">;
+};
 
 /** What the agent stage knows once the agent has ended and its container and relays have stopped. */
 export type AgentEnd = {
