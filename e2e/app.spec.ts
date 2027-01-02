@@ -1155,6 +1155,15 @@ test("normal build publishes all assets in assets/, downloads only those used by
     expect(emitted.some((file) => /landing.*\.mp3$/.test(file))).toBe(true);
     expect(emitted.some((file) => /station-hum.*\.mp3$/.test(file))).toBe(true);
     expect(emitted.some((file) => /door-sound.*\.mp3$/.test(file))).toBe(true);
+    expect(
+      emitted.some((file) => /floor-metal-plate.*\.webp$/.test(file)),
+    ).toBe(true);
+    expect(emitted.some((file) => /floor-carpet.*\.webp$/.test(file))).toBe(
+      true,
+    );
+    expect(emitted.some((file) => /floor-grating.*\.webp$/.test(file))).toBe(
+      true,
+    );
     expect(emitted.some((file) => /unused-crate.*\.glb$/.test(file))).toBe(
       true,
     );
@@ -1182,6 +1191,15 @@ test("normal build publishes all assets in assets/, downloads only those used by
     expect(requestedUrls.some((url) => /landing.*\.mp3$/.test(url))).toBe(true);
     expect(requestedUrls.some((url) => /station-hum.*\.mp3$/.test(url))).toBe(
       true,
+    );
+    expect(
+      requestedUrls.some((url) => /floor-metal-plate.*\.webp$/.test(url)),
+    ).toBe(true);
+    expect(requestedUrls.some((url) => url.includes("floor-carpet"))).toBe(
+      false,
+    );
+    expect(requestedUrls.some((url) => url.includes("floor-grating"))).toBe(
+      false,
     );
     expect(requestedUrls.some((url) => url.includes("unused-crate"))).toBe(
       false,
@@ -3393,4 +3411,403 @@ test("viewport resizing updates both drawing and toScreen accurately, including 
     expect(bulbRgb.r).toBeGreaterThan(bulbRgb.b + 100);
     expect(bulbRgb.r).toBeGreaterThan(bulbRgb.g + 70);
   }
+});
+
+const NEUTRAL_FLOOR_LIGHT = {
+  surroundings: { color: "#ffffff", strength: 1.4 },
+  main: {
+    direction: { x: 0, y: -1, z: 0 },
+    color: "#ffffff",
+    strength: 1.0,
+  },
+};
+
+function rgbWarmth(rgb: { r: number; g: number; b: number }): number {
+  return rgb.r - rgb.b;
+}
+
+function rgbLuma(rgb: { r: number; g: number; b: number }): number {
+  return (rgb.r + rgb.g + rgb.b) / 3;
+}
+
+test("shows all three Floor Types and 90-degree turned tiles at the right places, with nothing outside bounds", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+
+  const floorMission = makeCustomMission({
+    id: "88888888-8888-4888-8888-888888888881",
+    title: "Floor showcase",
+    bounds: { minX: -3, minZ: -3, maxX: 3, maxZ: 3 },
+    light: NEUTRAL_FLOOR_LIGHT,
+    floor: {
+      type: "metal-plate",
+      tiles: [
+        // Distinct 2x2 patches for carpet and grating to compare Floor Types cleanly.
+        { x: -2, z: -2, type: "carpet", rotation: 0 },
+        { x: -1, z: -2, type: "carpet", rotation: 0 },
+        { x: -2, z: -1, type: "carpet", rotation: 0 },
+        { x: -1, z: -1, type: "carpet", rotation: 0 },
+        { x: 1, z: -2, type: "grating", rotation: 0 },
+        { x: 2, z: -2, type: "grating", rotation: 0 },
+        { x: 1, z: -1, type: "grating", rotation: 0 },
+        { x: 2, z: -1, type: "grating", rotation: 0 },
+        // Four rotated metal-plate tiles (0 -> +Z, 90 -> +X, 180 -> -Z, 270 -> -X).
+        { x: -2, z: 1, type: "metal-plate", rotation: 0 },
+        { x: -1, z: 1, type: "metal-plate", rotation: 90 },
+        { x: 0, z: 1, type: "metal-plate", rotation: 180 },
+        { x: 1, z: 1, type: "metal-plate", rotation: 270 },
+        // Out-of-bounds tiles must never appear.
+        { x: -4, z: 0, type: "carpet", rotation: 0 },
+        { x: 3, z: 0, type: "carpet", rotation: 0 },
+      ],
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: 0,
+        visible: false,
+      },
+    ],
+  });
+
+  await openMission(page, "/?paused", { mission: floorMission });
+  const frame = await readCanvasPixels(page);
+
+  const sampleAt = async (x: number, z: number, radius = 8) => {
+    const point = await page.evaluate((pos) => window.testHook!.toScreen(pos), {
+      x,
+      y: 0,
+      z,
+    });
+    return averageRgbNear(frame, point, dpr, radius);
+  };
+
+  // Carpet is warm (R > B), metal-plate center is cool steel (B > R), grating is darker than metal-plate.
+  const carpetRgb = await sampleAt(-1.5, -1.5, 10);
+  const metalRgb = await sampleAt(0.5, -0.5, 10);
+  const gratingRgb = await sampleAt(1.5, -1.5, 10);
+  expect(carpetRgb.r).toBeGreaterThan(carpetRgb.b + 12);
+  expect(metalRgb.b).toBeGreaterThan(metalRgb.r + 4);
+  expect(rgbLuma(gratingRgb)).toBeLessThan(rgbLuma(metalRgb) - 18);
+
+  // Check each rotated metal-plate tile's rust-orange accent edge (0 -> +Z, 90 -> +X, 180 -> -Z, 270 -> -X).
+  const rotatedTiles: readonly {
+    readonly x: number;
+    readonly z: number;
+    readonly expectedEdge: "posZ" | "posX" | "negZ" | "negX";
+  }[] = [
+    { x: -2, z: 1, expectedEdge: "posZ" },
+    { x: -1, z: 1, expectedEdge: "posX" },
+    { x: 0, z: 1, expectedEdge: "negZ" },
+    { x: 1, z: 1, expectedEdge: "negX" },
+  ];
+  for (const tile of rotatedTiles) {
+    const cx = tile.x + 0.5;
+    const cz = tile.z + 0.5;
+    const edges = {
+      posZ: await sampleAt(cx, cz + 0.43, 3),
+      posX: await sampleAt(cx + 0.43, cz, 3),
+      negZ: await sampleAt(cx, cz - 0.43, 3),
+      negX: await sampleAt(cx - 0.43, cz, 3),
+    };
+    const expectedWarmth = rgbWarmth(edges[tile.expectedEdge]);
+    for (const [edgeName, rgb] of Object.entries(edges)) {
+      if (edgeName === tile.expectedEdge) continue;
+      expect(
+        expectedWarmth,
+        `tile (${tile.x}, ${tile.z}) ${tile.expectedEdge} should be warmer than ${edgeName}`,
+      ).toBeGreaterThan(rgbWarmth(rgb) + 15);
+    }
+  }
+
+  // Outside bounds shows only the dark background, even where out-of-bounds tiles were declared.
+  const outsideLeft = await sampleAt(-3.6, 0.5, 6);
+  const outsideRight = await sampleAt(3.6, 0.5, 6);
+  expect(outsideLeft.r).toBeLessThan(25);
+  expect(outsideLeft.g).toBeLessThan(30);
+  expect(outsideLeft.b).toBeLessThan(35);
+  expect(outsideRight.r).toBeLessThan(25);
+  expect(outsideRight.g).toBeLessThan(30);
+  expect(outsideRight.b).toBeLessThan(35);
+});
+
+test("falls back to the Mission basic Floor Type or metal plate when a Floor Type is missing, and logs it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 480 });
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+  // Missing Floor Type on a tile -> falls back to the basic Floor Type (carpet) and is logged.
+  const missingTileMission = makeCustomMission({
+    id: "88888888-8888-4888-8888-888888888882",
+    title: "Missing tile floor type",
+    bounds: { minX: -2, minZ: -2, maxX: 2, maxZ: 2 },
+    light: NEUTRAL_FLOOR_LIGHT,
+    floor: {
+      type: "carpet",
+      tiles: [{ x: 0, z: 0, type: "obsidian", rotation: 0 }],
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: 0,
+        visible: false,
+      },
+    ],
+  });
+  await openMission(page, "/?paused", { mission: missingTileMission });
+  const tileWarnings = await page.evaluate(() =>
+    window.testHook!.log.filter((entry) => entry.kind === "warning"),
+  );
+  expect(tileWarnings.some((entry) => entry.text.includes("obsidian"))).toBe(
+    true,
+  );
+  const carpetFrame = await readCanvasPixels(page);
+  const fallbackTilePoint = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 0.5, y: 0, z: 0.5 }),
+  );
+  const fallbackToCarpetRgb = averageRgbNear(
+    carpetFrame,
+    fallbackTilePoint,
+    dpr,
+    8,
+  );
+  expect(fallbackToCarpetRgb.r).toBeGreaterThan(fallbackToCarpetRgb.b + 12);
+
+  // Missing basic type -> falls back to metal-plate and logs both missing types.
+  const missingBaseMission = makeCustomMission({
+    id: "88888888-8888-4888-8888-888888888883",
+    title: "Missing basic floor type",
+    bounds: { minX: -2, minZ: -2, maxX: 2, maxZ: 2 },
+    light: NEUTRAL_FLOOR_LIGHT,
+    floor: {
+      type: "obsidian",
+      tiles: [{ x: 0, z: 0, type: "marble", rotation: 0 }],
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 0, y: 0, z: 0 },
+        rotation: 0,
+        visible: false,
+      },
+    ],
+  });
+  await page.evaluate(async (mission) => {
+    await window.testHook!.startMission(mission, { seed: 1 });
+  }, missingBaseMission);
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  const baseWarnings = await page.evaluate(() =>
+    window.testHook!.log.filter((entry) => entry.kind === "warning"),
+  );
+  expect(baseWarnings.some((entry) => entry.text.includes("obsidian"))).toBe(
+    true,
+  );
+  expect(baseWarnings.some((entry) => entry.text.includes("marble"))).toBe(
+    true,
+  );
+  const metalFrame = await readCanvasPixels(page);
+  const fallbackMetalPoint = await page.evaluate(() =>
+    window.testHook!.toScreen({ x: 0.5, y: 0, z: 0.4 }),
+  );
+  const fallbackToMetalRgb = averageRgbNear(
+    metalFrame,
+    fallbackMetalPoint,
+    dpr,
+    8,
+  );
+  expect(fallbackToMetalRgb.b).toBeGreaterThan(fallbackToMetalRgb.r + 4);
+});
+
+test("two Missions with different light and background sound differ, also when switching on one page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 480 });
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+
+  const crateDef = {
+    crate: {
+      name: "Crate",
+      parts: {
+        body: {
+          position: { x: 0, y: 0, z: 0 },
+          rotation: 0,
+          model: "supply-crate",
+          shapes: [],
+          blocks: false,
+          blocksView: false,
+          walkable: false,
+          routesLeadThrough: false,
+          floorType: null,
+          light: null,
+        },
+      },
+      builtIn: {},
+      properties: {},
+      actions: {},
+      code: [],
+    },
+  };
+  const sharedObjects = [
+    {
+      id: "android-1",
+      definition: "android",
+      position: { x: 0, y: 0, z: 0 },
+      rotation: 0,
+      visible: false,
+    },
+    {
+      id: "crate-1",
+      definition: "crate",
+      position: { x: 0, y: 0, z: 0 },
+      rotation: 0,
+    },
+  ];
+  const warmMission = makeCustomMission({
+    id: "88888888-8888-4888-8888-888888888884",
+    title: "Warm bay",
+    backgroundSound: "station-hum",
+    light: {
+      surroundings: { color: "#ff2200", strength: 0.45 },
+      main: {
+        // Light travels toward +X, so the crate casts its shadow onto +X.
+        direction: { x: 2, y: -1, z: 0 },
+        color: "#ff3300",
+        strength: 2.8,
+      },
+    },
+    definitions: crateDef,
+    objects: sharedObjects,
+  });
+  const coldMission = makeCustomMission({
+    id: "88888888-8888-4888-8888-888888888885",
+    title: "Cold bay",
+    backgroundSound: "siren",
+    light: {
+      surroundings: { color: "#1155ff", strength: 0.7 },
+      main: {
+        // Light travels toward -X, so the crate casts its shadow onto -X.
+        direction: { x: -2, y: -1, z: 0 },
+        color: "#3388ff",
+        strength: 2.2,
+      },
+    },
+    definitions: crateDef,
+    objects: sharedObjects,
+  });
+  const { light: _omittedLight, ...silentDefaultLightMission } =
+    makeCustomMission({
+      id: "88888888-8888-4888-8888-888888888886",
+      title: "Silent default night",
+      definitions: crateDef,
+      objects: sharedObjects,
+    });
+
+  await openMission(page, "/?paused", { mission: warmMission });
+  await page.evaluate(() => {
+    document.documentElement.dataset["pageMarker"] = "same-page";
+  });
+  // Unlock Web Audio with a user gesture so background sounds play.
+  await page.keyboard.press("ArrowRight");
+
+  expect(await activeSounds(page)).toEqual([
+    { name: "station-hum", loop: true },
+  ]);
+  const [litPoint, posXShadowPoint, negXShadowPoint] = await page.evaluate(
+    () => [
+      window.testHook!.toScreen({ x: 0.5, y: 0, z: 2.4 }),
+      window.testHook!.toScreen({ x: 1.4, y: 0, z: 0 }),
+      window.testHook!.toScreen({ x: -1.4, y: 0, z: 0 }),
+    ],
+  );
+  const warmFrame = await readCanvasPixels(page);
+  const warmRgb = averageRgbNear(warmFrame, litPoint, dpr);
+  expect(warmRgb.r).toBeGreaterThan(warmRgb.b + 35);
+  // Shadow falls on +X side when main light shines toward +X.
+  expect(
+    rgbLuma(averageRgbNear(warmFrame, posXShadowPoint, dpr, 8)),
+  ).toBeLessThan(
+    rgbLuma(averageRgbNear(warmFrame, negXShadowPoint, dpr, 8)) - 10,
+  );
+
+  // Switch on the same page to the cold Mission with opposite light direction and a different background sound.
+  await page.evaluate(async (mission) => {
+    await window.testHook!.startMission(mission, { seed: 2 });
+  }, coldMission);
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  expect(
+    await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
+  ).toBe("same-page");
+  expect(await activeSounds(page)).toEqual([{ name: "siren", loop: true }]);
+  const coldFrame = await readCanvasPixels(page);
+  const coldRgb = averageRgbNear(coldFrame, litPoint, dpr);
+  expect(coldRgb.b).toBeGreaterThan(coldRgb.r + 35);
+  // Shadow now falls on -X side when main light shines toward -X.
+  expect(
+    rgbLuma(averageRgbNear(coldFrame, negXShadowPoint, dpr, 8)),
+  ).toBeLessThan(
+    rgbLuma(averageRgbNear(coldFrame, posXShadowPoint, dpr, 8)) - 10,
+  );
+
+  // Switch on the same page to a Mission with no background sound and default night light.
+  await page.evaluate(async (mission) => {
+    await window.testHook!.startMission(mission, { seed: 3 });
+  }, silentDefaultLightMission);
+  await page.waitForFunction(() => window.testHook?.ready === true);
+  expect(
+    await page.evaluate(() => document.documentElement.dataset["pageMarker"]),
+  ).toBe("same-page");
+  expect(await activeSounds(page)).toEqual([]);
+  const defaultRgb = averageRgbNear(
+    await readCanvasPixels(page),
+    litPoint,
+    dpr,
+  );
+  // Default night look is muted blue-grey, far less saturated blue than the cold Mission.
+  expect(defaultRgb.b).toBeLessThan(coldRgb.b - 25);
+  expect(defaultRgb.b - defaultRgb.r).toBeLessThan(coldRgb.b - coldRgb.r - 30);
+});
+
+test("renders a 100 x 100 m floor cleanly in the browser", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 480 });
+  const dpr = await page.evaluate(() => window.devicePixelRatio);
+  const largeMission = makeCustomMission({
+    id: "88888888-8888-4888-8888-888888888887",
+    title: "Large deck",
+    bounds: { minX: 0, minZ: 0, maxX: 100, maxZ: 100 },
+    light: NEUTRAL_FLOOR_LIGHT,
+    floor: {
+      type: "metal-plate",
+      tiles: [
+        { x: 50, z: 50, type: "carpet", rotation: 0 },
+        { x: 51, z: 50, type: "grating", rotation: 90 },
+      ],
+    },
+    objects: [
+      {
+        id: "android-1",
+        definition: "android",
+        position: { x: 50, y: 0, z: 50 },
+        rotation: 0,
+        visible: false,
+      },
+    ],
+  });
+
+  await openMission(page, "/?paused", { mission: largeMission });
+  const frame = await readCanvasPixels(page);
+  const [carpetPoint, gratingPoint] = await page.evaluate(() => [
+    window.testHook!.toScreen({ x: 50.5, y: 0, z: 50.5 }),
+    window.testHook!.toScreen({ x: 51.5, y: 0, z: 50.5 }),
+  ]);
+  const carpetRgb = averageRgbNear(frame, carpetPoint, dpr, 8);
+  const gratingRgb = averageRgbNear(frame, gratingPoint, dpr, 8);
+  expect(carpetRgb.r).toBeGreaterThan(carpetRgb.b + 10);
+  expect(rgbLuma(gratingRgb)).toBeLessThan(rgbLuma(carpetRgb) - 10);
 });

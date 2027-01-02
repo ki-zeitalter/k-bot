@@ -10,6 +10,7 @@ import {
   PMREMGenerator,
   Scene,
   SpotLight,
+  Vector3,
   type BufferGeometry,
   type Light,
   type Material,
@@ -17,11 +18,27 @@ import {
   type WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import type { Bounds } from "../simulation/index.ts";
+import {
+  DEFAULT_MISSION_LIGHT,
+  type Bounds,
+  type MissionLight,
+  type Position,
+} from "../simulation/index.ts";
 import { disposeObjectGraph } from "./dispose.ts";
 
 /** Large enough that the camera never sees the end of the land around the viewer ground. */
 const LAND_SIZE = 140;
+
+const DEFAULT_GROUND_COLOR = 0x1a1410;
+const DEFAULT_ENVIRONMENT_INTENSITY = 0.16;
+
+function linearLuminance(color: Color): number {
+  return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+}
+
+const DEFAULT_SURROUNDINGS_LUMINANCE = linearLuminance(
+  new Color(DEFAULT_MISSION_LIGHT.surroundings.color),
+);
 
 const LAMP_HEIGHT = 4.2;
 const LAMP_PLACES = [
@@ -32,14 +49,123 @@ const LAMP_PLACES = [
 export interface NightSceneOptions {
   /** Whether to include the surrounding land and test lamps (used by the asset viewer). */
   readonly lamps?: boolean;
+  /** Whether to include the default flat grey ground plane (used by the asset viewer). */
+  readonly defaultFloor?: boolean;
+}
+
+export interface MissionLighting {
+  /** Updates the shadow frustum and light center for these Mission bounds. */
+  setGround(bounds: Bounds): void;
+  /** Applies a Mission's surroundings and main directional light. */
+  setLight(light: MissionLight): void;
+  /** Removes and disposes the lights added to the scene. */
+  dispose(): void;
 }
 
 export interface NightScene {
   readonly scene: Scene;
   /** Resizes and repositions the ground floor and shadow area to cover these Mission bounds. */
   setGround(bounds: Bounds): void;
+  /** Applies a Mission's surroundings and main directional light. */
+  setLight(light: MissionLight): void;
   /** Releases the PMREM environment target, lights, and scene geometries and materials. */
   dispose(): void;
+}
+
+function normalizeDirection(direction: Position): Vector3 {
+  const vec = new Vector3(direction.x, direction.y, direction.z);
+  if (vec.lengthSq() > 0) return vec.normalize();
+  const fallback = DEFAULT_MISSION_LIGHT.main.direction;
+  return new Vector3(fallback.x, fallback.y, fallback.z).normalize();
+}
+
+/** Owns the surroundings hemisphere light and main directional shadow-casting light on `scene`. */
+export function createMissionLighting(scene: Scene): MissionLighting {
+  const hemisphere = new HemisphereLight(
+    DEFAULT_MISSION_LIGHT.surroundings.color,
+    DEFAULT_GROUND_COLOR,
+    DEFAULT_MISSION_LIGHT.surroundings.strength,
+  );
+  const mainLight = createMainLight();
+  scene.environmentIntensity = DEFAULT_ENVIRONMENT_INTENSITY;
+  scene.add(hemisphere, mainLight, mainLight.target);
+
+  let currentBounds: Bounds = { minX: -10, minZ: -10, maxX: 10, maxZ: 10 };
+  let currentLight: MissionLight = DEFAULT_MISSION_LIGHT;
+  let disposed = false;
+
+  function updateDirectionalTransform(): void {
+    const width = currentBounds.maxX - currentBounds.minX;
+    const depth = currentBounds.maxZ - currentBounds.minZ;
+    const centerX = (currentBounds.minX + currentBounds.maxX) / 2;
+    const centerZ = (currentBounds.minZ + currentBounds.maxZ) / 2;
+    const shadowExtent = Math.max(18, Math.hypot(width / 2, depth / 2) + 4);
+    const dir = normalizeDirection(currentLight.main.direction);
+    const lightDistance = Math.max(24, shadowExtent * 1.5);
+
+    mainLight.position.set(
+      centerX - dir.x * lightDistance,
+      -dir.y * lightDistance,
+      centerZ - dir.z * lightDistance,
+    );
+    mainLight.target.position.set(centerX, 0, centerZ);
+    mainLight.target.updateMatrixWorld();
+    Object.assign(mainLight.shadow.camera, {
+      left: -shadowExtent,
+      right: shadowExtent,
+      top: shadowExtent,
+      bottom: -shadowExtent,
+      near: 1,
+      far: lightDistance + shadowExtent * 2 + 30,
+    });
+    mainLight.shadow.camera.updateProjectionMatrix();
+  }
+
+  return {
+    setGround(bounds) {
+      if (disposed) return;
+      currentBounds = bounds;
+      updateDirectionalTransform();
+    },
+    setLight(light) {
+      if (disposed) return;
+      currentLight = light;
+      hemisphere.color.set(light.surroundings.color);
+      if (
+        light.surroundings.color.toLowerCase() ===
+        DEFAULT_MISSION_LIGHT.surroundings.color
+      ) {
+        hemisphere.groundColor.setHex(DEFAULT_GROUND_COLOR);
+      } else {
+        hemisphere.groundColor.copy(hemisphere.color).multiplyScalar(0.3);
+      }
+      hemisphere.intensity = light.surroundings.strength;
+
+      const colorFactor =
+        DEFAULT_SURROUNDINGS_LUMINANCE > 0
+          ? linearLuminance(hemisphere.color) / DEFAULT_SURROUNDINGS_LUMINANCE
+          : 1;
+      const strengthFactor =
+        light.surroundings.strength /
+        DEFAULT_MISSION_LIGHT.surroundings.strength;
+      scene.environmentIntensity =
+        DEFAULT_ENVIRONMENT_INTENSITY *
+        Math.min(2, strengthFactor * colorFactor);
+
+      mainLight.color.set(light.main.color);
+      mainLight.intensity = light.main.strength;
+      updateDirectionalTransform();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      hemisphere.dispose();
+      mainLight.dispose();
+      hemisphere.removeFromParent();
+      mainLight.removeFromParent();
+      mainLight.target.removeFromParent();
+    },
+  };
 }
 
 /** The ground at night: cold, weak light from the sky, optionally with warm pools of light under two lamps. */
@@ -48,7 +174,7 @@ export function createNightScene(
   groundSize: number,
   options: NightSceneOptions = {},
 ): NightScene {
-  const { lamps = true } = options;
+  const { lamps = true, defaultFloor = true } = options;
   const scene = new Scene();
   scene.background = new Color(0x0b1016);
 
@@ -57,21 +183,24 @@ export function createNightScene(
   const roomEnvironment = new RoomEnvironment();
   const environmentTarget = environments.fromScene(roomEnvironment, 0.04);
   scene.environment = environmentTarget.texture;
-  scene.environmentIntensity = 0.16;
   roomEnvironment.dispose();
   environments.dispose();
 
-  const hemisphere = new HemisphereLight(0x5f7f9f, 0x1a1410, 0.5);
-  const moon = createMoon();
-  const floor = createFloor(groundSize, groundSize, 0, {
-    color: 0x5a5d60,
-    roughness: 0.75,
-    metalness: 0.2,
-  });
+  const lighting = createMissionLighting(scene);
+  const ownedObjects: Object3D[] = [];
+  const ownedLights: Light[] = [];
 
-  const ownedObjects: Object3D[] = [hemisphere, moon, moon.target, floor];
-  const ownedLights: Light[] = [hemisphere, moon];
-  scene.add(hemisphere, moon, moon.target, floor);
+  const floor = defaultFloor
+    ? createFloor(groundSize, groundSize, 0, {
+        color: 0x5a5d60,
+        roughness: 0.75,
+        metalness: 0.2,
+      })
+    : undefined;
+  if (floor) {
+    scene.add(floor);
+    ownedObjects.push(floor);
+  }
 
   if (lamps) {
     const land = createFloor(LAND_SIZE, LAND_SIZE, -0.06, {
@@ -93,34 +222,28 @@ export function createNightScene(
     scene,
     setGround(bounds) {
       if (disposed) return;
-      const width = bounds.maxX - bounds.minX;
-      const depth = bounds.maxZ - bounds.minZ;
-      const centerX = (bounds.minX + bounds.maxX) / 2;
-      const centerZ = (bounds.minZ + bounds.maxZ) / 2;
+      if (floor) {
+        const width = bounds.maxX - bounds.minX;
+        const depth = bounds.maxZ - bounds.minZ;
+        const centerX = (bounds.minX + bounds.maxX) / 2;
+        const centerZ = (bounds.minZ + bounds.maxZ) / 2;
 
-      floor.geometry.dispose();
-      floor.geometry = new PlaneGeometry(width, depth);
-      floor.position.set(centerX, 0, centerZ);
-
-      const shadowExtent = Math.max(18, width / 2 + 4, depth / 2 + 4);
-      moon.position.set(centerX - 12, 20, centerZ + 6);
-      moon.target.position.set(centerX, 0, centerZ);
-      moon.target.updateMatrixWorld();
-      Object.assign(moon.shadow.camera, {
-        left: -shadowExtent,
-        right: shadowExtent,
-        top: shadowExtent,
-        bottom: -shadowExtent,
-        near: 1,
-        far: shadowExtent * 4 + 30,
-      });
-      moon.shadow.camera.updateProjectionMatrix();
+        floor.geometry.dispose();
+        floor.geometry = new PlaneGeometry(width, depth);
+        floor.position.set(centerX, 0, centerZ);
+      }
+      lighting.setGround(bounds);
+    },
+    setLight(light) {
+      if (disposed) return;
+      lighting.setLight(light);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       scene.environment = null;
       environmentTarget.dispose();
+      lighting.dispose();
       disposeObjectGraph(ownedObjects);
       for (const light of ownedLights) {
         light.dispose();
@@ -132,15 +255,19 @@ export function createNightScene(
   };
 }
 
-function createMoon(): DirectionalLight {
-  const moon = new DirectionalLight(0x8fb4e0, 0.9);
-  moon.position.set(-12, 20, 6);
-  moon.castShadow = true;
-  moon.shadow.mapSize.set(2048, 2048);
-  moon.shadow.bias = -0.0005;
-  moon.shadow.normalBias = 0.03;
+function createMainLight(): DirectionalLight {
+  const mainLight = new DirectionalLight(
+    DEFAULT_MISSION_LIGHT.main.color,
+    DEFAULT_MISSION_LIGHT.main.strength,
+  );
+  const { direction } = DEFAULT_MISSION_LIGHT.main;
+  mainLight.position.set(-direction.x, -direction.y, -direction.z);
+  mainLight.castShadow = true;
+  mainLight.shadow.mapSize.set(2048, 2048);
+  mainLight.shadow.bias = -0.0005;
+  mainLight.shadow.normalBias = 0.03;
   // The area with shadows, which covers the whole ground.
-  Object.assign(moon.shadow.camera, {
+  Object.assign(mainLight.shadow.camera, {
     left: -18,
     right: 18,
     top: 18,
@@ -148,7 +275,7 @@ function createMoon(): DirectionalLight {
     near: 1,
     far: 70,
   });
-  return moon;
+  return mainLight;
 }
 
 function createFloor(

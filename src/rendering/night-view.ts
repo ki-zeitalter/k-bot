@@ -13,7 +13,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import type { Bounds } from "../simulation/index.ts";
+import type { Bounds, MissionLight } from "../simulation/index.ts";
 import { createNightScene, type NightSceneOptions } from "./night-scene.ts";
 
 /** Default ground size for the asset viewer. */
@@ -25,6 +25,8 @@ export interface NightView {
   readonly scene: Scene;
   /** Fits the ground floor to a Mission's bounds. */
   setGround(bounds: Bounds): void;
+  /** Applies a Mission's surroundings and main directional light. */
+  setLight(light: MissionLight): void;
   /** In CSS pixels. Set `updateStyle` to false when CSS controls the canvas element size. */
   setSize(width: number, height: number, updateStyle?: boolean): void;
   draw(camera: Camera): void;
@@ -67,6 +69,10 @@ export function createNightView(
     setGround(bounds) {
       if (disposed) return;
       nightScene.setGround(bounds);
+    },
+    setLight(light) {
+      if (disposed) return;
+      nightScene.setLight(light);
     },
     setSize(width, height, updateStyle = true) {
       if (disposed) return;

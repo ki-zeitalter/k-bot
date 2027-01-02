@@ -2,11 +2,14 @@ import { Document, NodeIO } from "@gltf-transform/core";
 import {
   BoxGeometry,
   BufferGeometry,
+  ClampToEdgeWrapping,
   Material,
   Mesh,
   MeshStandardMaterial,
   SkinnedMesh,
+  SRGBColorSpace,
   Texture,
+  TextureLoader,
 } from "three";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AssetEntry } from "../src/asset-catalog/types.ts";
@@ -14,6 +17,7 @@ import {
   createPlaceholderBox,
   disposeObjectGraph,
   loadMissionModels,
+  loadMissionTextures,
   loadModel,
 } from "../src/rendering/assets.ts";
 
@@ -274,4 +278,89 @@ test("disposeObjectGraph frees placeholder BoxGeometry and MeshStandardMaterial 
   });
   disposeObjectGraph(unbound);
   expect(unboundGeometryDisposed).toBe(1);
+});
+
+test("loadMissionTextures omits missing and non-image textures while logging errors", async () => {
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const catalog = new Map<string, AssetEntry>([
+    [
+      "landing",
+      {
+        name: "landing",
+        kind: "sound",
+        url: "https://assets.invalid/landing.mp3",
+      },
+    ],
+  ]);
+
+  const result = await loadMissionTextures(
+    ["no-such-texture", "landing", "no-such-texture"],
+    catalog,
+  );
+
+  expect(result.textures.size).toBe(0);
+  expect(result.log).toHaveLength(2);
+  expect(result.log.every((entry) => entry.kind === "error")).toBe(true);
+  expect(
+    result.log.some((entry) => entry.text.includes("no-such-texture")),
+  ).toBe(true);
+  expect(result.log.some((entry) => entry.text.includes("landing"))).toBe(true);
+  expect(consoleError).toHaveBeenCalledTimes(2);
+  result.dispose();
+});
+
+test("loadMissionTextures configures loaded textures, handles load failures, and disposes once", async () => {
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const loadedTexture = new Texture();
+  let disposeCount = 0;
+  loadedTexture.addEventListener("dispose", () => {
+    disposeCount += 1;
+  });
+
+  vi.spyOn(TextureLoader.prototype, "loadAsync").mockImplementation(
+    async (url) => {
+      if (url.includes("broken")) throw new Error("decode failed");
+      return loadedTexture;
+    },
+  );
+
+  const catalog = new Map<string, AssetEntry>([
+    [
+      "floor-metal-plate",
+      {
+        name: "floor-metal-plate",
+        kind: "image",
+        url: "https://assets.invalid/floor-metal-plate.webp",
+      },
+    ],
+    [
+      "broken-floor",
+      {
+        name: "broken-floor",
+        kind: "image",
+        url: "https://assets.invalid/broken-floor.webp",
+      },
+    ],
+  ]);
+
+  const result = await loadMissionTextures(
+    ["floor-metal-plate", "broken-floor"],
+    catalog,
+  );
+
+  expect(result.textures.size).toBe(1);
+  const texture = result.textures.get("floor-metal-plate");
+  expect(texture).toBe(loadedTexture);
+  expect(texture?.colorSpace).toBe(SRGBColorSpace);
+  expect(texture?.wrapS).toBe(ClampToEdgeWrapping);
+  expect(texture?.wrapT).toBe(ClampToEdgeWrapping);
+  expect(texture?.anisotropy).toBe(4);
+  expect(result.log).toHaveLength(1);
+  expect(result.log[0]?.kind).toBe("error");
+  expect(result.log[0]?.text).toContain("broken-floor");
+  expect(consoleError).toHaveBeenCalledTimes(1);
+
+  result.dispose();
+  result.dispose();
+  expect(disposeCount).toBe(1);
 });

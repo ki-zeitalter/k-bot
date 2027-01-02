@@ -3,6 +3,8 @@ import {
   createStepClock,
   type LogEntry,
   type Mission,
+  type MissionFloor,
+  type MissionLight,
   type MissionOutcome,
   type Position,
   type SimulationEvent,
@@ -15,7 +17,11 @@ import type { MissionRunner } from "./index.ts";
 /** Stops catching up steps for this frame on a very slow PC so the browser can draw a frame. */
 export const MAX_FRAME_STEP_MS = 100;
 
-export interface LoadedMission<TModel = unknown, TSound = unknown> {
+export interface LoadedMission<
+  TModel = unknown,
+  TSound = unknown,
+  TTexture = unknown,
+> {
   readonly mission: Mission;
   /** Warnings from opening or reading the Mission that have not been logged to the console yet. */
   readonly warnings?: readonly LogEntry[];
@@ -27,11 +33,22 @@ export interface LoadedMission<TModel = unknown, TSound = unknown> {
   readonly loadLog?: readonly LogEntry[];
   readonly models: ReadonlyMap<string, TModel>;
   readonly sounds: ReadonlyMap<string, TSound>;
+  readonly textures?: ReadonlyMap<string, TTexture>;
   readonly failedSounds?: ReadonlySet<string>;
 }
 
-export interface PlaybackRendering<TModel = unknown> {
-  mount(state: SimulationState, models: ReadonlyMap<string, TModel>): void;
+export interface PlaybackRenderingMountOptions<TTexture = unknown> {
+  readonly floor: MissionFloor;
+  readonly light: MissionLight;
+  readonly textures?: ReadonlyMap<string, TTexture>;
+}
+
+export interface PlaybackRendering<TModel = unknown, TTexture = unknown> {
+  mount(
+    state: SimulationState,
+    models: ReadonlyMap<string, TModel>,
+    options?: PlaybackRenderingMountOptions<TTexture>,
+  ): void;
   unmount(): void;
   draw(
     state: SimulationState,
@@ -79,9 +96,13 @@ export interface StartPlaybackOptions {
   readonly seed?: number;
 }
 
-export interface PlaybackSessionOptions<TModel = unknown, TSound = unknown> {
+export interface PlaybackSessionOptions<
+  TModel = unknown,
+  TSound = unknown,
+  TTexture = unknown,
+> {
   readonly runner: MissionRunner;
-  readonly createRendering: () => PlaybackRendering<TModel>;
+  readonly createRendering: () => PlaybackRendering<TModel, TTexture>;
   readonly createSound: () => PlaybackSound<TSound>;
   readonly createInput: (onToggleMute: () => void) => PlaybackInput;
   readonly scheduler: FrameScheduler;
@@ -94,7 +115,11 @@ export interface PlaybackSessionOptions<TModel = unknown, TSound = unknown> {
  * Rendering and Sound mount/unmount lifecycle, KeyboardInput enablement, mistake logging,
  * pause/advance, restart, and outcome transitions.
  */
-export interface PlaybackSession<TModel = unknown, TSound = unknown> {
+export interface PlaybackSession<
+  TModel = unknown,
+  TSound = unknown,
+  TTexture = unknown,
+> {
   /** True while a Mission run is active and no newer start or restart is pending. */
   readonly ready: boolean;
   readonly state: SimulationState | null;
@@ -105,7 +130,7 @@ export interface PlaybackSession<TModel = unknown, TSound = unknown> {
   readonly activeSounds: readonly StartedSound[];
   readonly clip: string | null;
   start(
-    loaded: LoadedMission<TModel, TSound>,
+    loaded: LoadedMission<TModel, TSound, TTexture>,
     options?: StartPlaybackOptions,
   ): Promise<boolean>;
   restart(): Promise<boolean>;
@@ -133,9 +158,13 @@ function formatMistake(entry: LogEntry): string {
   return where ? `Object Code error (${where}): ${entry.text}` : entry.text;
 }
 
-export function createPlaybackSession<TModel = unknown, TSound = unknown>(
-  options: PlaybackSessionOptions<TModel, TSound>,
-): PlaybackSession<TModel, TSound> {
+export function createPlaybackSession<
+  TModel = unknown,
+  TSound = unknown,
+  TTexture = unknown,
+>(
+  options: PlaybackSessionOptions<TModel, TSound, TTexture>,
+): PlaybackSession<TModel, TSound, TTexture> {
   const {
     runner,
     createRendering,
@@ -148,8 +177,8 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
 
   const clock = createStepClock();
   const sound = createSound();
-  let rendering: PlaybackRendering<TModel> | undefined;
-  let activeMission: LoadedMission<TModel, TSound> | undefined;
+  let rendering: PlaybackRendering<TModel, TTexture> | undefined;
+  let activeMission: LoadedMission<TModel, TSound, TTexture> | undefined;
   let sessionToken = 0;
   let startedToken = 0;
   let frameId: number | undefined;
@@ -256,7 +285,7 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
   }
 
   async function beginRun(
-    loaded: LoadedMission<TModel, TSound>,
+    loaded: LoadedMission<TModel, TSound, TTexture>,
     seed: number | undefined,
   ): Promise<boolean> {
     const token = ++sessionToken;
@@ -287,7 +316,11 @@ export function createPlaybackSession<TModel = unknown, TSound = unknown>(
     logMistakes(runner.log.slice(initialLog.length));
 
     rendering ??= createRendering();
-    rendering.mount(runner.state, loaded.models);
+    rendering.mount(runner.state, loaded.models, {
+      floor: loaded.mission.floor,
+      light: loaded.mission.light,
+      ...(loaded.textures !== undefined ? { textures: loaded.textures } : {}),
+    });
 
     sound.mount({
       sounds: loaded.sounds,

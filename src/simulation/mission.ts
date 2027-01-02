@@ -41,6 +41,16 @@ export interface MissionLight {
   readonly main: MainLightSpec;
 }
 
+/** Today's night look, used as the default Mission light. */
+export const DEFAULT_MISSION_LIGHT: MissionLight = {
+  surroundings: { color: "#5f7f9f", strength: 0.5 },
+  main: {
+    direction: { x: 12, y: -20, z: -6 },
+    color: "#8fb4e0",
+    strength: 0.9,
+  },
+};
+
 export type TileRotation = 0 | 90 | 180 | 270;
 
 export interface FloorTile {
@@ -55,12 +65,84 @@ export interface MissionFloor {
   readonly tiles: readonly FloorTile[];
 }
 
+export interface FloorType {
+  readonly id: string;
+  readonly name: string;
+  /** Texture Asset name in `assets/`. */
+  readonly texture: string;
+  /** Sound Asset names for footsteps on this Floor Type (used by later specs). */
+  readonly stepSounds: readonly string[];
+  /** Multiplier for how far footsteps carry on this Floor Type (used by later specs). */
+  readonly stepCarry: number;
+}
+
+export const DEFAULT_FLOOR_TYPE_ID = "metal-plate";
+
 /** Floor Types built into the game. */
-export const KNOWN_FLOOR_TYPES: ReadonlySet<string> = new Set([
-  "metal-plate",
-  "carpet",
-  "grating",
-]);
+export const FLOOR_TYPES: readonly FloorType[] = [
+  {
+    id: "metal-plate",
+    name: "Metal plate",
+    texture: "floor-metal-plate",
+    stepSounds: [],
+    stepCarry: 1,
+  },
+  {
+    id: "carpet",
+    name: "Carpet",
+    texture: "floor-carpet",
+    stepSounds: [],
+    stepCarry: 0.35,
+  },
+  {
+    id: "grating",
+    name: "Grating",
+    texture: "floor-grating",
+    stepSounds: [],
+    stepCarry: 1.6,
+  },
+];
+
+const FLOOR_TYPES_BY_ID: ReadonlyMap<string, FloorType> = new Map(
+  FLOOR_TYPES.map((type) => [type.id, type]),
+);
+
+const DEFAULT_FLOOR_TYPE: FloorType = FLOOR_TYPES[0]!;
+
+/** Ids of Floor Types built into the game. */
+export const KNOWN_FLOOR_TYPES: ReadonlySet<string> = new Set(
+  FLOOR_TYPES.map((type) => type.id),
+);
+
+/** Returns whether an integer floor tile `(x, z)` lies within `[minX, maxX) x [minZ, maxZ)`. */
+export function isTileInBounds(
+  tile: Pick<FloorTile, "x" | "z">,
+  bounds: Bounds,
+): boolean {
+  return (
+    tile.x >= bounds.minX &&
+    tile.x < bounds.maxX &&
+    tile.z >= bounds.minZ &&
+    tile.z < bounds.maxZ
+  );
+}
+
+/**
+ * Resolves a Floor Type id to a built-in Floor Type: falls back to `fallbackTypeId` (the basic
+ * Floor Type of the Mission) if known, or to `metal-plate` otherwise.
+ */
+export function resolveFloorType(
+  typeId: string,
+  fallbackTypeId?: string,
+): FloorType {
+  return (
+    FLOOR_TYPES_BY_ID.get(typeId) ??
+    (fallbackTypeId !== undefined
+      ? FLOOR_TYPES_BY_ID.get(fallbackTypeId)
+      : undefined) ??
+    DEFAULT_FLOOR_TYPE
+  );
+}
 
 export interface DefinitionOrigin {
   readonly name: string;

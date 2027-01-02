@@ -29,6 +29,30 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Licence: CC BY-NC-SA 4.0
 - Folder: `assets/door-sound`
 
+## Carpet floor
+
+- Kind: texture
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/floor-carpet`
+
+## Grating floor
+
+- Kind: texture
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/floor-grating`
+
+## Metal plate floor
+
+- Kind: texture
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/floor-metal-plate`
+
 ## Landing
 
 - Kind: sound

@@ -1,3 +1,4 @@
+import type { Texture } from "three";
 import { assetCatalog } from "../asset-catalog/index.ts";
 import { createKeyboardInput } from "../input/index.ts";
 import { loadBrowserQuickJsWasm } from "../object-code/browser-wasm.ts";
@@ -16,9 +17,17 @@ import {
   type PlaybackSound,
 } from "./playback.ts";
 
-export type LoadedBrowserMission = LoadedMission<LoadedModel, AudioBuffer>;
+export type LoadedBrowserMission = LoadedMission<
+  LoadedModel,
+  AudioBuffer,
+  Texture
+>;
 
-export type BrowserPlaybackSession = PlaybackSession<LoadedModel, AudioBuffer>;
+export type BrowserPlaybackSession = PlaybackSession<
+  LoadedModel,
+  AudioBuffer,
+  Texture
+>;
 
 interface SharedBrowserPlaybackOptions {
   readonly runner?: MissionRunner;
@@ -33,11 +42,14 @@ export type BrowserPlaybackSessionOptions = SharedBrowserPlaybackOptions &
   (
     | {
         readonly canvas: HTMLCanvasElement;
-        readonly createRendering?: () => PlaybackRendering<LoadedModel>;
+        readonly createRendering?: () => PlaybackRendering<
+          LoadedModel,
+          Texture
+        >;
       }
     | {
         readonly canvas?: HTMLCanvasElement;
-        readonly createRendering: () => PlaybackRendering<LoadedModel>;
+        readonly createRendering: () => PlaybackRendering<LoadedModel, Texture>;
       }
   );
 
@@ -54,7 +66,7 @@ const browserFrameScheduler: FrameScheduler = {
 export function createBrowserPlaybackSession(
   options: BrowserPlaybackSessionOptions,
 ): BrowserPlaybackSession {
-  return createPlaybackSession<LoadedModel, AudioBuffer>({
+  return createPlaybackSession<LoadedModel, AudioBuffer, Texture>({
     runner:
       options.runner ?? createMissionRunner({ wasm: loadBrowserQuickJsWasm }),
     createRendering:
