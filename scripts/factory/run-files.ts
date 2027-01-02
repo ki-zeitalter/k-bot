@@ -32,7 +32,10 @@ export type FailedCheck = {
     | "not run because of the time limit";
 };
 
-/** From the agent stage, for publish. */
+/** Why the agent did not finish, whatever the run was for. */
+export type Stopped = { outcome: "limit reached" | "error"; reason: string };
+
+/** From the agent stage, for publish: how the building of a ticket went. */
 export type AgentRun =
   | {
       outcome: "done";

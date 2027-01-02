@@ -1,12 +1,10 @@
-// What publish does for which outcome: the table under "Publish" in the factory's spec, issue #24.
+// What publish does for which outcome of building a ticket: the table under "Publish" in the factory's
+// spec, issue #24. Its first row, a credential that was found, is the same for every run: see publish.ts.
 import type { DoneResult } from "./result.ts";
 import type { RefusedChange } from "./refused-changes.ts";
 import type { AgentRun } from "./run-files.ts";
-import type { Credential } from "./secrets.ts";
 
 export type Situation = {
-  /** The credentials that are in the commits or in text or files to be published. */
-  found: Credential[];
   agentRun: AgentRun;
   /** Whether the agent left commits that can be pushed. */
   hasCommits: boolean;
@@ -26,8 +24,6 @@ export type Decision = {
   pullRequest?: DoneResult;
   /** How many sub-agents the transcript of that work shows, if that is known. */
   subAgents?: number | undefined;
-  /** The run ends without a trace of the agent's work: no push, no attachment, no text of it. */
-  blocked?: true;
   /** What to explain on the ticket, if anything. */
   report?: Report;
   /** Whether the commits are attached to the Actions run, which makes them public. */
@@ -36,8 +32,7 @@ export type Decision = {
 
 /** The first matching row applies, so rows that prevent a push belong at the top. */
 export function decide(situation: Situation): Decision {
-  const { found, agentRun, hasCommits, refusedChanges } = situation;
-  if (found.length > 0) return { push: false, blocked: true };
+  const { agentRun, hasCommits, refusedChanges } = situation;
   if (refusedChanges.length > 0)
     return {
       push: false,

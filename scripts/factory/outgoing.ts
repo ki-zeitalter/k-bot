@@ -13,8 +13,11 @@ import { findCredentials, type Credential } from "./secrets.ts";
 export type Attachment = { name: string; content: string | Buffer };
 
 export type Outgoing = {
-  /** Whether the ticket's branch is pushed. Its commits are searched by themselves. */
-  push: boolean;
+  /**
+   * The clone from which the ticket's branch is pushed; missing if nothing is. Its commits are searched
+   * by themselves.
+   */
+  pushFrom?: Git;
   pullRequest?: { title: string; body: string };
   /** For the ticket. */
   comment?: string;
@@ -22,7 +25,7 @@ export type Outgoing = {
 };
 
 export function findCredentialsInOutgoing(outgoing: Outgoing): Credential[] {
-  const { attachments, ...texts } = outgoing;
+  const { attachments, pushFrom: _, ...texts } = outgoing;
   return [
     JSON.stringify(texts),
     ...attachments.flatMap(({ name, content }) => [name, content]),
@@ -42,15 +45,10 @@ export class SendingFailed extends Error {
 /** Throws `SendingFailed` if GitHub does not accept something. */
 export async function send(
   outgoing: Outgoing,
-  target: {
-    git: Git;
-    github: GitHub;
-    run: Run;
-  },
+  { github, run }: { github: GitHub; run: Run },
 ): Promise<void> {
-  const { push, pullRequest, comment, attachments } = outgoing;
-  const { git, github } = target;
-  const { branch, ticket } = target.run;
+  const { pushFrom, pullRequest, comment, attachments } = outgoing;
+  const { branch, ticket } = run;
 
   const folder = runFiles().attachments;
   // Nothing that an earlier stage may have put here gets out.
@@ -61,9 +59,9 @@ export async function send(
 
   let pushed = false;
   try {
-    if (push) {
+    if (pushFrom) {
       // Replaces the branch of an earlier run.
-      git("push", "--quiet", "--force", "origin", `refs/heads/${branch}`);
+      pushFrom("push", "--quiet", "--force", "origin", `refs/heads/${branch}`);
       pushed = true;
     }
     if (pullRequest) {
