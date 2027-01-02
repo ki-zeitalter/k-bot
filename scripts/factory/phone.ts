@@ -3,13 +3,29 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { messageOf } from "./error-message.ts";
 import { createMemory } from "./memory.ts";
-import { MAX_TEXT, readBot, sendText, TelegramError } from "./telegram.ts";
+import { readBot, sendText, TelegramError } from "./telegram.ts";
 
-type Message = { text: string; failedTries: number };
+type Message = {
+  text: string;
+  failedTries: number;
+  /** Not to be sent before this time. */
+  notBefore: number;
+};
 
 const MAX_TRIES = 5;
+/** Messages say in one or two lines what happened. Telegram would accept 4096. */
+const MAX_LENGTH = 500;
 
 export type Phone = ReturnType<typeof createPhone>;
+
+/** One line, because some errors have a whole page. */
+function shorten(text: string): string {
+  const line = text.replaceAll(/\s+/g, " ").trim();
+  // The cut may split a character such as an emoji.
+  return line.length > MAX_LENGTH
+    ? `${line.slice(0, MAX_LENGTH).toWellFormed()}…`
+    : line;
+}
 
 /** Also sends what was left when the service last ended. */
 export function createPhone(options: {
@@ -22,27 +38,22 @@ export function createPhone(options: {
   const stopping = new AbortController();
   let sending: Promise<void> | undefined;
 
-  /** Returns how long to wait before the next try. */
-  async function trySending(message: Message): Promise<number> {
-    const giveUp = (reason: string) => {
-      options.log(
-        `A message to the phone was not sent. ${reason} It was: ${message.text}`,
-      );
-      messages.shift();
-      return 0;
-    };
-    // Each time, because the code owner may have changed it.
-    const bot = readBot();
-    if (!bot) return giveUp("There is no bot in the keychain.");
+  /** Returns whether the message is done with: sent, or not to be tried again. */
+  async function trySending(message: Message): Promise<boolean> {
     try {
-      await sendText(bot, message.text);
-      messages.shift();
-      return 0;
+      // Each time, because the code owner may have changed it.
+      const bot = readBot();
+      if (bot) await sendText(bot, message.text);
+      return true;
     } catch (error) {
       message.failedTries++;
-      if (message.failedTries >= MAX_TRIES) return giveUp(messageOf(error));
       const asked = error instanceof TelegramError ? error.retryAfterMs : 0;
-      return Math.max(options.retryMs, asked);
+      message.notBefore = Date.now() + Math.max(options.retryMs, asked);
+      if (message.failedTries < MAX_TRIES) return false;
+      options.log(
+        `A message to the phone was not sent. ${messageOf(error)} It was: ${message.text}`,
+      );
+      return true;
     }
   }
 
@@ -50,12 +61,14 @@ export function createPhone(options: {
     const { signal } = stopping;
     for (;;) {
       const [message] = messages;
-      if (!message || signal.aborted) return;
-      const waitMs = await trySending(message);
-      memory.write(messages);
+      if (!message) return;
+      const waitMs = message.notBefore - Date.now();
       // Stopping ends the wait.
       if (waitMs > 0)
         await sleep(waitMs, undefined, { signal }).catch(() => {});
+      if (signal.aborted) return;
+      if (await trySending(message)) messages.shift();
+      memory.write(messages);
     }
   }
 
@@ -70,10 +83,10 @@ export function createPhone(options: {
   start();
   return {
     send(text: string, link?: string): void {
-      const end = link ? `\n${link}` : "";
       messages.push({
-        text: `${text.slice(0, MAX_TEXT - end.length)}${end}`,
+        text: shorten(text) + (link ? `\n${link}` : ""),
         failedTries: 0,
+        notBefore: 0,
       });
       memory.write(messages);
       start();

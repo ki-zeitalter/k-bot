@@ -3,6 +3,12 @@
 import { spawnSync } from "node:child_process";
 import { asObject, type JsonObject } from "./json-files.ts";
 
+/** The keychain can be read, but does not have the item. */
+export class NotInKeychain extends Error {}
+
+/** What macOS's program ends with if there is no such item. */
+const NOT_FOUND = 44;
+
 /** Runs macOS's program for the keychain, with commands as input so that no argument has a secret. */
 function security(input: string, ...args: string[]): string {
   const { status, error, stdout } = spawnSync("security", args, {
@@ -13,6 +19,8 @@ function security(input: string, ...args: string[]): string {
   });
   if (error)
     throw new Error("There is no keychain here. This works only on a Mac.");
+  if (status === NOT_FOUND)
+    throw new NotInKeychain("The keychain does not have this item.");
   if (status !== 0) throw new Error("The keychain did not answer.");
   return stdout.trim();
 }

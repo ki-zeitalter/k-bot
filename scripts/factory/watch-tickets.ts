@@ -14,6 +14,7 @@ import {
   mkdirSync,
   openSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -26,7 +27,7 @@ import { messageOf } from "./error-message.ts";
 import { createGit } from "./git.ts";
 import type { GitHub } from "./github.ts";
 import { ENGINE } from "./image.ts";
-import { MAC_HOME } from "./mac-lock.ts";
+import { MAC_HOME, startedFile } from "./mac-lock.ts";
 import {
   connectAsApp,
   LOCAL_REPO,
@@ -36,8 +37,12 @@ import {
   usesImage,
 } from "./mac.ts";
 import { createPhone } from "./phone.ts";
-import { createReports, describeFailure, type Reports } from "./reports.ts";
-import type { RunKind } from "./run-files.ts";
+import {
+  createReports,
+  describeFailure,
+  type Reports,
+  type Waiting,
+} from "./reports.ts";
 import { LOGS, writeStatus, type ServiceStatus } from "./service-status.ts";
 
 const LABELS = [...MAC_LABELS.keys()].join(" or ");
@@ -98,9 +103,6 @@ function startEngine(): void {
   if (!engineAnswers()) throw new Error(`${ENGINE} is not running.`);
 }
 
-/** A ticket that waits, and for what. */
-type Waiting = { ticket: number; title: string; kind: RunKind };
-
 type RunResult = {
   /** Whether the run ended as it should. */
   isDone: boolean;
@@ -155,21 +157,21 @@ async function findLabelled(
 }
 
 /**
- * Whether a ticket whose run failed waits for another try. After the agent has started, publish removes
- * the label, also if it fails.
+ * Whether a ticket whose run failed waits for another try, or nothing if GitHub does not answer. After the
+ * agent has started, no label starts it again, and publish removes the label, also if it fails.
  */
-async function isStillLabelled(
+async function willTryAgain(
   connect: () => Promise<GitHub>,
-  { ticket, title }: Waiting,
-): Promise<boolean> {
+  ticket: number,
+  startedAt: number,
+): Promise<boolean | undefined> {
+  const started = statSync(startedFile(ticket), { throwIfNoEntry: false });
+  if (started && started.mtimeMs >= startedAt) return false;
   try {
-    return (
-      (await findLabelled(await connect(), [{ number: ticket, title }])) !==
-      undefined
-    );
+    const labels = await (await connect()).labels(ticket);
+    return labels.some((label) => MAC_LABELS.has(label));
   } catch {
-    // Better no promise than a wrong one.
-    return false;
+    return undefined;
   }
 }
 
@@ -267,14 +269,19 @@ async function work(reports: Reports): Promise<void> {
       const waiting = await findLabelled(github, listed);
       reports.serviceWorks(listed);
       if (waiting) {
+        const startedAt = Date.now();
         const { isDone, log: name } = await runAndWatch(waiting, connect);
         if (isDone) {
-          reports.runEnded(waiting.ticket);
+          reports.runEnded(waiting);
           waitMs = 0;
         } else {
           waitMs = RETRY_MS;
-          const triesAgain = await isStillLabelled(connect, waiting);
-          const failed = { ...waiting, triesAgain };
+          const triesAgain = await willTryAgain(
+            connect,
+            waiting.ticket,
+            startedAt,
+          );
+          const failed = { ...waiting, startedAt, triesAgain };
           setStatus({
             problem: {
               text: describeFailure(failed),

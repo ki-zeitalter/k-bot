@@ -238,11 +238,12 @@ function describeStatus(facts: Facts): Status {
     const stage = STAGES.findLast((name) => hasStage(facts, name)) ?? "Prepare";
     return { status: RUNNING[stage], tone: "running" };
   }
-  if (end !== "published") return ENDS[end];
+  // Also if something failed after that, such as removing the label.
   const [pullRequest] = findPublished(facts, "Opened");
-  return pullRequest
-    ? { status: "PR ready", tone: "good", pullRequest }
-    : describeOutcome(facts.agentRun, findPublished(facts, "Filed"));
+  if (pullRequest) return { status: "PR ready", tone: "good", pullRequest };
+  return end === "published"
+    ? describeOutcome(facts.agentRun, findPublished(facts, "Filed"))
+    : ENDS[end];
 }
 
 function summarize(facts: Facts): RunSummary {

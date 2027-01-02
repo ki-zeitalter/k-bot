@@ -1,12 +1,18 @@
 // What the service on the code owner's Mac sends to their phone.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createFactory, type Factory } from "./support/factory.ts";
-import { MAC_IMPLEMENT_LABEL } from "./support/github.ts";
+import { at, MAC_IMPLEMENT_LABEL, TRUSTED_AUTHOR } from "./support/github.ts";
 import { addTicket, finding, scan, type Options } from "./support/scanning.ts";
 import { BOT_TOKEN, refusal, startTelegram } from "./support/telegram.ts";
 import { startWatching } from "./support/watching.ts";
@@ -57,7 +63,7 @@ test.each<[string, (factory: Factory) => void, string]>([
   [
     "could not be published",
     ({ github }) => (github.refusesPullRequests = true),
-    "⚠️ #30 Look at the architecture: could not be built.",
+    "⚠️ #30 Look at the architecture: could not be built. The factory does not try again by itself.",
   ],
 ])(
   "a run that %s sends the address of its ticket",
@@ -248,8 +254,8 @@ test("a message that waits for another try arrives once after a new version has 
   const factory = await createFactory();
   label(factory, 30);
   const first = await startWatching(factory, {}, telegram);
-  telegram.failure = refusal(429, "Too Many Requests: retry after 600", {
-    retry_after: 600,
+  telegram.failure = refusal(429, "Too Many Requests: retry after 4", {
+    retry_after: 4,
   });
   await waitFor(() => telegram.tries.length > 0);
   factory.push({ "new.txt": "new\n" });
@@ -260,6 +266,9 @@ test("a message that waits for another try arrives once after a new version has 
   const second = first.run();
   await waitFor(() => second.output().includes("Waiting for tickets"));
   await waitFor(() => telegram.messages.length > 0);
+  // It remembers how long Telegram wants to be left alone.
+  const [asked = 0, sent = 0] = telegram.tries;
+  expect(sent - asked).toBeGreaterThanOrEqual(3900);
   await sleep(500);
   expect(telegram.messages).toEqual([expect.stringContaining("✅ #30")]);
 });
@@ -286,6 +295,149 @@ test("a text that is too long for Telegram is shortened, but not its link", asyn
   await startWatching(factory, {}, telegram);
   await waitFor(() => telegram.messages.length > 0);
 
-  expect(telegram.messages[0]).toMatch(/^❌ #30 x+\n/);
+  expect(telegram.messages[0]).toMatch(/^❌ #30 x+…\n/);
   expect(telegram.messages[0]?.endsWith(`\n${ticketUrl(30)}`)).toBe(true);
+});
+
+test("each run that could not be published is news, if the ticket got its label again", async () => {
+  const telegram = await startTelegram();
+  const factory = await createFactory();
+  factory.github.refusesPullRequests = true;
+  label(factory, 30);
+  const { notifications } = await startWatching(factory, {}, telegram);
+  await waitFor(() => telegram.messages.length > 0);
+  addTicket(factory, 30, MAC_IMPLEMENT_LABEL, {
+    triggers: [
+      { at: at("12:30"), by: TRUSTED_AUTHOR, label: MAC_IMPLEMENT_LABEL },
+    ],
+  });
+  await waitFor(() => telegram.messages.length > 1);
+
+  expect(telegram.messages[1]).toBe(telegram.messages[0]);
+  expect(notifications().trim().split("\n")).toHaveLength(2);
+});
+
+test("a run that cannot start is no news if GitHub did not answer in between", async () => {
+  const telegram = await startTelegram();
+  const factory = await createFactory();
+  const home = join(factory.baseEnv.HOME, ".k-bot-factory");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, "login-may-have-leaked"), "");
+  label(factory, 30);
+  const { output } = await startWatching(factory, {}, telegram);
+  await waitFor(() => telegram.messages.length > 0);
+  await waitFor(() => tries(output) > 1);
+  // Now the program asks whether the label is still there.
+  factory.github.faultyAnswers.set("Labels", { page: null });
+  await sleep(1000);
+  factory.github.faultyAnswers.clear();
+  await waitFor(() => tries(output) > 3);
+
+  expect(telegram.messages).toHaveLength(1);
+});
+
+test("no other try is promised once the agent has worked", async () => {
+  const telegram = await startTelegram();
+  const factory = await createFactory();
+  const { github } = factory;
+  label(factory, 30);
+  github.beforeToken = (permissions) => {
+    // The run has read the ticket. It gets no token to publish.
+    if (permissions["pull_requests"] === "read")
+      setTimeout(() => (github.appKey = undefined), 0);
+  };
+  await startWatching(factory, {}, telegram);
+  await waitFor(() => telegram.messages.length > 0);
+
+  expect(telegram.messages[0]).toBe(
+    `⚠️ #30 Look at the architecture: could not be built. The factory does not try again by itself.\n${ticketUrl(30)}`,
+  );
+});
+
+test("a PR is reported although the label could not be removed", async () => {
+  const telegram = await startTelegram();
+  const factory = await createFactory();
+  factory.github.keepsLabels = true;
+  label(factory, 30);
+  await startWatching(factory, {}, telegram);
+  await waitFor(() => telegram.messages.length > 0);
+
+  expect(telegram.messages[0]).toMatch(/^✅ #30 .*: PR ready\n.*\/pull\/\d+$/);
+});
+
+test("the all-clear names the problem that was reported, also if another one followed", async () => {
+  const telegram = await startTelegram();
+  const factory = await createFactory();
+  const program = await startWatching(factory, {}, telegram);
+  await waitFor(() => program.output().includes("Waiting for tickets"));
+  const { github } = factory;
+  github.isDown = true;
+  await waitFor(() => telegram.messages.length > 0);
+  github.faultyAnswers.set("Labels", { page: null });
+  label(factory, 30);
+  github.isDown = false;
+  await waitFor(() => program.notifications().trim().split("\n").length > 1);
+  github.faultyAnswers.clear();
+  await waitFor(() => telegram.messages.length > 1);
+
+  const reported = telegram.messages[0]?.split("problem: ")[1] ?? "missing";
+  expect(telegram.messages[1]?.split("problem was: ")[1]).toBe(reported);
+});
+
+test("without a bot, nothing is sent, and the log says nothing about it", async () => {
+  const telegram = await startTelegram();
+  const factory = await createFactory();
+  label(factory, 30);
+  const { output, notifications } = await startWatching(factory, {
+    FACTORY_TEST_TELEGRAM: telegram.url,
+  });
+  await waitFor(() => notifications().includes("#30 is done"));
+  await sleep(500);
+
+  expect(telegram.tries).toEqual([]);
+  expect(output()).not.toContain("phone");
+});
+
+test("a message waits while the keychain cannot be read", async () => {
+  const telegram = await startTelegram();
+  const factory = await createFactory();
+  // Longer, so that there is time for the next try.
+  const { home } = await startWatching(
+    factory,
+    { FACTORY_TEST_POLL_MS: "1000" },
+    telegram,
+  );
+  const item = join(factory.root, "keychain", "k-bot-factory-telegram");
+  const stored = readFileSync(item, "utf8");
+  writeFileSync(item, "");
+  label(factory, 30);
+  const waiting = join(home, "messages.json");
+  await waitFor(
+    () =>
+      existsSync(waiting) &&
+      readFileSync(waiting, "utf8").includes('"failedTries":1'),
+  );
+  writeFileSync(item, stored);
+  await waitFor(() => telegram.messages.length > 0);
+
+  expect(telegram.messages).toEqual([expect.stringContaining("✅ #30")]);
+});
+
+test("runs go on while Telegram does not say anything", async () => {
+  const telegram = await startTelegram();
+  const factory = await createFactory();
+  label(factory, 30);
+  const { output } = await startWatching(factory, {}, telegram);
+  telegram.failure = "hangs";
+  await waitFor(() => telegram.tries.length > 0);
+  label(factory, 31);
+  await waitFor(() => output().includes("#31 is done"));
+  expect(telegram.tries).toHaveLength(1);
+
+  telegram.failure = undefined;
+  await waitFor(() => telegram.messages.length > 1);
+  expect(telegram.messages).toEqual([
+    expect.stringContaining("✅ #30"),
+    expect.stringContaining("✅ #31"),
+  ]);
 });

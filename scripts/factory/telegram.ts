@@ -9,6 +9,7 @@ import { messageOf } from "./error-message.ts";
 import { asObject, asText, isObject, type JsonObject } from "./json-files.ts";
 import {
   deleteFromKeychain,
+  NotInKeychain,
   readFromKeychain,
   storeInKeychain,
 } from "./keychain.ts";
@@ -20,8 +21,6 @@ const API = process.env["FACTORY_TEST_TELEGRAM"] ?? "https://api.telegram.org";
 
 const TOKEN = /^\d+:[\w-]{30,}$/;
 const TIME_LIMIT_MS = 10_000;
-/** The longest text that Telegram accepts. */
-export const MAX_TEXT = 4096;
 
 /** The bot, and the chat in which it writes to the code owner. */
 export type Bot = { token: string; chat: number };
@@ -72,13 +71,16 @@ async function call(
   );
 }
 
-/** Nothing if the code owner has not set up a bot. */
+/** Nothing if the code owner has not set up a bot. Throws if the keychain cannot be read. */
 export function readBot(): Bot | undefined {
   try {
     const { token, chat } = readFromKeychain(KEYCHAIN_ITEM);
     return { token: asText(token), chat: Number(chat) };
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof NotInKeychain) return undefined;
+    throw new Error("The bot could not be read from the keychain.", {
+      cause: error,
+    });
   }
 }
 

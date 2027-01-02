@@ -10,6 +10,10 @@ export const MAC_HOME = join(homedir(), ".k-bot-factory");
 /** Is there from the time a run finds the login in its results until the login is revoked. */
 export const LEAK_MARKER = join(MAC_HOME, "login-may-have-leaked");
 
+/** Has the time of the label for which the agent last started on a ticket. */
+export const startedFile = (ticket: number) =>
+  join(MAC_HOME, "started", String(ticket));
+
 const LOCK = join(MAC_HOME, "lock");
 
 function isRunning(pid: number): boolean {

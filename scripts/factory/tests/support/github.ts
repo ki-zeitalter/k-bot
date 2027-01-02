@@ -230,6 +230,8 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
     refusesPullRequests: false,
     /** Whether nothing answers, as without a network. */
     isDown: false,
+    /** Whether GitHub refuses to take labels off. */
+    keepsLabels: false,
     /** The key of the App, for its proof; and the permissions of the tokens it got. */
     appKey: undefined as KeyObject | undefined,
     appTokens: [] as Record<string, string>[],
@@ -361,6 +363,7 @@ export async function startFakeGitHub(branchExists: (name: string) => boolean) {
       "DELETE",
       /^\/issues\/(\d+)\/labels\/([^/]+)$/,
       ([number, encodedLabel]) => {
+        if (state.keepsLabels) return { status: 422 };
         const label = decodeURIComponent(encodedLabel ?? "");
         const labels = state.labels.get(Number(number)) ?? [];
         if (!labels.includes(label)) return { status: 404 };

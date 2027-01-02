@@ -10,7 +10,8 @@ export const BOT_TOKEN = "123456789:AAExampleExampleExampleExampleExamp";
 export const CHAT = 987654321;
 
 type Chat = { id: number; type: string; first_name?: string; title?: string };
-type Answer = { status: number; body: object } | "none";
+/** It can also break the connection or never say anything. */
+type Answer = { status: number; body: object } | "none" | "hangs";
 
 const ok = (result: unknown): Answer => ({
   status: 200,
@@ -75,6 +76,7 @@ export async function startTelegram() {
         request.socket.destroy();
         return;
       }
+      if (reply === "hangs") return;
       response.writeHead(reply.status, { "content-type": "application/json" });
       response.end(JSON.stringify(reply.body));
     });
