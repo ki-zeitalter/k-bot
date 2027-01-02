@@ -1,9 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
-import { Matrix4, Vector3 } from "three";
+import type { EmissiveStrength } from "@gltf-transform/extensions";
+import { Box3, Matrix4, Vector3 } from "three";
 import { describe, expect, test } from "vitest";
 import { checkModel } from "../scripts/assets/model-check.ts";
 import { readFinishedModel } from "../scripts/assets/model-files.ts";
-import { measure, sceneOf } from "../scripts/assets/model-geometry.ts";
+import {
+  listShownMaterials,
+  measure,
+  sceneOf,
+} from "../scripts/assets/model-geometry.ts";
 
 interface AssetMetadata {
   readonly title: string;
@@ -198,4 +203,104 @@ describe("handmade door frame and door leaf models", () => {
     expect(threeLeafSpanZ).toBeLessThan(0.26);
     expect(threeLeafSpanZ).toBeLessThan(wall2.size.z);
   });
+});
+
+function measureGlowingBounds(
+  doc: Awaited<ReturnType<typeof readFinishedModel>>,
+): Box3 {
+  const box = new Box3();
+  sceneOf(doc)?.traverse((node) => {
+    const mesh = node.getMesh();
+    if (!mesh) return;
+    const matrix = new Matrix4().fromArray(node.getWorldMatrix());
+    for (const primitive of mesh.listPrimitives()) {
+      const material = primitive.getMaterial();
+      if (!material) continue;
+      const isGlowing =
+        material.getEmissiveTexture() !== null ||
+        material.getEmissiveFactor().some((c) => c > 0);
+      if (!isGlowing) continue;
+      const positions = primitive.getAttribute("POSITION");
+      if (!positions) continue;
+      for (let i = 0; i < positions.getCount(); i++) {
+        const [x = 0, y = 0, z = 0] = positions.getElement(i, []);
+        box.expandByPoint(new Vector3(x, y, z).applyMatrix4(matrix));
+      }
+    }
+  });
+  return box;
+}
+
+describe("handmade button, siren, and lamp models", () => {
+  const GLOWING_SPECS = [
+    {
+      name: "button",
+      size: { x: 0.26, y: 0.34, z: 0.14 },
+      frontFacingGlow: true,
+    },
+    {
+      name: "siren-model",
+      size: { x: 0.28, y: 0.34, z: 0.3 },
+      frontFacingGlow: false,
+    },
+    {
+      name: "lamp",
+      size: { x: 0.56, y: 0.24, z: 0.22 },
+      frontFacingGlow: true,
+    },
+  ] as const;
+
+  for (const spec of GLOWING_SPECS) {
+    test(`${spec.name} passes checks, stands on origin, and has a distinct glowing area`, async () => {
+      const glbPath = `assets/${spec.name}/${spec.name}.glb`;
+      expect(existsSync(glbPath)).toBe(true);
+
+      const meta = readMetadata(spec.name);
+      expect(meta.kind).toBe("model");
+      expect(meta.origin).toBe("handmade");
+      expect(meta.author).toBe("ki-zeitalter");
+
+      const report = await checkModel(glbPath);
+      expect(report.problems).toEqual([]);
+      expect(report.limits.triangles).toEqual([]);
+      expect(report.limits["texture size"]).toEqual([]);
+      expect(report.warnings).toEqual([]);
+
+      const { doc, box, size, center } = await measureAsset(spec.name);
+      expect(size.x).toBeCloseTo(spec.size.x, 2);
+      expect(size.y).toBeCloseTo(spec.size.y, 2);
+      expect(size.z).toBeCloseTo(spec.size.z, 2);
+      expect(center.x).toBeCloseTo(0, 2);
+      expect(box.min.y).toBeCloseTo(0, 2);
+      expect(center.z).toBeCloseTo(0, 2);
+
+      const materials = listShownMaterials(doc);
+      const glowing = materials.filter(
+        (m) =>
+          m.getEmissiveTexture() !== null ||
+          m.getEmissiveFactor().some((c) => c > 0),
+      );
+      const nonGlowing = materials.filter((m) => !glowing.includes(m));
+      expect(glowing.length).toBeGreaterThanOrEqual(1);
+      expect(nonGlowing.length).toBeGreaterThanOrEqual(1);
+
+      for (const mat of glowing) {
+        const ext = mat.getExtension<EmissiveStrength>(
+          "KHR_materials_emissive_strength",
+        );
+        expect(ext?.getEmissiveStrength() ?? 0).toBeGreaterThan(1);
+      }
+
+      const glowBox = measureGlowingBounds(doc);
+      expect(glowBox.isEmpty()).toBe(false);
+      if (spec.frontFacingGlow) {
+        expect(glowBox.getCenter(new Vector3()).z).toBeGreaterThan(0);
+      } else {
+        // Siren dome sits elevated above its mounting base and wraps around all sides.
+        expect(glowBox.min.y).toBeGreaterThan(0.1);
+        expect(glowBox.max.x).toBeGreaterThan(0.05);
+        expect(glowBox.min.x).toBeLessThan(-0.05);
+      }
+    });
+  }
 });

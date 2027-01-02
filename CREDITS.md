@@ -13,6 +13,14 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Credit: Model created with Meshy – CC BY 4.0
 - Folder: `assets/android`
 
+## Button
+
+- Kind: model
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/button`
+
 ## Click
 
 - Kind: sound
@@ -69,6 +77,14 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Licence: CC BY-NC-SA 4.0
 - Folder: `assets/floor-metal-plate`
 
+## Lamp
+
+- Kind: model
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/lamp`
+
 ## Landing
 
 - Kind: sound
@@ -85,6 +101,14 @@ This file is built from the `asset.json` files in `assets/`. After a change ther
 - Author: ki-zeitalter
 - Licence: CC BY-NC-SA 4.0
 - Folder: `assets/siren`
+
+## Siren model
+
+- Kind: model
+- Origin: handmade
+- Author: ki-zeitalter
+- Licence: CC BY-NC-SA 4.0
+- Folder: `assets/siren-model`
 
 ## Station hum
 

@@ -357,6 +357,130 @@ class ModelBuilder {
     );
   }
 
+  /** Adds an upright cylinder along Y from `minY` to `maxY`, centered at `(cx, cz)`. */
+  addCylinder(
+    material: MaterialKey,
+    cx: number,
+    cz: number,
+    minY: number,
+    maxY: number,
+    radiusBottom: number,
+    radiusTop = radiusBottom,
+    segments = 16,
+  ): void {
+    const bucket = this.bucketFor(material);
+    const height = maxY - minY;
+    const slope = (radiusBottom - radiusTop) / Math.max(height, 1e-6);
+
+    for (let i = 0; i < segments; i++) {
+      const a0 = (i / segments) * Math.PI * 2;
+      const a1 = ((i + 1) / segments) * Math.PI * 2;
+      const c0 = Math.cos(a0);
+      const s0 = Math.sin(a0);
+      const c1 = Math.cos(a1);
+      const s1 = Math.sin(a1);
+
+      const n0Len = Math.hypot(1, slope);
+      const n0: Vec3 = [c0 / n0Len, slope / n0Len, s0 / n0Len];
+      const n1: Vec3 = [c1 / n0Len, slope / n0Len, s1 / n0Len];
+
+      const base = bucket.positions.length / 3;
+      const u0 = (i / segments) * Math.PI * 2 * radiusBottom;
+      const u1 = ((i + 1) / segments) * Math.PI * 2 * radiusBottom;
+      bucket.positions.push(
+        cx + c0 * radiusBottom,
+        minY,
+        cz + s0 * radiusBottom,
+        cx + c1 * radiusBottom,
+        minY,
+        cz + s1 * radiusBottom,
+        cx + c1 * radiusTop,
+        maxY,
+        cz + s1 * radiusTop,
+        cx + c0 * radiusTop,
+        maxY,
+        cz + s0 * radiusTop,
+      );
+      bucket.normals.push(...n0, ...n1, ...n1, ...n0);
+      bucket.uvs.push(u0, 0, u1, 0, u1, height, u0, height);
+      // Outward CCW winding when viewed from outside (+X -> -Z around +Y).
+      bucket.indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+    }
+
+    // Top and bottom caps.
+    for (const [y, radius, ny] of [
+      [maxY, radiusTop, 1],
+      [minY, radiusBottom, -1],
+    ] as const) {
+      if (radius <= 0) continue;
+      const centerIndex = bucket.positions.length / 3;
+      bucket.positions.push(cx, y, cz);
+      bucket.normals.push(0, ny, 0);
+      bucket.uvs.push(0.5, 0.5);
+      for (let i = 0; i < segments; i++) {
+        const angle = (i / segments) * Math.PI * 2;
+        const c = Math.cos(angle);
+        const s = Math.sin(angle);
+        bucket.positions.push(cx + c * radius, y, cz + s * radius);
+        bucket.normals.push(0, ny, 0);
+        bucket.uvs.push(0.5 + c * radius, 0.5 + s * radius);
+      }
+      for (let i = 0; i < segments; i++) {
+        const cur = centerIndex + 1 + i;
+        const next = centerIndex + 1 + ((i + 1) % segments);
+        if (ny > 0) bucket.indices.push(centerIndex, next, cur);
+        else bucket.indices.push(centerIndex, cur, next);
+      }
+    }
+  }
+
+  /** Adds a smooth upper dome centered at `(cx, baseY, cz)` with horizontal `radius` and `height`. */
+  addDome(
+    material: MaterialKey,
+    cx: number,
+    baseY: number,
+    cz: number,
+    radius: number,
+    height: number,
+    segments = 16,
+    rings = 6,
+  ): void {
+    const bucket = this.bucketFor(material);
+    const startIndex = bucket.positions.length / 3;
+
+    for (let r = 0; r <= rings; r++) {
+      const phi = (r / rings) * (Math.PI / 2);
+      const cosPhi = Math.cos(phi);
+      const sinPhi = Math.sin(phi);
+      const ringRadius = radius * cosPhi;
+      const y = baseY + height * sinPhi;
+
+      for (let s = 0; s <= segments; s++) {
+        const theta = (s / segments) * Math.PI * 2;
+        const c = Math.cos(theta);
+        const sn = Math.sin(theta);
+        const nx = c * cosPhi;
+        const ny = (radius / Math.max(height, 1e-6)) * sinPhi;
+        const nz = sn * cosPhi;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        bucket.positions.push(cx + c * ringRadius, y, cz + sn * ringRadius);
+        bucket.normals.push(nx / nLen, ny / nLen, nz / nLen);
+        bucket.uvs.push(s / segments, r / rings);
+      }
+    }
+
+    const row = segments + 1;
+    for (let r = 0; r < rings; r++) {
+      for (let s = 0; s < segments; s++) {
+        const a = startIndex + r * row + s;
+        const b = a + 1;
+        const c = a + row;
+        const d = c + 1;
+        bucket.indices.push(a, d, b, a, c, d);
+      }
+    }
+  }
+
   buildDocument(name: string, metalGrainPng: Uint8Array): Document {
     const doc = new Document();
     const buffer = doc.createBuffer(name);
@@ -823,6 +947,122 @@ function buildDoorLeaf(): ModelBuilder {
   return builder;
 }
 
+/**
+ * Wall-mounted industrial push-button switch: 0.26 × 0.34 × 0.14 m, facing +Z.
+ * Features a prominent glowing cyan push pad and status bar on the +Z front face.
+ */
+function buildButton(): ModelBuilder {
+  const builder = new ModelBuilder();
+
+  // Flat wall-mount backplate (z ∈ [-0.07, -0.03]).
+  builder.addBoxBounds("charcoal", -0.13, 0.13, 0, 0.34, -0.07, -0.03);
+
+  // Corner mounting bolt heads on the backplate.
+  for (const bx of [-0.112, 0.112]) {
+    for (const by of [0.018, 0.322]) {
+      builder.addBox("steelLight", bx, by, -0.026, 0.018, 0.018, 0.01);
+    }
+  }
+
+  // Main stepped steel-grey housing body.
+  builder.addBoxBounds("steel", -0.115, 0.115, 0.02, 0.32, -0.03, 0.035);
+
+  // Protective top hood and side shrouds framing the button.
+  builder.addBoxBounds("charcoal", -0.12, 0.12, 0.295, 0.33, -0.03, 0.052);
+  builder.addBoxBounds("charcoal", -0.12, -0.1, 0.03, 0.295, -0.03, 0.048);
+  builder.addBoxBounds("charcoal", 0.1, 0.12, 0.03, 0.295, -0.03, 0.048);
+
+  // Rust-orange lower accent collar.
+  builder.addBoxBounds("rust", -0.105, 0.105, 0.025, 0.065, 0.035, 0.052);
+
+  // Recessed dark bezel around the push pad.
+  builder.addBoxBounds("recess", -0.085, 0.085, 0.085, 0.235, 0.035, 0.048);
+
+  // Prominent glowing cyan push button (reaches z = +0.07) and status indicator bar.
+  builder.addBoxBounds("glowCyan", -0.068, 0.068, 0.102, 0.218, 0.048, 0.07);
+  builder.addBoxBounds("glowCyan", -0.068, 0.068, 0.252, 0.278, 0.035, 0.052);
+
+  return builder;
+}
+
+/**
+ * Industrial warning siren / alarm beacon: 0.28 × 0.34 × 0.30 m, facing +Z.
+ * Features a 360° glowing amber beacon dome inside a protective steel cage,
+ * with a front (+Z) acoustic louver horn on its bolted base.
+ */
+function buildSirenModel(): ModelBuilder {
+  const builder = new ModelBuilder();
+
+  // Heavy cylindrical base, stepped steel collar, and rust-orange warning band.
+  builder.addCylinder("charcoal", 0, 0, 0, 0.06, 0.14, 0.14, 16);
+  builder.addCylinder("steel", 0, 0, 0.06, 0.095, 0.128, 0.122, 16);
+  builder.addCylinder("rust", 0, 0, 0.095, 0.135, 0.118, 0.112, 16);
+
+  // Front (+Z) acoustic horn housing and recessed louver grille (reaches z = +0.15).
+  builder.addBoxBounds("charcoal", -0.06, 0.06, 0.015, 0.115, 0.09, 0.15);
+  builder.addBoxBounds("recess", -0.045, 0.045, 0.03, 0.1, 0.142, 0.15);
+  builder.addBoxBounds("steelLight", -0.045, 0.045, 0.058, 0.072, 0.144, 0.15);
+
+  // Rear (-Z) armored conduit junction box balancing z to -0.15.
+  builder.addBoxBounds("charcoal", -0.04, 0.04, 0.015, 0.085, -0.15, -0.095);
+
+  // Glowing amber beacon cylinder + smooth dome top.
+  builder.addCylinder("glowAmber", 0, 0, 0.135, 0.245, 0.092, 0.092, 16);
+  builder.addDome("glowAmber", 0, 0.245, 0, 0.092, 0.08, 16, 6);
+
+  // Protective cage guard: 4 vertical struts at 45° diagonals and a top cap disk (max.y = 0.34).
+  const strutDist = 0.104;
+  for (const angleDeg of [45, 135, 225, 315]) {
+    const rad = (angleDeg * Math.PI) / 180;
+    builder.addBox(
+      "charcoal",
+      Math.cos(rad) * strutDist,
+      0.222,
+      Math.sin(rad) * strutDist,
+      0.016,
+      0.194,
+      0.016,
+    );
+  }
+  builder.addCylinder("charcoal", 0, 0, 0.315, 0.34, 0.078, 0.068, 16);
+
+  return builder;
+}
+
+/**
+ * Industrial hooded bulkhead lamp fixture: 0.56 × 0.24 × 0.22 m, facing +Z.
+ * Features a wide glowing warm-white diffuser bar protected by a steel hood and cage ribs.
+ */
+function buildLamp(): ModelBuilder {
+  const builder = new ModelBuilder();
+
+  // Wall-mount backplate (z ∈ [-0.11, -0.075]).
+  builder.addBoxBounds("charcoal", -0.28, 0.28, 0, 0.24, -0.11, -0.075);
+
+  // Upper protective steel hood projecting to z = +0.11.
+  builder.addBoxBounds("steel", -0.26, 0.26, 0.155, 0.235, -0.075, 0.11);
+  builder.addBoxBounds("steelLight", -0.24, 0.24, 0.225, 0.24, -0.075, 0.095);
+
+  // Lower base rail and left/right heavy end cheeks.
+  builder.addBoxBounds("charcoal", -0.26, 0.26, 0.005, 0.045, -0.075, 0.065);
+  builder.addBoxBounds("charcoal", -0.275, -0.225, 0.01, 0.235, -0.075, 0.095);
+  builder.addBoxBounds("charcoal", 0.225, 0.275, 0.01, 0.235, -0.075, 0.095);
+
+  // Rust-orange accent end-caps on both sides.
+  builder.addBoxBounds("rust", -0.28, -0.272, 0.05, 0.19, -0.06, 0.08);
+  builder.addBoxBounds("rust", 0.272, 0.28, 0.05, 0.19, -0.06, 0.08);
+
+  // Wide glowing warm diffuser bar facing +Z and slightly downward.
+  builder.addBoxBounds("glowWarm", -0.225, 0.225, 0.045, 0.155, -0.03, 0.085);
+
+  // Two slim dark-steel protective cage bars across the front of the diffuser.
+  for (const x of [-0.09, 0.09]) {
+    builder.addBox("charcoal", x, 0.1, 0.093, 0.014, 0.12, 0.016);
+  }
+
+  return builder;
+}
+
 const MODELS: ReadonlyArray<{
   readonly name: string;
   readonly build: () => ModelBuilder;
@@ -832,6 +1072,9 @@ const MODELS: ReadonlyArray<{
   { name: "wall-4m", build: () => buildWall(4) },
   { name: "door-frame", build: buildDoorFrame },
   { name: "door-leaf", build: buildDoorLeaf },
+  { name: "button", build: buildButton },
+  { name: "siren-model", build: buildSirenModel },
+  { name: "lamp", build: buildLamp },
 ];
 
 async function main(): Promise<void> {
