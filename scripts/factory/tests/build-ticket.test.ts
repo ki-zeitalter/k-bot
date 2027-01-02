@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { createFactory, type Factory } from "./support/factory.ts";
-import { at, type Ticket } from "./support/github.ts";
+import { APP, at, FINDING_LABEL, type Ticket } from "./support/github.ts";
 import { createMac, start } from "./support/mac.ts";
 
 const COMMAND = fileURLToPath(new URL("../build-ticket.ts", import.meta.url));
@@ -78,6 +78,16 @@ test("a confirmed ticket becomes a PR that says where the run took place", async
   expect(readdirSync(join(run, "attachments"))).toEqual(["transcript.txt"]);
   // The next run can start.
   expect(existsSync(join(home, "lock"))).toBe(false);
+});
+
+test("an Architecture Finding by the factory's App can be confirmed, too", async () => {
+  const { factory, status } = await build({
+    ticket: { author: APP },
+    labels: [FINDING_LABEL],
+  });
+
+  expect(status).toBe(0);
+  expect(factory.github.pullRequests).toHaveLength(1);
 });
 
 test("the App's tokens can do only what their stage needs", async () => {

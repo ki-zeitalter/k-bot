@@ -1,8 +1,14 @@
 // Reads a ticket, its comments and its parent, and decides which text may reach the agent
 // (ADR 0005): text that a trusted author wrote and last edited, as it was when the code owner approved
 // it, with the label or, on their Mac, by confirming it (ADR 0007). If it cannot be determined who
-// edited a text, it is not trusted.
-import { MAC_LABEL, readLabelEvent, TRIGGER_LABEL } from "./actions.ts";
+// edited a text, it is not trusted. The exception is an Architecture Finding, which the factory's App
+// writes: there, nobody else except trusted authors may ever have edited the title or body.
+import {
+  FINDING_LABEL,
+  MAC_LABEL,
+  readLabelEvent,
+  TRIGGER_LABEL,
+} from "./actions.ts";
 import type {
   GitHub,
   Edit,
@@ -11,7 +17,11 @@ import type {
   Ticket,
   TicketEvent,
 } from "./github.ts";
-import type { Actor, TrustedAuthors } from "./trusted-authors.ts";
+import {
+  isFactoryApp,
+  type Actor,
+  type TrustedAuthors,
+} from "./trusted-authors.ts";
 import { visibleBody, visibleTitle } from "./visible-text.ts";
 
 /** A title or body at one point of its history. */
@@ -148,6 +158,48 @@ function isTrustedVersion(
   );
 }
 
+/** For Architecture Findings: whether all versions up to the approval are by the factory or trusted. */
+const isHistoryBy = (
+  writers: TrustedAuthors,
+  versions: Version[],
+  approvedAt: string,
+): boolean =>
+  versions.every(
+    ({ since, by }) => isBefore(approvedAt, since) || writers.includes(by),
+  );
+
+/** Why the title and body of the ticket itself are not trusted; one full sentence each. */
+function findTextRefusals(
+  { issue, unapprovedChange }: Approval,
+  approvedAt: string,
+  history: { ticket: Ticket; edits: Edit[]; events: TicketEvent[] },
+  trusted: TrustedAuthors,
+  isFinding: boolean,
+): string[] {
+  const { ticket, edits, events } = history;
+  const writers: TrustedAuthors = isFinding
+    ? { includes: (actor) => isFactoryApp(actor) || trusted.includes(actor) }
+    : trusted;
+
+  const refusals: string[] = [];
+  if (!writers.includes(ticket.author))
+    refusals.push("The ticket was not written by a trusted author.");
+  for (const [part, text, versions] of [
+    ["title", issue.title, titleVersions(ticket, events)],
+    ["body", issue.body ?? "", bodyVersions(ticket, edits)],
+  ] as const) {
+    if (isFinding && !isHistoryBy(writers, versions, approvedAt))
+      refusals.push(
+        `The ${part} of this Architecture Finding was edited by somebody who is neither the factory nor a trusted author. A later edit does not make up for that: copy what you want to keep into a ticket of your own.`,
+      );
+    else if (!isTrustedVersion(text, versions, approvedAt, writers))
+      refusals.push(
+        `The ticket's ${part} was not last edited by a trusted author, or it changed ${unapprovedChange}.`,
+      );
+  }
+  return refusals;
+}
+
 /** For texts that are read now: they must not have changed since the approval. */
 function isTrustedSinceApproval(
   text: Text,
@@ -209,17 +261,14 @@ export async function readTrustedText(
       ticket: "",
     };
 
-  const refusals: string[] = [];
-  if (!trusted.includes(ticket.author))
-    refusals.push("The ticket was not written by a trusted author.");
-  for (const [part, text, versions] of [
-    ["title", issue.title, titleVersions(ticket, events)],
-    ["body", approvedBody, bodyVersions(ticket, edits)],
-  ] as const)
-    if (!isTrustedVersion(text, versions, approvedAt, trusted))
-      refusals.push(
-        `The ticket's ${part} was not last edited by a trusted author, or it changed ${approval.unapprovedChange}.`,
-      );
+  const refusals = findTextRefusals(
+    approval,
+    approvedAt,
+    { ticket, edits, events },
+    trusted,
+    isFactoryApp(ticket.author) &&
+      (await github.labels(issue.number)).includes(FINDING_LABEL),
+  );
   const { parent } = ticket;
   if (parent && !isTrustedParent(parent, approvedAt, trusted))
     refusals.push(

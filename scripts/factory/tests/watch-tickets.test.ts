@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createFactory, type Factory } from "./support/factory.ts";
 import {
+  APP,
   at,
+  FINDING_LABEL,
   LABELLED_AT,
   MAC_LABEL,
   TRIGGER_LABEL,
@@ -126,6 +128,42 @@ test.each<[string, Partial<Ticket>, string]>([
   expect(comment).toContain("The factory refused this ticket");
   expect(comment).toContain(reason);
   expect(factory.github.pullRequests).toEqual([]);
+});
+
+test.each<[string, Partial<Ticket>, string | undefined]>([
+  [
+    "edited by the code owner before the label is built",
+    { edits: [{ at: at("11:00"), by: TRUSTED_AUTHOR, body: "Better." }] },
+    undefined,
+  ],
+  [
+    "edited after the label is refused",
+    { edits: [{ at: at("12:30"), by: TRUSTED_AUTHOR, body: "Other." }] },
+    "it changed after the label was applied",
+  ],
+  [
+    "edited by a stranger is refused",
+    {
+      edits: [
+        { at: at("11:00"), by: "stranger", body: "Changed." },
+        { at: at("11:01"), by: TRUSTED_AUTHOR, body: "Better." },
+      ],
+    },
+    "neither the factory nor a trusted author",
+  ],
+  [
+    "labelled by somebody else is refused",
+    { triggers: [{ at: LABELLED_AT, by: "stranger", label: MAC_LABEL }] },
+    "cannot be determined when a trusted author applied the label",
+  ],
+])("an Architecture Finding %s", async (_, more, reason) => {
+  const { factory, comment } = await buildLabelled(
+    { author: APP, ...more },
+    ({ github }) => github.labels.set(30, [FINDING_LABEL, MAC_LABEL]),
+  );
+
+  expect(comment).toContain(reason ?? "");
+  expect(factory.github.pullRequests).toHaveLength(reason ? 0 : 1);
 });
 
 test("a ticket is not built in both places at once", async () => {

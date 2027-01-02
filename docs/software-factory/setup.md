@@ -19,7 +19,7 @@ Finish steps 1 to 4 before the workflow is on `main`. GitHub creates an environm
 
 1. Click your profile picture, then **Settings** > **Developer settings** > **GitHub Apps** > **New GitHub App**.
 2. Fill in:
-   - **GitHub App name**: `k-bot-factory`. Names are unique across GitHub; if it is taken, choose another of at most 34 characters.
+   - **GitHub App name**: `k-bot-factory`. Names are unique across GitHub; if it is taken, choose another of at most 34 characters and enter it as `APP_LOGIN` in `scripts/factory/identity.ts`, as it is in the App's URL.
    - **Homepage URL**: `https://github.com/ki-zeitalter/k-bot`
    - **Callback URL** and **Setup URL**: leave empty.
    - **Request user authorization (OAuth) during installation** and **Enable Device Flow**: not selected.

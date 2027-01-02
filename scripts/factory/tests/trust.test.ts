@@ -1,7 +1,13 @@
 import { existsSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { createFactory, RUN_URL, type RunOptions } from "./support/factory.ts";
-import { at, TRIGGER_LABEL, TRUSTED_AUTHOR } from "./support/github.ts";
+import {
+  APP,
+  at,
+  FINDING_LABEL,
+  TRIGGER_LABEL,
+  TRUSTED_AUTHOR,
+} from "./support/github.ts";
 
 const LABELS_BEFORE = ["ready-for-agent", TRIGGER_LABEL];
 const STRANGER = "stranger";
@@ -40,7 +46,11 @@ function expectNoTrace(outcome: Outcome, labels: string[]) {
   expect(outcome.labels).toEqual(labels);
 }
 
-function expectRefusal(outcome: Outcome, reason: RegExp) {
+function expectRefusal(
+  outcome: Outcome,
+  reason: RegExp,
+  otherLabels: string[] = [],
+) {
   expect(outcome.branches).toEqual(["main"]);
   expect(outcome.pullRequests).toEqual([]);
   expect(existsSync(outcome.agentDir)).toBe(false);
@@ -49,7 +59,7 @@ function expectRefusal(outcome: Outcome, reason: RegExp) {
   expect(outcome.comments[0]?.body).toMatch(reason);
   expect(outcome.comments[0]?.body).toContain("implement");
   expect(outcome.comments[0]?.body).toContain(RUN_URL);
-  expect(outcome.labels).toEqual(["ready-for-agent"]);
+  expect(outcome.labels).toEqual(["ready-for-agent", ...otherLabels]);
 }
 
 describe("who may start a run", () => {
@@ -255,6 +265,130 @@ describe("the ticket", () => {
   });
 });
 
+const runFinding = (options: RunOptions = {}) =>
+  runFactory({
+    otherLabels: [FINDING_LABEL],
+    ...options,
+    ticket: { author: APP, body: "Split the file.", ...options.ticket },
+  });
+
+describe("an Architecture Finding", () => {
+  test("becomes a PR as the App wrote it", async () => {
+    const { pullRequests, seenByAgent } = await runFinding();
+    expect(pullRequests).toHaveLength(1);
+    expect(seenByAgent).toContain("Split the file.");
+  });
+
+  test("becomes a PR with the edits of a trusted author", async () => {
+    const { seenByAgent } = await runFinding({
+      ticket: {
+        ...edit("11:00", TRUSTED_AUTHOR),
+        ...rename("11:01", TRUSTED_AUTHOR),
+      },
+    });
+    expect(seenByAgent).toContain("Edited at 11:00");
+    expect(seenByAgent).toContain("Renamed at 11:01");
+  });
+
+  test.each<[string, RunOptions["ticket"], RegExp]>([
+    ["edited by a stranger", edit("11:00", STRANGER), /body/],
+    ["renamed by a stranger", rename("11:00", STRANGER), /title/],
+    ["edited by another App", edit("11:00", "other[bot]"), /body/],
+    ["edited by an unknown account", edit("11:00", null), /body/],
+    [
+      "edited, but GitHub does not list the edits",
+      { ...edit("11:00", TRUSTED_AUTHOR), editsUnknown: true },
+      /body/,
+    ],
+    [
+      "edited by a stranger, then by a trusted author",
+      {
+        edits: [
+          { at: at("11:00"), by: STRANGER, body: "Changed" },
+          { at: at("11:01"), by: TRUSTED_AUTHOR, body: "Trusted" },
+        ],
+      },
+      /body/,
+    ],
+    [
+      "renamed by a stranger, then by a trusted author",
+      {
+        renames: [
+          { at: at("11:00"), by: STRANGER, title: "Changed" },
+          { at: at("11:01"), by: TRUSTED_AUTHOR, title: "Trusted" },
+        ],
+      },
+      /title/,
+    ],
+  ])("is refused if it was %s", async (_, ticket, part) => {
+    const outcome = await runFinding({ ticket });
+    expectRefusal(outcome, /trusted author/, [FINDING_LABEL]);
+    expect(outcome.comments[0]?.body).toMatch(part);
+  });
+
+  test("reaches the agent without a stranger's edit from after the label", async () => {
+    const { seenByAgent } = await runFinding({
+      ticket: edit("12:05", STRANGER),
+    });
+    expect(seenByAgent).toContain("Split the file.");
+    expect(seenByAgent).not.toContain("Edited at");
+  });
+
+  test.each([STRANGER, APP])(
+    "is not built if %s applied the label",
+    async (labelledBy) => {
+      const outcome = await runFinding({ labelledBy });
+      expectNoTrace(outcome, [...LABELS_BEFORE, FINDING_LABEL]);
+    },
+  );
+
+  test("must have the label that marks it", async () => {
+    const outcome = await runFinding({ otherLabels: [] });
+    expectRefusal(outcome, /not written by a trusted author/);
+  });
+
+  test.each([
+    ["another App", "other[bot]"],
+    ["a user with the App's name", "k-bot-factory"],
+    ["a stranger", STRANGER],
+  ])("must not be written by %s", async (_, author) => {
+    expectRefusal(
+      await runFinding({ ticket: { author } }),
+      /not written by a trusted author/,
+      [FINDING_LABEL],
+    );
+  });
+
+  test("must be written by the App, which cannot edit tickets of others", async () => {
+    expectRefusal(
+      await runFinding({
+        ticket: { author: TRUSTED_AUTHOR, ...edit("11:00", APP) },
+      }),
+      /body was not last edited by a trusted author/,
+      [FINDING_LABEL],
+    );
+  });
+
+  test("does not make comments by the App trusted", async () => {
+    const { seenByAgent } = await runFinding({
+      ticket: {
+        comments: [{ body: "Kept" }, { author: APP, body: "Left out" }],
+      },
+    });
+    expect(seenByAgent).toContain("Kept");
+    expect(seenByAgent).not.toContain("Left out");
+  });
+
+  test("is not trusted as the parent of another ticket", async () => {
+    const factory = await createFactory();
+    const parent = { number: 24, title: "Finding", body: "B", author: APP };
+    factory.github.labels.set(24, [FINDING_LABEL]);
+    await factory.run({ ticket: { parent } });
+    expect(factory.github.pullRequests).toEqual([]);
+    expect(factory.github.comments[0]?.body).toContain("parent ticket #24");
+  });
+});
+
 test("only trusted comments from before the label reach the agent", async () => {
   const { seenByAgent } = await runFactory({
     ticket: {
@@ -268,7 +402,7 @@ test("only trusted comments from before the label reach the agent", async () => 
         },
         { author: STRANGER, body: "Left out: stranger" },
         { author: null, body: "Left out: unknown author" },
-        { author: "k-bot-factory[bot]", body: "Left out: App" },
+        { author: APP, body: "Left out: App" },
         { createdAt: at("12:00:00"), body: "Left out: same second" },
         { createdAt: at("12:01"), body: "Left out: after the label" },
         { body: "Old", ...edit("11:00", STRANGER) },

@@ -1,11 +1,16 @@
 // Who is trusted (ADR 0005): the accounts in `trusted-authors.json` on `main`.
 import { readLabelEvent, requireEnv } from "./actions.ts";
 import { createGit } from "./git.ts";
+import { APP_LOGIN } from "./identity.ts";
 
 /** An account as the GraphQL API describes it; `null` if it was deleted or is not known. */
 export type Actor = { type: string; login: string } | null;
 
 export type TrustedAuthors = { includes: (actor: Actor) => boolean };
+
+/** A user can have the same name as the App, so the type counts, too. */
+export const isFactoryApp = (actor: Actor): boolean =>
+  actor?.type === "Bot" && actor.login === APP_LOGIN;
 
 /** Reads the list from `main`, whatever the checkout in GITHUB_WORKSPACE has checked out. */
 export function readTrustedAuthors(): TrustedAuthors {
